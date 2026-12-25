@@ -21,7 +21,7 @@ import org.junit.Test
 class ProofSuiteTest {
 
     /** G3: Option C keepalive — 25m first ping, 30m after a full hit,
-     * 1-token ping output, 50% budget, 95% eviction stop, 30h cap. */
+     * 16-token ping output, 50% budget, 95% eviction stop, 30h cap. */
     @Test fun keepaliveOptionCProofPins() {
         assertEquals(25, CacheKeepalivePolicy.START_INTERVAL_MINUTES)
         assertEquals(30, CacheKeepalivePolicy.BACKOFF_CAP_MINUTES)
@@ -29,7 +29,7 @@ class ProofSuiteTest {
         assertEquals(30, CacheKeepalivePolicy.backoffIntervalMinutes(25, 1))
         // A longer configured base is the user's choice: never shortened.
         assertEquals(45, CacheKeepalivePolicy.backoffIntervalMinutes(45, 1))
-        assertEquals(1, CacheKeepalivePolicy.PING_MAX_OUTPUT_TOKENS)
+        assertEquals(16, CacheKeepalivePolicy.PING_MAX_OUTPUT_TOKENS)
         assertEquals(95.0, CacheKeepalivePolicy.EVICTION_STOP_HIT_PERCENT, 0.0)
         assertEquals(30L * 60L * 60L * 1_000L, CacheKeepalivePolicy.MAX_DURATION_MS)
         // 50% of the cold-miss extra buys 16 full-hit pings at any

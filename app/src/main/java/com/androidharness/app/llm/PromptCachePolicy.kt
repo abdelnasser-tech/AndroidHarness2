@@ -75,8 +75,9 @@ internal object PromptCachePolicy {
      * prompt_cache_key / prompt_cache_retention exist only on Meta Chat
      * Completions and Responses. The Messages wire must never receive them
      * (unknown top-level fields return HTTP 400), and the strip-and-retry
-     * fallback must never wrap it: AnthropicProvider ignores cacheStrip,
-     * so a retry would resend the identical body and risk duplicate billing.
+     * fallback must never wrap it: on that wire cacheStrip only drops
+     * metadata.user_id at level 2 (the keepalive ping's bounded 400
+     * fallback), it never strips a cache field there.
      */
     fun supportsMetaCacheFields(type: ProviderType, baseUrl: String): Boolean =
         (type == ProviderType.OPENAI_COMPAT || type == ProviderType.OPENAI_RESPONSES) &&
@@ -460,7 +461,8 @@ internal object PromptCachePolicy {
         val sent = when {
             supportsMetaCacheFields(config.type, config.baseUrl) ->
                 effectiveCacheStrip(config, options) < 2
-            config.type == ProviderType.ANTHROPIC -> sendsSafetyUserId(config.baseUrl)
+            config.type == ProviderType.ANTHROPIC ->
+                sendsSafetyUserId(config.baseUrl) && options.cacheStrip < 2
             else -> false
         }
         return diagnosticHash(
@@ -479,7 +481,7 @@ internal object PromptCachePolicy {
      */
     fun metadataUserIdHash(config: ProviderConfig, options: RequestOptions): String {
         val sent = config.type == ProviderType.ANTHROPIC &&
-            sendsSafetyUserId(config.baseUrl)
+            sendsSafetyUserId(config.baseUrl) && options.cacheStrip < 2
         return diagnosticHash(
             "metadataUserId",
             if (sent) safetyIdentifier else "ah2-metadata-user-id-absent-v1",
@@ -883,7 +885,8 @@ internal object PromptCachePolicy {
         // Meta Messages / Anthropic origins. Everywhere else the
         // absent sentinel, so appearing or disappearing diffs.
         val safetySent = (meta && strip < 2) ||
-            (config.type == ProviderType.ANTHROPIC && sendsSafetyUserId(config.baseUrl))
+            (config.type == ProviderType.ANTHROPIC &&
+                sendsSafetyUserId(config.baseUrl) && options.cacheStrip < 2)
         val safetyHash = diagnosticHash(
             "safety",
             if (safetySent) safetyIdentifier else "ah2-safety-absent-v1",

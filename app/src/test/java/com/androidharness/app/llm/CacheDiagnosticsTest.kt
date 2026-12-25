@@ -218,6 +218,44 @@ class CacheDiagnosticsTest {
     }
 
     @Test
+    fun `long stop reason and pending names survive verbatim, secret drops`() {
+        // Device row: the stop token was cut at 48 chars
+        // ("...ErrorCodeNullMessageM") and the pending-names list
+        // ended mid-name ("shell,sh") under the old take(1200).
+        val stop = "pingFailedNotRetriedHttp400ErrorCodeNullMessage" +
+            "TheModelReturnedAnEmptyResponseBodyWithNoUsage" +
+            "AndNoFinishReasonAfterThePrefixWasSentAgain"
+        assertTrue(stop.length > 48)
+        val names = (1..80).joinToString(",") { "tool_name_$it" } +
+            ",shell,shell_run"
+        val identity = CacheDiagnostics.sanitizeIdentityDetail(
+            "system=same;keepalivePriorStop=$stop;keepaliveStop=$stop;" +
+                "toolSchemaFrozenPending=82;" +
+                "toolSchemaFrozenPendingNames=$names")!!
+        assertTrue(identity, identity.contains("keepalivePriorStop=$stop"))
+        assertTrue(identity, identity.contains("keepaliveStop=$stop"))
+        assertTrue(identity, identity.endsWith(
+            "toolSchemaFrozenPendingNames=$names"))
+        // The combined identity is well past the old 1200-char cut
+        // and nothing in it was truncated mid-value.
+        assertTrue(identity.length > 1200)
+        // A secret-shaped stop value drops the field whole, even
+        // when short enough for the generic camel bound, and a
+        // hyphenated key never survives any field.
+        assertEquals(
+            "system=same",
+            CacheDiagnostics.sanitizeIdentityDetail(
+                "system=same;keepalivePriorStop=" +
+                    "pingFailedSk1234567890abcdef1234567890"))
+        assertEquals(
+            "system=same",
+            CacheDiagnostics.sanitizeIdentityDetail(
+                "system=same;keepaliveStop=sk1234567890ab"))
+        assertNull(CacheDiagnostics.sanitizeIdentityDetail(
+            "keepalivePriorStop=failed sk-secret-value here"))
+    }
+
+    @Test
     fun `systemKeyChanged field list survives sanitizing, free text does not`() {
         assertEquals(
             "system=changed;systemKeyChanged=settingsHash,conversationHash",
@@ -256,6 +294,122 @@ class CacheDiagnosticsTest {
         // A raw session id or call id can never ride these fields.
         assertNull(CacheDiagnostics.sanitizeIdentityDetail(
             "subagentShard=call-123e4567-e89b"))
+    }
+
+    @Test
+    fun `pending tool schema detail count equals full names shown nine of nine`() {
+        // Device report: count 9 over the eight names bg_list,
+        // file_history, file_info, file_restore, intent_handlers,
+        // remember, shell, shell_background. The producer capped the
+        // names at eight (take(8), and the sanitizer regex allowed
+        // eight) while the count kept the true total. With a ninth
+        // pending schema the detail must now carry all nine full
+        // names under the count of nine, and survive sanitizing
+        // verbatim instead of dropping or cutting the names field.
+        val pending = listOf(
+            "bg_list", "file_history", "file_info", "file_restore",
+            "intent_handlers", "remember", "shell", "shell_background",
+            "todo_write")
+        val detail = CacheDiagnostics.pendingToolSchemaDetail(pending)
+        assertEquals(
+            "toolSchemaFrozenPending=9;toolSchemaFrozenPendingNames=" +
+                pending.joinToString(","),
+            detail)
+        assertEquals(detail, CacheDiagnostics.sanitizeIdentityDetail(detail))
+        // Duplicates and blanks never inflate the count, and shell
+        // versus shell_background are distinct names, not a double
+        // count of one tool.
+        assertEquals(
+            detail,
+            CacheDiagnostics.pendingToolSchemaDetail(
+                pending + listOf("shell", " shell_background ", "")))
+        assertNull(CacheDiagnostics.pendingToolSchemaDetail(emptyList()))
+        assertNull(CacheDiagnostics.pendingToolSchemaDetail(listOf("", " ")))
+    }
+
+    @Test
+    fun `pending tool schema detail caps by whole names with exact remainder`() {
+        // Past the name cap the remainder is recorded, never cut
+        // mid-name: count 40 = 32 full names shown + 8 more.
+        val pending = (1..40).map { "tool_$it" }
+        val detail = CacheDiagnostics.pendingToolSchemaDetail(pending)!!
+        assertEquals(
+            "toolSchemaFrozenPending=40;toolSchemaFrozenPendingNames=" +
+                pending.take(32).joinToString(",") +
+                ";toolSchemaFrozenPendingMore=8",
+            detail)
+        assertEquals(detail, CacheDiagnostics.sanitizeIdentityDetail(detail))
+        // A name that is not a bounded tool-name token is counted in
+        // the remainder instead of poisoning the whole names field.
+        assertEquals(
+            "toolSchemaFrozenPending=3;toolSchemaFrozenPendingNames=" +
+                "shell,Workspaces;toolSchemaFrozenPendingMore=1",
+            CacheDiagnostics.pendingToolSchemaDetail(
+                listOf("shell", "plugin.tool", "Workspaces")))
+    }
+
+    @Test
+    fun `identity sanitizer never cuts a field or name in half`() {
+        // Long identity (base fields plus keepalive detail ahead of
+        // the pending names) used to hit the 1200-char cap inside
+        // the names list, persisting a partial last name such as
+        // "shell,sh". The full names field now survives past 1200.
+        val pending = listOf(
+            "bg_list", "file_history", "file_info", "file_restore",
+            "intent_handlers", "remember", "shell", "shell_background",
+            "todo_write")
+        val detail = CacheDiagnostics.pendingToolSchemaDetail(pending)!!
+        val numeric = listOf(
+            "idleMin", "lastMainAgeMin", "processAgeMin",
+            "idleSinceLastTouchMin", "keepalivePings",
+            "keepaliveLastAgeMin", "keepaliveNextMin", "keepaliveChats",
+            "keepaliveQueuedAgeMin", "keepaliveQueuedChats",
+            "keepaliveStoppedAgeMin", "keepaliveIntervalMin",
+            "keepaliveFullHitStreak", "keepaliveOverdueMin",
+            "keepaliveLastMainAgeMin", "stallMs", "stallRetry",
+            "prefixFloorChars", "msgTailDistance", "keySlot",
+            "subagentIter", "subagentBurst60s",
+        ).joinToString(";") { "$it=123456789" }
+        val padded = listOf(
+            "system=same", "tools=same", "history=append(+123456)",
+            "tail=same", "images=same", "params=same", "routingKey=same",
+            "strip=same", "wire=same", "endpoint=same", "model=same",
+            "headers=same", "headersOrder=same", "safety=same",
+            "fieldOrder=same", "keyIdentity=same", "retention=sent",
+            "appVersion=123456789->123456790", "telemetryEvent=return",
+            "divergenceClass=localMutation", "requestClass=main",
+            "keepaliveState=stopped",
+            "keepaliveStop=exactPrefixUnavailableAfterProcessRestart12345",
+            "keepalivePriorStop=exactPrefixUnavailableAfterProcessRestart12345",
+            "subagentHead=h0123456789abcdef0123456789abcdef0123456789abcd",
+            "subagentShard=h0123456789abcdef0123456789abcdef0123456789abcd",
+            "subagentTools=h0123456789abcdef0123456789abcdef0123456789abcd",
+            numeric,
+        ).joinToString(";")
+        assertTrue(padded.length > 1200)
+        val sanitized = CacheDiagnostics.sanitizeIdentityDetail(
+            "$padded;$detail;toolFreeze=disk")!!
+        assertTrue(sanitized, sanitized.length > 1200)
+        for (field in detail.split(";")) {
+            assertTrue(sanitized, field in sanitized.split(";"))
+        }
+        assertTrue(sanitized, sanitized.contains("shell,shell_background,todo_write"))
+        // Overflow drops whole fields: every surviving segment is a
+        // complete input field and the total stays bounded.
+        val manyNames = CacheDiagnostics.pendingToolSchemaDetail(
+            (1..32).map { "pending_tool_name_number_$it" })!!
+        val overflowRaw = "$padded;$manyNames;" +
+            "systemKeyChanged=isChat,cavemanInstalled,cavemanIntensity," +
+            "cavemanWenyan,pinnedInstructions,repoMapEnabled," +
+            "memoryAllowed,workspaceDisplayPath,searchDepth," +
+            "imageFrequency,conversationHash,settingsHash," +
+            "agentContextEnabled,enabledSkillNames,skillCatalogHash," +
+            "projectConfigHash,worldBookSystemHash,bodiesHash," +
+            "templateVersion"
+        val overflow = CacheDiagnostics.sanitizeIdentityDetail(overflowRaw)!!
+        assertTrue(overflow.length <= 2400)
+        val inputFields = overflowRaw.split(";").toSet()
+        assertTrue(overflow, overflow.split(";").all { it in inputFields })
     }
 
     @Test

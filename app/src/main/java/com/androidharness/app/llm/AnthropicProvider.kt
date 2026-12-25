@@ -176,8 +176,13 @@ class AnthropicProvider(
             // it has no documented use for. No prompt_cache_key,
             // prompt_cache_retention, safety_identifier, or user field is
             // added on this wire; unknown fields return HTTP 400 on Meta
-            // Messages.
-            if (PromptCachePolicy.sendsSafetyUserId(config.baseUrl)) {
+            // Messages. Strip level 2 (the no-safety-identity level)
+            // drops it: a keepalive ping whose metadata field 400s
+            // retries at strip 2 instead of stopping and letting the
+            // prefix go cold. Main turns send strip 0 here, so their
+            // wire is unchanged.
+            if (PromptCachePolicy.sendsSafetyUserId(config.baseUrl) &&
+                options.cacheStrip < 2) {
                 putJsonObject("metadata") { put("user_id", PromptCachePolicy.safetyIdentifier) }
             }
         }

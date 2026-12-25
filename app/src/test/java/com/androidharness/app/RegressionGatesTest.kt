@@ -17,7 +17,7 @@ class RegressionGatesTest {
             "shell-masked-failures", "memory-search-empty", "pil-preflight",
             "verifier-false-recheck", "keyboard-ime", "cache-freeze",
             "structured-errors-anti-thrash",
-            "max-cache-compaction-keepalive")) {
+            "max-cache-compaction-keepalive", "keepalive-400")) {
             assertTrue(gate, script.contains("\"$gate\""))
         }
         // Zero-executed named class fails, and so does deleting the one
@@ -42,7 +42,10 @@ class RegressionGatesTest {
             "image read preflight converts or blocks",
             "cleanup verified 33 of 33 clears false recheck exact regression",
             "unknown keeps recheck and lint does not erase failed test",
-            "chain recheck recovers and read only shell does not stale")) {
+            "chain recheck recovers and read only shell does not stale",
+            "keepalive 400 cold return exact fixture names cause pending and stop",
+            "keepalive stop reason token is not truncated at 48 chars",
+            "nine pending names and long keepalive stop survive identity sanitizing")) {
             assertTrue(method, script.contains(method))
         }
         for (workflow in listOf(".github/workflows/androidharness2-build.yml",

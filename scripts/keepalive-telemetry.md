@@ -1,7 +1,7 @@
 # Keepalive telemetry: measuring the eviction curve
 
 Keepalive Option C (first ping 25m, 30m after a full hit, budget
-50% of the cold-miss extra, 10h cap, stop below 95% hit, 1-token
+50% of the cold-miss extra, 10h cap, stop below 95% hit, 16-token
 output, thinking off) only saves money if provider eviction is a
 resettable inactivity TTL. If eviction is pressure-only, no ping
 schedule resets it and keepalive is a steady small loss. That is

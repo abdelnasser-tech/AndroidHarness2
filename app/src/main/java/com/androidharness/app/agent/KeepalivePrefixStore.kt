@@ -46,9 +46,16 @@ import kotlinx.serialization.json.putJsonObject
  * prompt, tool schemas, and stable message wire fields — the same
  * material the chat DB already holds. Capped per file and by file
  * count with LRU eviction; an oversized prefix simply is not stored
- * and reconstruction remains the fallback. Deleted on keepalive
- * cancel (new user turn, settings off) and overwritten at every
- * schedule. Replay binding is content, not generation or app
+ * and reconstruction remains the fallback. Deleted only when the
+ * chat itself is deleted or truncated (or a policy block forbids
+ * resending it): every other stop, cancel, gate failure, failed
+ * ping, and app update keeps the bytes, because replay re-verifies
+ * system, tools, routing, and the history head before billing, so
+ * retained bytes can never bill a cold call, while purging them
+ * forfeited the whole prefix when the stop reason later cleared
+ * (key restored, catalog fixed by an update, provider switched
+ * back). Overwritten at every schedule. Replay binding is content,
+ * not generation or app
  * version: the caller accepts stored bytes only when the recorded
  * system/tools hashes and routing identity still match (see
  * keepaliveStoredPrefixAcceptable), so an app update or a
@@ -87,8 +94,23 @@ internal class KeepalivePrefixStore(
     private fun fileFor(sessionId: String): File =
         File(dir, FrozenSystemCache.sha256(sessionId) + ".json")
 
-    /** True when stored. Oversized or failed writes return false; never throws. */
-    fun save(sessionId: String, stored: Stored): Boolean = synchronized(lock) {
+    /**
+     * True when stored. Oversized or failed writes return false;
+     * never throws, and never destroys the previously stored
+     * prefix: the old bytes stay replayable until the new file is
+     * fully written, synced, and renamed over them. (The old
+     * rename fallback deleted the target first, so a failed
+     * second rename left no prefix at all.) [protectedSessionIds]
+     * are chats with live coverage registration; LRU eviction
+     * takes unprotected files first, so scheduling many small
+     * chats cannot evict a covered chat's exact prefix out from
+     * under its scheduled ping.
+     */
+    fun save(
+        sessionId: String,
+        stored: Stored,
+        protectedSessionIds: Set<String> = emptySet(),
+    ): Boolean = synchronized(lock) {
         runCatching {
             val bytes = encode(stored).toByteArray(Charsets.UTF_8)
             if (bytes.size.toLong() > maxFileBytes) return false
@@ -101,15 +123,28 @@ internal class KeepalivePrefixStore(
                     out.flush()
                     out.fd.sync()
                 }
+                check(tmp.length() == bytes.size.toLong()) {
+                    "keepalive prefix short write"
+                }
                 if (!tmp.renameTo(target)) {
-                    target.delete()
-                    check(tmp.renameTo(target)) { "keepalive prefix rename failed" }
+                    // Same-directory rename over an existing file
+                    // can fail on some filesystems; move with
+                    // replace instead of deleting the good target
+                    // first and hoping the retry lands.
+                    java.nio.file.Files.move(
+                        tmp.toPath(), target.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    )
                 }
                 target.setLastModified(System.currentTimeMillis())
             } finally {
                 tmp.delete()
             }
-            prune(keep = target)
+            prune(
+                keep = target,
+                protectedNames = protectedSessionIds
+                    .map { fileFor(it).name }.toSet(),
+            )
             true
         }.getOrDefault(false)
     }
@@ -167,15 +202,32 @@ internal class KeepalivePrefixStore(
         }
     }
 
-    private fun prune(keep: File) {
-        dir.listFiles()?.filter { it.name.contains(".tmp-") }?.forEach { it.delete() }
+    private fun prune(keep: File, protectedNames: Set<String> = emptySet()) {
+        // Only stale tmp files: another store instance (freeze
+        // recovery constructs its own) may be mid-save, and
+        // deleting its in-flight tmp turned that save into a
+        // failed rename. A crashed save's tmp ages out here.
+        val staleBefore = System.currentTimeMillis() - TMP_STALE_MS
+        dir.listFiles()
+            ?.filter { it.name.contains(".tmp-") && it.lastModified() < staleBefore }
+            ?.forEach { it.delete() }
         while (true) {
             val files = dir.listFiles()
                 ?.filter { it.isFile && FILE_NAME.matches(it.name) }
                 .orEmpty()
             if (files.size <= maxFiles &&
                 files.sumOf { it.length() } <= MAX_TOTAL_BYTES) return
-            val victim = files.filter { it != keep }.minByOrNull { it.lastModified() }
+            // Unprotected LRU first. Protected (live coverage)
+            // files evict only when nothing else can go, and the
+            // just-saved file never evicts itself; if protected
+            // files alone exceed the caps, keep them and exceed
+            // the soft total rather than strand a scheduled ping
+            // (covered chats are capped at 3 by policy, each file
+            // at maxFileBytes, so this stays bounded).
+            val candidates = files.filter { it != keep }
+            val victim = candidates
+                .filter { it.name !in protectedNames }
+                .minByOrNull { it.lastModified() }
                 ?: return
             victim.delete()
         }
@@ -380,6 +432,8 @@ internal class KeepalivePrefixStore(
         // prune so disk use cannot grow as maxFileBytes x maxFiles.
         const val MAX_FILES = 8
         const val MAX_TOTAL_BYTES = 24L * 1024 * 1024
+        /** In-flight saves finish in well under this; older tmp is crash debris. */
+        const val TMP_STALE_MS = 60L * 60L * 1000L
         private val FILE_NAME = Regex("[0-9a-f]{64}\\.json")
     }
 }

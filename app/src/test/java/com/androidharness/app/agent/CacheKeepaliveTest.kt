@@ -93,21 +93,26 @@ class CacheKeepaliveTest {
     fun `keepalive options keep main routing key but record keepalive class`() {
         val captured = RequestOptions(
             cacheClass = "main", maxOutputTokens = 32_768, thinking = ThinkingLevel.MAX,
-            metaReasoningSummary = MetaReasoningSummary.CONCISE, temperature = 0.2,
+            metaReasoningSummary = MetaReasoningSummary.DETAILED, temperature = 0.2,
             metaCacheRetention24h = false, debugGroup = "main-turn", debugAttempt = 3, debugKeySlot = 0,
         )
         val options = cacheKeepaliveOptions(captured, keySlot = 2)
         assertEquals("keepalive", options.cacheClass)
         assertEquals("main", options.cacheRoutingClass)
-        // Generation params do NOT replay: one output token,
-        // thinking off, custom reasoning cleared. Thinking bills at
-        // the output rate, 175x cached input.
-        assertEquals(1, options.maxOutputTokens)
+        // Generation params do NOT replay: 16 output tokens,
+        // thinking off, summary AUTO, custom reasoning cleared.
+        // Ember resolves off to mandatory minimal reasoning, so a
+        // 1-token cap plus the main detailed summary is the
+        // inferred ping rejection root; 16 matches the health
+        // probe cap. The captured main summary stays detailed.
+        assertEquals(16, options.maxOutputTokens)
+        assertEquals(16, CacheKeepalivePolicy.PING_MAX_OUTPUT_TOKENS)
         assertEquals(ThinkingLevel.OFF, options.thinking)
         assertTrue(options.forceThinkingOff)
         assertTrue(options.customReasoning.isEmpty())
         assertTrue(options.customThinkingLevels.isEmpty())
-        assertEquals(MetaReasoningSummary.CONCISE, options.metaReasoningSummary)
+        assertEquals(MetaReasoningSummary.AUTO, options.metaReasoningSummary)
+        assertEquals(MetaReasoningSummary.DETAILED, captured.metaReasoningSummary)
         assertEquals(0.2, options.temperature!!, 0.0)
         assertTrue(options.metaCacheRetention24h)
         assertNull(options.debugGroup)
@@ -143,13 +148,15 @@ class CacheKeepaliveTest {
             assertEquals(475, CacheKeepalivePolicy.backoffCoverageMinutes(10, pings))
             assertTrue(spent <= budget + 1e-12)
         }
-        // 400k fixture, output priced at the one-token ping cap.
+        // 400k fixture, output priced at the 16-token ping cap:
+        // 16 x 0.35/1M = 0.0000056, cold ping input 400,128 x
+        // 0.07/1M plus that output.
         val economics = CacheKeepalivePolicy.economics(
             "muse-ember-1.1", 400_000, finalTurnBoundTokens = 128)!!
         assertEquals(0.00080026, economics.cachedPingCostUsd, 1e-8)
         assertEquals(0.02720870, economics.coldMissExtraUsd, 1e-8)
-        assertEquals(0.00000035, economics.maxOutputCostUsd, 1e-12)
-        assertEquals(0.02800931, economics.coldPingCostUsd, 1e-8)
+        assertEquals(0.0000056, economics.maxOutputCostUsd, 1e-12)
+        assertEquals(0.02801456, economics.coldPingCostUsd, 1e-8)
         // Accepted tail risk, named: 16 cached pings then an
         // eviction cold ping totals ~1.53x the extra. Bounding that
         // worst case collapsed coverage to one ping and lost more
@@ -204,6 +211,41 @@ class CacheKeepaliveTest {
         assertEquals(118, KeepaliveRecord.fromJson(record.toJson())!!.appVersionCode)
         val legacy = record.toJson().apply { remove("appVersionCode") }
         assertEquals(0, KeepaliveRecord.fromJson(legacy)!!.appVersionCode)
+    }
+
+    @Test
+    fun `stop reason token keeps full provider message and redacts secrets`() {
+        // Device stop was cut at 48 chars mid-word
+        // ("...ErrorCodeNullMessageM"); the full sentence now
+        // camelizes verbatim past that bound.
+        val token = keepaliveStopReasonToken(
+            "ping failed, not retried: HTTP 400 error code null " +
+                "message the model returned an empty response body " +
+                "with no usage and no finish reason")
+        assertEquals(
+            "pingFailedNotRetriedHttp400ErrorCodeNullMessage" +
+                "TheModelReturnedAnEmptyResponseBodyWithNoUsage" +
+                "AndNoFinishReason",
+            token)
+        assertTrue(token.length > 48)
+        // And it round-trips the identity sanitizer verbatim.
+        val identity = CacheDiagnostics.sanitizeIdentityDetail(
+            "keepalivePriorStop=$token")!!
+        assertEquals("keepalivePriorStop=$token", identity)
+        // Secrets, URLs, and opaque ids redact before camelizing;
+        // the rest of the reason survives, single-line.
+        val redacted = keepaliveStopReasonToken(
+            "ping failed HTTP 401 message bad key " +
+                "sk-1234567890abcdef1234567890 at " +
+                "https://api.example.com/v1?id=1234567890abcdef " +
+                "bearer abcdef1234567890abcdef1234567890abcdef12 retry")
+        assertFalse(redacted, redacted.contains("1234567890"))
+        assertFalse(redacted, redacted.lowercase().contains("sk"))
+        assertFalse(redacted, redacted.contains("example"))
+        assertTrue(redacted, redacted.contains("Redacted"))
+        assertTrue(redacted, redacted.endsWith("Retry"))
+        assertFalse(redacted.contains("\n"))
+        assertFalse(redacted.contains(" "))
     }
 
     @Test
@@ -273,12 +315,86 @@ class CacheKeepaliveTest {
             },
         )
         assertNull(keepalive["tool_choice"])
-        // Ping generation is minimal: one output token, minimal
+        // Ping generation is minimal: 16 output tokens, minimal
         // effort. Ember cannot turn reasoning off ("none" is a 400
         // and omitting effort inherits the server-side max), so an
         // explicit Off resolves to minimal, the cheapest accepted.
-        assertEquals("1", keepalive["max_tokens"]!!.jsonPrimitive.content)
+        // A 1-token cap under that mandatory reasoning is the
+        // inferred rejection root; 16 matches the health probe.
+        assertEquals("16", keepalive["max_tokens"]!!.jsonPrimitive.content)
         assertEquals("minimal", keepalive["reasoning_effort"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `responses ping body pins 16 tokens minimal effort auto summary and tail`() {
+        val provider = OpenAiResponsesProvider(OkHttpClient(), ProviderFactory.json)
+        val meta = config(type = ProviderType.OPENAI_RESPONSES)
+        val tools = listOf(
+            ToolSchema("zeta", "z", Json.parseToJsonElement("{}").jsonObject),
+            ToolSchema("alpha", "a", Json.parseToJsonElement("{}").jsonObject),
+        )
+        val messages = listOf(ChatMessage(Role.USER, "hi"))
+        val captured = RequestOptions(
+            maxOutputTokens = 32_768, thinking = ThinkingLevel.MAX,
+            metaReasoningSummary = MetaReasoningSummary.DETAILED,
+        )
+        val main = provider.buildRequestBody(meta, "system", messages, tools, captured)
+        val keepalive = provider.buildRequestBody(
+            meta,
+            "system",
+            messages + ChatMessage(
+                Role.USER, "Cache keepalive. Reply OK. Do not call tools.",
+                ephemeral = true),
+            tools,
+            cacheKeepaliveOptions(captured),
+        )
+        // Prefix identity replays exactly: key, retention, safety,
+        // tool order, and every input item before the tail.
+        assertEquals(main["prompt_cache_key"], keepalive["prompt_cache_key"])
+        assertEquals("24h", keepalive["prompt_cache_retention"]!!.jsonPrimitive.content)
+        assertEquals(main["safety_identifier"], keepalive["safety_identifier"])
+        assertEquals(
+            listOf("zeta", "alpha"),
+            keepalive["tools"]!!.jsonArray.map {
+                it.jsonObject["name"]!!.jsonPrimitive.content
+            },
+        )
+        assertNull(keepalive["tool_choice"])
+        val mainInput = main["input"]!!.jsonArray
+        val pingInput = keepalive["input"]!!.jsonArray
+        assertEquals(mainInput.size + 1, pingInput.size)
+        assertEquals(mainInput, pingInput.dropLast(1))
+        // Tail shape: one appended user input_text item, nothing else.
+        val tail = pingInput.last().jsonObject
+        assertEquals("user", tail["role"]!!.jsonPrimitive.content)
+        val tailContent = tail["content"]!!.jsonArray
+        assertEquals(1, tailContent.size)
+        assertEquals(
+            "input_text",
+            tailContent[0].jsonObject["type"]!!.jsonPrimitive.content)
+        assertEquals(
+            "Cache keepalive. Reply OK. Do not call tools.",
+            tailContent[0].jsonObject["text"]!!.jsonPrimitive.content)
+        // Generation is ping-minimal, not main replay: 16 output
+        // tokens, mandatory minimal effort (Ember rejects "none"),
+        // AUTO summary instead of the main detailed summary, and
+        // the encrypted-content include retained. A 1-token cap
+        // under mandatory reasoning plus a detailed summary is
+        // the inferred rejection root.
+        assertEquals(
+            "16", keepalive["max_output_tokens"]!!.jsonPrimitive.content)
+        val reasoning = keepalive["reasoning"]!!.jsonObject
+        assertEquals("minimal", reasoning["effort"]!!.jsonPrimitive.content)
+        assertEquals("auto", reasoning["summary"]!!.jsonPrimitive.content)
+        assertEquals(
+            listOf("reasoning.encrypted_content"),
+            keepalive["include"]!!.jsonArray.map { it.jsonPrimitive.content },
+        )
+        // Main turn is untouched: detailed summary stays detailed.
+        assertEquals(
+            "detailed",
+            main["reasoning"]!!.jsonObject["summary"]!!.jsonPrimitive.content)
+        assertEquals(MetaReasoningSummary.DETAILED, captured.metaReasoningSummary)
     }
 
     @Test
@@ -319,7 +435,10 @@ class CacheKeepaliveTest {
         assertEquals("keepalive", ping.cacheClass)
         assertEquals("main", ping.cacheRoutingClass)
         assertTrue(ping.metaCacheRetention24h)
-        assertEquals(MetaReasoningSummary.DETAILED, ping.metaReasoningSummary)
+        // Reconstructed main summary is detailed; the ping copy
+        // downgrades to AUTO without touching it.
+        assertEquals(MetaReasoningSummary.AUTO, ping.metaReasoningSummary)
+        assertEquals(MetaReasoningSummary.DETAILED, options.metaReasoningSummary)
     }
 
     @Test
@@ -786,8 +905,42 @@ class CacheKeepaliveTest {
         assertTrue(isRecoverableStaleStop(
             "ping failed, not retried: HTTP 400 duplicate item found"))
         assertTrue(isRecoverableStaleStop("HTTP 400 Duplicate item"))
+        // A plain ping failure is transient, not stale: routing
+        // it through the stale branch overwrote its detail with a
+        // non-transient awaiting note when exactOptions was false
+        // and the chat never re-armed after update/foreground.
+        assertFalse(isRecoverableStaleStop(
+            "ping failed, not retried: HTTP 400 invalid request"))
+        assertTrue(keepaliveTransientStop(
+            "ping failed, not retried: HTTP 400 invalid request"))
         assertFalse(isRecoverableStaleStop("not eligible"))
         assertFalse(isRecoverableStaleStop("waiting for idle interval"))
+    }
+
+    @Test
+    fun `keepalive stop reason token is not truncated at 48 chars`() {
+        // The recorded fixture stop ended at the status code
+        // (pingFailedNotRetriedHttp400); provider detail after it
+        // must survive the token bound and the identity allowlist
+        // whole, so the cold row can name the full cause.
+        val token = keepaliveStopReasonToken(
+            "ping failed, not retried: HTTP 400 invalid request " +
+                "parameter prompt cache key rejected")
+        assertEquals(
+            "pingFailedNotRetriedHttp400InvalidRequestParameter" +
+                "PromptCacheKeyRejected", token)
+        assertTrue(token, token.length > 48)
+        val identity = CacheDiagnostics.sanitizeIdentityDetail(
+            "keepalivePriorStop=" + token)!!
+        assertTrue(identity, identity.contains("keepalivePriorStop=" + token))
+        // Still bounded and separator-free: no free text, fields,
+        // or session material can ride the token into a row.
+        val hostile = keepaliveStopReasonToken(
+            "x;keepalivePings=99 session-secret " + "word ".repeat(40))
+        assertTrue(hostile, hostile.length <= 96)
+        assertFalse(hostile, hostile.contains(";"))
+        assertFalse(hostile, hostile.contains("="))
+        assertFalse(hostile, hostile.contains("-"))
     }
 
     @Test
@@ -926,8 +1079,10 @@ class CacheKeepaliveTest {
         assertTrue(wiring.contains("engine.sideContexts.clear(sessionId)"))
         // B4: deletion also drops the side context.
         assertTrue(wiring.contains("engine.sideContexts.clear(it)"))
-        // stop()/gate-stop purge the stored exact prefix, not just
-        // cancel(): cancel, stop, and recordGateStop each delete.
+        // cancel/stop/gate-stop each purge the stored exact
+        // prefix for deletion/truncation/policy reasons, gated
+        // by keepaliveStopKeepsStoredPrefix so no other stop
+        // (failed ping, update verdict, toggle) destroys bytes.
         assertTrue(
             Regex("prefixStore\\.delete\\(sessionId\\)")
                 .findAll(keepalive).count() >= 3)
@@ -1014,7 +1169,8 @@ class CacheKeepaliveTest {
         val economics = CacheKeepalivePolicy.economics(
             "muse-ember-1.1", 872_609, finalTurnBoundTokens = 0)!!
         assertEquals(0.001745, economics.cachedPingCostUsd, 0.000001)
-        assertEquals(0.061083, economics.coldPingCostUsd, 0.000001)
+        // Cold ping is cold input plus the 16-token output cap.
+        assertEquals(0.061088, economics.coldPingCostUsd, 0.000001)
         assertEquals(0.059337, economics.coldMissExtraUsd, 0.000001)
         val budget = CacheKeepalivePolicy.maxTotalCostUsd(economics)
         assertEquals(economics.coldMissExtraUsd * 0.50, budget, 1e-12)
@@ -1286,16 +1442,38 @@ class CacheKeepaliveTest {
             "arming failed: IllegalStateException: boom",
             "disabled in settings",
             "24h retention is off",
+            // Provider/key/price/eligibility gates can be fixed
+            // in settings and the re-armed ping re-checks every
+            // gate before billing, so they are transient, not
+            // terminal. One ping failure of any non-policy code
+            // is transient too.
+            "provider was removed",
+            "provider or model changed",
+            "captured generation params changed",
+            "recorded provider key unavailable or changed",
+            "unknown or uneconomical price",
+            "not eligible: context 50000 tokens is below the minimum",
+            "not eligible: unknown price, ping cost cannot be bounded",
+            "chat became active",
+            "ping failed, not retried: HTTP 400 bad request",
+            "ping failed, not retried: HTTP 401 unauthorized",
+            "ping failed, not retried: HTTP 429 rate limited",
+            "ping failed, not retried: java.net.UnknownHostException",
         )) assertTrue(detail, keepaliveTransientStop(detail))
         for (detail in listOf(
             "keepalive cached-spend budget reached",
             "keepalive duration cap reached (30h idle period)",
             "max pings cap reached (24 of 24)",
             "cache had evicted, ping repopulated it",
-            "provider or model changed",
-            "recorded provider key unavailable or changed",
+            "retention probe evicted at 60m idle, ping repopulated it",
+            "ping usage did not report cache; stopping keepalive",
             "new user turn arrived",
-            "not eligible: context 50000 tokens is below the minimum",
+            "new user turn",
+            "session deleted",
+            "history truncated",
+            "cancelled",
+            "exact prefix changed before keepalive",
+            "exact prefix unavailable after process restart",
             // Policy failures never re-arm, however phrased: the
             // ping would resend blocked history unchanged.
             "ping failed, not retried: HTTP 403 user_blocked",
@@ -1303,6 +1481,109 @@ class CacheKeepaliveTest {
         )) assertFalse(detail, keepaliveTransientStop(detail))
         assertFalse(isRecoverableStaleStop(
             "ping failed, not retried: HTTP 403 user_blocked"))
+    }
+
+    @Test
+    fun `one ping failure schedules bounded backoff retry not terminal stop`() {
+        val minute = 60_000L
+        // The incident shape: one HTTP 400 on an idle phone. It
+        // must schedule its own retry, not stop until foreground.
+        val one400 = "ping failed, not retried: HTTP 400 bad request"
+        assertTrue(keepaliveShouldScheduleFailureRetry(one400, 0))
+        assertTrue(keepaliveShouldScheduleFailureRetry(
+            "ping failed, not retried: java.net.SocketTimeoutException", 0))
+        assertTrue(keepaliveShouldScheduleFailureRetry(
+            "keepalive worker failed before pinging: IOException: boom", 0))
+        assertTrue(keepaliveShouldScheduleFailureRetry(
+            "recorded provider key unavailable or changed", 0))
+        assertTrue(keepaliveShouldScheduleFailureRetry(
+            "provider was removed", 0))
+        assertTrue(keepaliveShouldScheduleFailureRetry(
+            "unknown or uneconomical price", 0))
+        assertTrue(keepaliveShouldScheduleFailureRetry(
+            "not eligible: unknown price, ping cost cannot be bounded", 0))
+        // Bounded series: 5m, 10m, 20m, then exhausted and the
+        // stop is terminal for the idle period. Backoff itself
+        // is capped, never infinite.
+        assertEquals(5 * minute, keepaliveFailureBackoffMs(0))
+        assertEquals(10 * minute, keepaliveFailureBackoffMs(1))
+        assertEquals(20 * minute, keepaliveFailureBackoffMs(2))
+        assertEquals(30 * minute, keepaliveFailureBackoffMs(3))
+        assertEquals(30 * minute, keepaliveFailureBackoffMs(99))
+        assertTrue(keepaliveShouldScheduleFailureRetry(one400, 2))
+        assertFalse(keepaliveShouldScheduleFailureRetry(
+            one400, KEEPALIVE_MAX_CONSECUTIVE_FAILURE_RETRIES))
+        // Never self-retry: policy, user-disabled, retention off,
+        // caps, deletion, new turn, exact-prefix identity, and
+        // the already-deferred global cap / arming failure.
+        for (detail in listOf(
+            "ping failed, not retried: HTTP 403 user_blocked",
+            "ping failed, not retried: content_policy_violation",
+            "disabled in settings",
+            "24h retention is off",
+            "global keepalive cost cap reached",
+            "arming failed: IllegalStateException: boom",
+            "keepalive cached-spend budget reached",
+            "keepalive duration cap reached (30h idle period)",
+            "max pings cap reached (24 of 24)",
+            "session deleted",
+            "history truncated",
+            "new user turn arrived",
+            "exact prefix unavailable after process restart",
+            "cache had evicted, ping repopulated it",
+        )) assertFalse(detail, keepaliveShouldScheduleFailureRetry(detail, 0))
+        // Failure counter round-trips; legacy records default 0.
+        val failed = KeepaliveRecord(
+            sessionId = "s", state = "scheduled",
+            detail = one400 + "; backoff retry scheduled",
+            consecutivePingFailures = 2)
+        assertEquals(2, KeepaliveRecord.fromJson(failed.toJson())!!
+            .consecutivePingFailures)
+        val legacy = failed.toJson().apply {
+            remove("consecutivePingFailures")
+        }
+        assertEquals(0, KeepaliveRecord.fromJson(legacy)!!
+            .consecutivePingFailures)
+        // Wiring pins: ping failure and gate stops route through
+        // the retry decision, and re-enabling in settings forces
+        // a recovery pass.
+        val keepalive = java.io.File(
+            "src/main/java/com/androidharness/app/agent/CacheKeepalive.kt")
+            .takeIf { it.isFile }?.readText()
+            ?: java.io.File(
+                "app/src/main/java/com/androidharness/app/agent/CacheKeepalive.kt")
+                .readText()
+        assertTrue(keepalive.contains("backoff retry scheduled"))
+        assertTrue(keepalive.contains(
+            "stopOrRetry(\"recorded provider key unavailable or changed\""))
+        assertTrue(keepalive.contains("consecutivePingFailures = 0"))
+    }
+
+    @Test
+    fun `failure rearm waits bounded backoff and old stop rearms due now`() {
+        val minute = 60_000L
+        val now = 10_000 * minute
+        val failed = KeepaliveRecord(
+            sessionId = "chat", state = "stopped",
+            lastMainAt = now - 60 * minute, lastPingAt = 0L,
+            currentIntervalMinutes = 25,
+            detail = "ping failed, not retried: HTTP 400 bad request",
+            stoppedAt = now - minute,
+            consecutivePingFailures = 1,
+        )
+        // Foreground a minute after the failure: re-arm is
+        // scheduled but waits the remaining backoff (10m from the
+        // stop), so resume churn cannot re-fire the ping at once.
+        assertEquals(now + 9 * minute, keepaliveRearmNextPingAt(failed, now))
+        // Stopped hours ago (the idle-528m shape): the floor is
+        // long past, re-arm is due now, never pushed indefinitely.
+        assertEquals(now, keepaliveRearmNextPingAt(
+            failed.copy(stoppedAt = now - 528 * minute), now))
+        // Non-failure transient stops keep the old anchoring.
+        assertEquals(now, keepaliveRearmNextPingAt(
+            failed.copy(
+                detail = "global keepalive cost cap reached",
+                stoppedAt = now - minute), now))
     }
 
     @Test
@@ -1563,9 +1844,12 @@ class CacheKeepaliveTest {
     fun `ping ledger cost clamps cached to billed input`() {
         val prices = com.androidharness.app.llm.ModelsDev
             .metaCachePrices("muse-ember-1.1", 400_000)!!
-        // 100k fresh at 0.07 + 300k cached at 0.002 + 1 output at 0.35, per 1M.
-        assertEquals(0.007 + 0.0006 + 0.00000035,
-            CacheKeepalivePolicy.pingCostUsd(prices, 400_000, 300_000, 1), 1e-12)
+        // 100k fresh at 0.07 + 300k cached at 0.002 + 16 output
+        // at 0.35, per 1M: output at the full ping cap.
+        assertEquals(0.007 + 0.0006 + 0.0000056,
+            CacheKeepalivePolicy.pingCostUsd(
+                prices, 400_000, 300_000,
+                CacheKeepalivePolicy.PING_MAX_OUTPUT_TOKENS), 1e-12)
         // Bogus cached > input charges at most the prompt, at read rate.
         assertEquals(0.0008,
             CacheKeepalivePolicy.pingCostUsd(prices, 400_000, 900_000, 0), 1e-12)
@@ -1763,13 +2047,23 @@ class CacheKeepaliveTest {
             file.writeText(file.readText().replace(
                 "\"version\":1", "\"version\":99"))
             assertEquals(messages, store.loadForReplay("s1")!!.messages)
-            // Recoverable stops keep the bytes; terminal stops purge.
+            // Every stop keeps the bytes except deletion,
+            // truncation, and policy blocks: replay re-verifies
+            // content and routing before billing, so purging on
+            // a new turn, provider change, or failed ping only
+            // forfeited the prefix when the reason cleared.
             assertTrue(keepaliveStopKeepsStoredPrefix(
                 "exact prefix unavailable after process restart (msg[99] diverged)"))
             assertTrue(keepaliveStopKeepsStoredPrefix(
                 "ping failed, not retried: HTTP 500"))
-            assertFalse(keepaliveStopKeepsStoredPrefix("new user turn arrived"))
-            assertFalse(keepaliveStopKeepsStoredPrefix("provider or model changed"))
+            assertTrue(keepaliveStopKeepsStoredPrefix("new user turn"))
+            assertTrue(keepaliveStopKeepsStoredPrefix("new user turn arrived"))
+            assertTrue(keepaliveStopKeepsStoredPrefix("provider or model changed"))
+            assertTrue(keepaliveStopKeepsStoredPrefix("disabled in settings"))
+            assertFalse(keepaliveStopKeepsStoredPrefix("session deleted"))
+            assertFalse(keepaliveStopKeepsStoredPrefix("history truncated"))
+            assertFalse(keepaliveStopKeepsStoredPrefix(
+                "ping failed, not retried: HTTP 403 user_blocked"))
             // Stopped exact-unavailable under the old build re-arms
             // once after an update, never without one.
             val stopped = record.copy(
@@ -1795,5 +2089,255 @@ class CacheKeepaliveTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `update and failed ping retain exact prefix and registration`() {
+        // Device shape: update + 528m idle, chats0 covered0
+        // pings0, return cold 0/230204 with system/tools/routing
+        // same and append+3. Simulate the full persistence leg:
+        // store under the old build, reload through a fresh store
+        // instance (process death) with a bumped versionCode and
+        // restamped generation, fail a ping, and prove the bytes
+        // and the re-arm registration both survive.
+        val dir = java.nio.file.Files.createTempDirectory("keepalive-prefix").toFile()
+        try {
+            val tools = listOf(ToolSchema(
+                "shell", "Run", Json.parseToJsonElement("{\"type\":\"object\"}").jsonObject))
+            // One synthetic message with no DB id between anchored
+            // ones: the id-head rescue must not die on it.
+            val messages = listOf(
+                ChatMessage(Role.USER, "goal", id = "m1"),
+                ChatMessage(Role.ASSISTANT, "compaction summary"),
+                ChatMessage(Role.USER, "next", id = "m3"),
+            )
+            val identity = "OPENAI_COMPAT|https://api.meta.ai/v1|muse-ember-1.1"
+            val snapshot = CachePrefixLogger.snapshot(
+                "frozen system", tools, messages, identity)
+            val stored = KeepalivePrefixStore.Stored(
+                generation = "gen-v141", systemPrompt = "frozen system",
+                tools = tools, messages = messages, chat = false,
+                providerId = "meta", model = "muse-ember-1.1",
+                baseUrl = "https://api.meta.ai/v1",
+                protocol = "OPENAI_COMPAT", cacheRoutingClass = "main",
+            )
+            assertTrue(KeepalivePrefixStore(dir).save("s1", stored))
+            // App update: new process, new store instance, record
+            // JSON round-tripped with versionCode 141 -> 142 and a
+            // restamped generation; system/tools/routing identical.
+            val record = KeepaliveRecord.fromJson(KeepaliveRecord(
+                sessionId = "s1", generation = "gen-v142",
+                state = "scheduled", providerId = "meta",
+                model = "muse-ember-1.1",
+                baseUrl = "https://api.meta.ai/v1",
+                protocol = "OPENAI_COMPAT", cacheRoutingClass = "main",
+                chat = false, systemHash = snapshot.systemHash,
+                toolsHash = snapshot.toolsHash,
+                messageHashes = "legacyformat",
+                contextTokens = 230_204,
+                startedAt = 1_000L, lastMainAt = 1_000L,
+                appVersionCode = 142,
+            ).toJson())!!
+            val persistedIds = listOf("m1", "m2", "m3", "m4", "m5", "m6")
+            val loaded = KeepalivePrefixStore(dir).loadForReplay("s1")!!
+            assertTrue(keepaliveStoredPrefixAcceptable(
+                record, loaded, identity, persistedIds))
+            // Anchored head edited: rescue still rejects.
+            assertFalse(keepaliveStoredPrefixAcceptable(
+                record, loaded, identity,
+                listOf("other", "m2", "m3")))
+            // Failed ping: stop detail keeps bytes and the
+            // registration stays transient-rearmable.
+            val failed = record.copy(
+                state = "stopped",
+                detail = keepaliveFailureDetail("HTTP 500", 0, false),
+                stoppedAt = 2_000L,
+            )
+            assertTrue(keepaliveStopKeepsStoredPrefix(failed.detail))
+            assertTrue(keepaliveShouldRearmTransient(
+                failed, now = 2_000L + 26 * 60_000L,
+                enabled = true, retentionOn = true, maxPings = 24))
+            assertEquals(messages,
+                KeepalivePrefixStore(dir).loadForReplay("s1")!!.messages)
+            // Update-fixable stops re-arm once after a version
+            // change; caps, new turns, and policy never do.
+            for (detail in listOf(
+                "exact prefix unavailable after process restart",
+                "recorded provider key unavailable or changed",
+                "provider was removed",
+                "provider or model changed",
+                "unknown or uneconomical price",
+                "not eligible: no captured main request to replay exactly",
+            )) {
+                assertTrue(detail, keepaliveShouldRearmAfterUpdate(
+                    failed.copy(detail = detail), appVersionChanged = true))
+                assertFalse(detail, keepaliveShouldRearmAfterUpdate(
+                    failed.copy(detail = detail), appVersionChanged = false))
+            }
+            for (detail in listOf(
+                "new user turn arrived",
+                "keepalive duration cap reached (30h idle period)",
+                "cache had evicted, ping repopulated it",
+                "ping failed, not retried: HTTP 403 user_blocked",
+            )) assertFalse(detail, keepaliveShouldRearmAfterUpdate(
+                failed.copy(detail = detail), appVersionChanged = true))
+            // A failed/oversized overwrite never destroys the
+            // previously stored good prefix.
+            val small = KeepalivePrefixStore(dir, maxFileBytes = 4096)
+            assertFalse(small.save("s1", stored.copy(
+                systemPrompt = "x".repeat(8192))))
+            assertEquals("frozen system",
+                small.loadForReplay("s1")!!.systemPrompt)
+            // Eviction: a covered chat's prefix is protected while
+            // unprotected LRU files evict around it.
+            val bounded = KeepalivePrefixStore(
+                dir, maxFileBytes = 100_000, maxFiles = 2)
+            assertTrue(bounded.save("covered", stored))
+            assertTrue(bounded.save("other1", stored))
+            assertTrue(bounded.save(
+                "other2", stored, protectedSessionIds = setOf("covered")))
+            assertTrue(bounded.loadForReplay("covered") != null)
+            assertTrue(bounded.loadForReplay("other2") != null)
+            // Wiring pins: gate stop preserves prior routing and
+            // coverage, schedule protects live registrations from
+            // eviction, recovery uses the generalized update
+            // re-arm, and no purge path bypasses the predicate.
+            val keepalive = java.io.File(
+                "src/main/java/com/androidharness/app/agent/CacheKeepalive.kt").readText()
+            assertTrue(keepalive.contains("priorHasPrefix"))
+            assertTrue(keepalive.contains("protectedSessionIds = records.values"))
+            assertTrue(keepalive.contains("keepaliveShouldRearmAfterUpdate("))
+            assertEquals(
+                Regex("prefixStore\\.delete\\(sessionId\\)")
+                    .findAll(keepalive).count(),
+                Regex("if \\(!keepaliveStopKeepsStoredPrefix\\(reason\\)\\) \\{\\s+prefixStore\\.delete")
+                    .findAll(keepalive).count())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `arm diagnostic separates not eligible from not rearmed`() {
+        // No record at all: arming never landed.
+        assertEquals("noneNoRecord", keepaliveArmDiagnostic(null))
+        val base = KeepaliveRecord(sessionId = "s")
+        assertEquals("armed", keepaliveArmDiagnostic(
+            base.copy(state = "scheduled")))
+        assertEquals("armed", keepaliveArmDiagnostic(
+            base.copy(state = "pinging")))
+        assertEquals("queued", keepaliveArmDiagnostic(
+            base.copy(state = "queued")))
+        assertEquals("armedBeforeTurn", keepaliveArmDiagnostic(
+            base.copy(state = "stopped", detail = "new user turn",
+                coveredBeforeTurn = true)))
+        // Gate stop: genuinely not eligible, reason in the stop.
+        assertEquals("notEligible", keepaliveArmDiagnostic(
+            base.copy(state = "stopped",
+                detail = "not eligible: no recorded key identity")))
+        assertEquals("disabled", keepaliveArmDiagnostic(
+            base.copy(state = "stopped", detail = "disabled in settings")))
+        // Eligible but transiently stopped and not re-armed:
+        // the registration-bug signature after update/foreground.
+        assertEquals("transientNotRearmed", keepaliveArmDiagnostic(
+            base.copy(state = "stopped",
+                detail = "ping failed, not retried: HTTP 400 boom")))
+        assertEquals("transientNotRearmed", keepaliveArmDiagnostic(
+            base.copy(state = "stopped",
+                detail = "awaiting next main turn after duplicate-item fix")))
+        // Diagnostics run after the turn-start cancel overwrote
+        // the detail; the preserved prior detail decides.
+        assertEquals("transientNotRearmedBeforeTurn",
+            keepaliveArmDiagnostic(base.copy(
+                state = "stopped", detail = "new user turn",
+                priorDetail = "ping failed, not retried: HTTP 400 boom")))
+        assertEquals("notEligibleBeforeTurn", keepaliveArmDiagnostic(
+            base.copy(state = "stopped", detail = "new user turn",
+                priorDetail = "not eligible: context below minimum")))
+        assertEquals("stoppedTerminal", keepaliveArmDiagnostic(
+            base.copy(state = "stopped",
+                detail = "keepalive cached-spend budget reached")))
+        // The token survives identity sanitization.
+        val identity = CacheDiagnostics.sanitizeIdentityDetail(
+            "keepaliveArm=transientNotRearmed;keepaliveChats=0")!!
+        assertTrue(identity, identity.contains(
+            "keepaliveArm=transientNotRearmed"))
+    }
+
+    @Test
+    fun `transient rearm is due now on update and anchored otherwise`() {
+        val minute = 60_000L
+        val now = 10_000 * minute
+        val stopped = KeepaliveRecord(
+            sessionId = "s", state = "stopped",
+            model = "muse-ember-1.1", systemHash = "system",
+            contextTokens = 400_000, exactOptions = false,
+            lastMainAt = now - 10 * minute, startedAt = now - 10 * minute,
+            currentIntervalMinutes = 25,
+            detail = "ping failed, not retried: HTTP 400 boom",
+        )
+        // Arm-on-update/foreground: eligible transient stop
+        // re-arms (exactOptions=false does not block it) and the
+        // ping is due now under the new build.
+        assertTrue(keepaliveShouldRearmTransient(
+            stopped, now, enabled = true, retentionOn = true, maxPings = 24))
+        assertEquals(now, keepaliveTransientRearmNextPingAt(
+            stopped, now, appVersionChanged = true))
+        // No update: interval anchors to last warm activity.
+        assertEquals(now + 15 * minute, keepaliveTransientRearmNextPingAt(
+            stopped, now, appVersionChanged = false))
+        // Due ping executes on any connected network; a future
+        // ping stays unmetered with the +30m metered fallback.
+        assertEquals("CONNECTED",
+            keepalivePrimaryNetworkType(now, now).name)
+        assertEquals("UNMETERED",
+            keepalivePrimaryNetworkType(now + minute, now).name)
+        assertEquals(31 * minute,
+            keepaliveMeteredFallbackDelayMs(now + minute, now))
+        assertNull(keepaliveMeteredFallbackDelayMs(now, now))
+    }
+
+    @Test
+    fun `arming failure keeps a landed scheduled record`() {
+        // Turn-end arm: record landed, enqueue threw. Keeping
+        // the registration lets foreground re-enqueue it instead
+        // of a stopped gate record un-arming an eligible chat.
+        assertTrue(keepaliveArmingFailureKeepsRecord(
+            KeepaliveRecord(sessionId = "s", state = "scheduled")))
+        assertTrue(keepaliveArmingFailureKeepsRecord(
+            KeepaliveRecord(sessionId = "s", state = "queued")))
+        assertFalse(keepaliveArmingFailureKeepsRecord(
+            KeepaliveRecord(sessionId = "s", state = "stopped")))
+        assertFalse(keepaliveArmingFailureKeepsRecord(null))
+        // Arm-on-turn-end itself: any warmed main request arms,
+        // a policy block never does.
+        assertTrue(keepaliveShouldArmAfterTurn(400_000, policyBlocked = false))
+        assertFalse(keepaliveShouldArmAfterTurn(400_000, policyBlocked = true))
+        assertFalse(keepaliveShouldArmAfterTurn(0, policyBlocked = false))
+    }
+
+    @Test
+    fun `registration wiring reenqueues and never poisons signatures`() {
+        // Source pins (manager is Android-bound): enqueue
+        // signatures record only after WorkManager accepted the
+        // work, the early-worker return re-arms, the overdue
+        // foreground rewrite is once-only, and the transient
+        // sweep stamps the version it re-armed under.
+        val keepalive = java.io.File(
+            "src/main/java/com/androidharness/app/agent/CacheKeepalive.kt")
+            .takeIf { it.isFile }?.readText()
+            ?: java.io.File(
+                "app/src/main/java/com/androidharness/app/agent/CacheKeepalive.kt")
+                .readText()
+        assertTrue(keepalive.indexOf(
+            "enqueuedSignatures[record.sessionId] = signature") >
+            keepalive.indexOf("cancelUniqueWork(workName(record.sessionId) + \"-metered\")"))
+        assertTrue(keepalive.contains(
+            "keepaliveTransientRearmNextPingAt("))
+        assertTrue(keepalive.contains("keepaliveArmDiagnostic(record)"))
+        assertTrue(keepalive.contains(
+            "keepaliveArmingFailureKeepsRecord(loadRecords()[sessionId])"))
+        assertFalse(keepalive.contains(
+            "awaiting next main turn after duplicate-item fix\")"))
     }
 }

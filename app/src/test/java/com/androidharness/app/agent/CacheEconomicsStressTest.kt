@@ -29,7 +29,7 @@ class CacheEconomicsStressTest {
         maxPings: Int = 24,
         idleMinutes: Int = 24 * 60,
         finalTurnBoundTokens: Int = 0,
-        outputTokens: Int = 1,
+        outputTokens: Int = CacheKeepalivePolicy.PING_MAX_OUTPUT_TOKENS,
     ): Run? {
         val economics = CacheKeepalivePolicy.economics(
             "muse-ember-1.1", tokens, finalTurnBoundTokens) ?: return null
@@ -77,10 +77,13 @@ class CacheEconomicsStressTest {
                 run!!
                 if (hit >= 0.95) {
                     // Continuing pings stay within the 50 percent
-                    // budget (plus one output token per ping, which
-                    // the input-only reserve does not price).
+                    // budget (plus the 16-token ping output per
+                    // ping, which the input-only reserve does not
+                    // price on the first ping).
                     assertTrue("$tokens/$hit spent ${run.spentUsd} > budget ${run.budgetUsd}",
-                        run.spentUsd <= run.budgetUsd + run.pings * 0.35 / 1_000_000.0 + 1e-9)
+                        run.spentUsd <= run.budgetUsd +
+                            run.pings * CacheKeepalivePolicy.PING_MAX_OUTPUT_TOKENS *
+                            0.35 / 1_000_000.0 + 1e-9)
                     assertTrue(run.spentUsd < run.coldMissExtraUsd)
                 }
                 if (hit < 0.95) assertEquals("$tokens/$hit must stop after eviction proof",
@@ -91,7 +94,7 @@ class CacheEconomicsStressTest {
 
     @Test fun `option C coverage is 16 pings to 475 minutes at default base`() {
         // Scale-invariant: 50 percent of a 34x saving buys 16
-        // full-hit pings at every prefix size once the one-token
+        // full-hit pings at every prefix size once the 16-token
         // output is reserved; 25m then 30m spacing lands the last
         // at 475 idle minutes (7.9h) on the old backoff spacing
         // this simulation mirrors, at half the old budget spend.

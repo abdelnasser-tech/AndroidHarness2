@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1-102 (versionCode 142)
+
+- Max-cache keepalive HTTP 400 fix: the ping no longer sends a 1-token output cap under mandatory minimal reasoning with a detailed summary (inferred rejection; ping now 16 tokens, summary auto, main detailed unchanged, prefix bytes identical). A ping 400 gets bounded classified fallbacks (max 2, non-prefix fields only, remembered shape), one failure schedules a bounded backoff retry instead of terminally stopping, provider/key/price/eligibility stops are transient, and registration re-arms after update/foreground/settings re-enable. Exact prefix bytes survive failed pings, gate stops, cancels, and updates (purge only on delete/truncate/policy). Full sanitized provider error (type/code/param/message) is captured and shown untruncated; pending tool-schema count equals full names shown plus explicit remainder. Device proof still owed: install over 4.1-101, ping without HTTP 400, Request 1 hit after idle/restart/update.
+- Docs and release prep: README version badge, FEATURES version line, CONTINUATION summary, and GAP-CLOSERS-4.1-100.md status now name 4.1-102. The deferred list in GAP-CLOSERS-4.1-100.md remains deferred unless named here; CI green is not device proof.
+
 ## 4.1-101 (versionCode 141)
 
 - Verifier false recheck fix: a verification recheck is no longer owed when the recorded check evidence already proves the result, closing the false recheck left by the 4.1-100 deterministic verification work. The 4.1-100 semantics otherwise stand: masked checks (`|| true`, trailing echo) and collect-only/dry-run runs do not count, echoed or catted verified fractions do not manufacture a pass, UNKNOWN keeps a prior owed recheck without creating a synthetic one, recovery stays scoped to the same normalized check, and read-only inspection after a pass does not stale it.

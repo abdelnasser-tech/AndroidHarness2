@@ -123,6 +123,20 @@ GATES = {
          P + "agent.CacheKeepaliveTest"],
         [],
     ),
+    # Cold return after keepalive ping HTTP 400 not retried: the
+    # exact 72.4 percent fixture, pending count equals listed
+    # names, and the stop reason survives untruncated.
+    "keepalive-400": (
+        [P + "ui.chat.CacheUsageTest",
+         P + "agent.CacheKeepaliveTest",
+         P + "llm.CacheDiagnosticsTest"],
+        [(P + "ui.chat.CacheUsageTest",
+          "keepalive 400 cold return exact fixture names cause pending and stop"),
+         (P + "agent.CacheKeepaliveTest",
+          "keepalive stop reason token is not truncated at 48 chars"),
+         (P + "llm.CacheDiagnosticsTest",
+          "nine pending names and long keepalive stop survive identity sanitizing")],
+    ),
 }
 
 

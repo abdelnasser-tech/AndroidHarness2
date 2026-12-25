@@ -157,7 +157,21 @@ private fun identityField(identity: String?, name: String): String? =
         ?.substringAfter('=')?.takeIf { it.isNotBlank() }
 
 /** Tool-schema changes held for the next fold, as recorded on a request row. */
-internal data class PendingToolSchemaFold(val count: Int, val names: List<String>)
+internal data class PendingToolSchemaFold(val count: Int, val names: List<String>) {
+    /** Pending schemas the names list does not show (capped or legacy rows). */
+    val moreCount: Int get() = (count - names.size).coerceAtLeast(0)
+
+    /**
+     * Names as shown beside [count]: every recorded full name, plus an
+     * explicit "+N more" for the remainder, so the count always equals
+     * the names shown plus the remainder. Legacy rows recorded under
+     * the old 8-name cap (count 9, eight names) read "+1 more" instead
+     * of silently disagreeing with their own count.
+     */
+    fun namesLabel(): String = (names + listOfNotNull(
+        moreCount.takeIf { it > 0 }?.let { "+$it more" },
+    )).joinToString(", ")
+}
 
 /**
  * Latest pending-schema state in [rows]: the last main row decides.
@@ -173,8 +187,11 @@ internal fun pendingToolSchemaFold(rows: List<UsageEventEntity>): PendingToolSch
     val names = (identityField(row.cacheIdentity, "toolSchemaFrozenPendingNames")
             ?: identityField(row.cacheIdentity, "toolSchemaPendingFoldNames"))
         ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
+        ?.distinct()
         .orEmpty()
-    return PendingToolSchemaFold(count, names)
+    // A recorded count below the names actually shown (corrupt or
+    // hand-edited row) must not headline fewer schemas than it lists.
+    return PendingToolSchemaFold(maxOf(count, names.size), names)
 }
 
 /**
@@ -208,14 +225,37 @@ internal fun upgradeReturn(row: UsageEventEntity): Triple<String, String, Int>? 
  * period may sit in keepalivePriorStop (a later new-turn stop
  * overwrote keepaliveStop) or still be keepaliveStop itself;
  * both fields carry the same bounded camel token, whose suffix
- * varies (AfterProcessRestart, ...NoSnapshot, truncated at 48
- * chars), so match the exactPrefixUnavailable head only.
+ * varies (AfterProcessRestart, ...NoSnapshot), so match the
+ * exactPrefixUnavailable head only.
  */
 private fun exactPrefixUnavailableStop(identity: String?): Boolean =
     listOf("keepalivePriorStop", "keepaliveStop").any { field ->
         identityField(identity, field)
             ?.startsWith("exactPrefixUnavailable") == true
     }
+
+/**
+ * Keepalive stopped because its ping failed with HTTP 400 and was
+ * not retried. Returns the full recorded stop token so the cold
+ * label can name the cause without truncating the reason; the
+ * token may carry provider detail after the Http400 head.
+ */
+private fun keepaliveHttp400Stop(identity: String?): String? {
+    val token = listOf("keepalivePriorStop", "keepaliveStop")
+        .firstNotNullOfOrNull { field ->
+            identityField(identity, field)?.takeIf {
+                it.startsWith("pingFailedNotRetriedHttp400") ||
+                    it.startsWith("pingFailedHttp400")
+            }
+        }
+    if (token != null) return token
+    // Structured capture (4.1-102): HTTP status in its own field.
+    return if (identityField(identity, "keepaliveStopHttp") == "400") {
+        listOf("keepalivePriorStop", "keepaliveStop")
+            .firstNotNullOfOrNull { identityField(identity, it) }
+            ?: "pingFailedHttp400"
+    } else null
+}
 
 /**
  * Prefix persistence identity across the restart/update: the
@@ -295,6 +335,33 @@ internal fun cacheMissReason(row: UsageEventEntity, force: Boolean = false): Str
         if (!force && row.cachedTokens * 100 >= row.inputTokens * 90) return null
         val identity = row.cacheIdentity
         val components = CacheDiagnostics.firstDiffComponents(row.firstDiff)
+        // Keepalive ping failed HTTP 400 and was not retried, with
+        // system/tools/routing proven unchanged and append-only
+        // history: name that recorded failure as the reason nothing
+        // held the prefix warm, instead of a generic expected-once
+        // upgrade return. The full stop token stays untruncated.
+        val http400Stop = keepaliveHttp400Stop(identity)
+        if (http400Stop != null && prefixIdentityUnchanged(identity) &&
+            identityField(identity, "divergenceClass") == "appendOnly") {
+            val pings = identityField(identity, "keepalivePings")
+            val chats = identityField(identity, "keepaliveChats")
+            val covered = identityField(identity, "keepaliveCoveredNow")
+            val coverage = listOfNotNull(
+                pings?.let { "$it pings sent" },
+                chats?.let { "$it keepalive chats" },
+                covered?.let { "covered now $it" },
+            ).joinToString(", ")
+            return "Cold after update ($from->$to) and $idle idle minutes: " +
+                "keepalive stopped after its ping failed with HTTP 400 and " +
+                "was not retried ($http400Stop)" +
+                (if (coverage.isNotEmpty()) ", with $coverage" else "") +
+                ", so nothing held the prefix warm across the gap. " +
+                "System, tools, and routing key are recorded unchanged " +
+                "and history is append-only. Provider expiry or eviction " +
+                "during the unpinged gap is inferred, not proven; this " +
+                "request re-warms it and keepalive re-arms from here. " +
+                "Identity: $identity."
+        }
         // Dec 25 device row: cold 0% after update, 535 idle
         // minutes, keepalive exactPrefixUnavailable, restart
         // divergence at msg[99], system/tools/routing recorded
@@ -1263,7 +1330,14 @@ internal fun cacheProblemKinds(
                 (boundedUpgradeHistory &&
                     (component.startsWith("msg[") ||
                         component.startsWith("msgCount(")))
-        }) return listOf("upgradeReturn")
+        }) return listOf(
+            // A recorded keepalive HTTP 400 failure is the named
+            // cause, not a benign expected-once upgrade return,
+            // when identity is proven unchanged and append-only.
+            if (keepaliveHttp400Stop(row.cacheIdentity) != null &&
+                prefixIdentityUnchanged(row.cacheIdentity) &&
+                identityField(row.cacheIdentity, "divergenceClass") ==
+                    "appendOnly") "keepalive400" else "upgradeReturn")
     val highHit = row.cachedTokens * 100 >= row.inputTokens * 90
     // Compaction is not a failure by itself. A warm replay that hits, a
     // by-design cold summary (different model, no prefix, too large,
@@ -1491,6 +1565,7 @@ private val CACHE_PROBLEM_LABELS = mapOf(
     "restart" to "restart/provider switch",
     "coldAfterIdle" to "cold after idle",
     "upgradeReturn" to "cold after update + long idle (expected once)",
+    "keepalive400" to "cold after keepalive ping HTTP 400 (not retried)",
     "adoption" to "prefix adoption (system+tools+history+routing)",
     "history" to "history change",
     "cold" to "cold cache",
@@ -1599,9 +1674,7 @@ internal fun problemCacheCopyText(
         pendingToolSchemaFold(rows.map(::exportSafeRow))?.let { pending ->
             appendLine(
                 "Pending tool schemas: ${pending.count} frozen out of this chat; " +
-                    "new chats use current schemas" +
-                    if (pending.names.isNotEmpty())
-                        " (${pending.names.joinToString(", ")})" else "")
+                    "new chats use current schemas (${pending.namesLabel()})")
         }
         if (rows.any { !isMainCacheRow(it) } && rows.any(::isMainCacheRow)) appendLine(
             "Headline rate covers main requests only. Compaction, subagent, " +
@@ -2084,7 +2157,7 @@ internal fun CacheUsageFooter(
                             uiContext.getString(
                                 R.string.ui_pending_tool_schemas,
                                 pending.count.toString(),
-                                pending.names.joinToString(", "),
+                                pending.namesLabel(),
                             ),
                             style = MaterialTheme.typography.labelSmall,
                             color = scheme.onSurfaceVariant,

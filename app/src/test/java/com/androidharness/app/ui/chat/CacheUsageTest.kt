@@ -1,5 +1,6 @@
 package com.androidharness.app.ui.chat
 
+import com.androidharness.app.agent.pendingToolSchemaIdentityDetail
 import com.androidharness.app.data.db.UsageEventEntity
 import com.androidharness.app.llm.CacheDiagnostics
 import com.androidharness.app.llm.ModelsDev
@@ -982,6 +983,62 @@ class CacheUsageTest {
         assertTrue(text.contains("Model: muse-ember-1.1"))
     }
 
+    @Test fun `pending schemas nine count eight legacy names reads plus one more`() {
+        // Exact device shape: count 9 over eight recorded names
+        // (bg_list, file_history, file_info, file_restore,
+        // intent_handlers, remember, shell, shell_background), from
+        // the old 8-name recording cap. The export must account for
+        // the ninth schema explicitly instead of listing eight names
+        // under a count of nine with no explanation.
+        val eight = listOf(
+            "bg_list", "file_history", "file_info", "file_restore",
+            "intent_handlers", "remember", "shell", "shell_background")
+        val legacy = row(342201, 0, model = "muse-ember-1.1").copy(
+            firstDiff = "firstRequestRestart+append(+4)+key",
+            cacheClass = "main",
+            cacheIdentity = "system=same;tools=same;" +
+                "toolSchemaFrozenPending=9;toolSchemaFrozenPendingNames=" +
+                eight.joinToString(","))
+        val pending = pendingToolSchemaFold(listOf(legacy))!!
+        assertEquals(9, pending.count)
+        assertEquals(eight, pending.names)
+        assertEquals(1, pending.moreCount)
+        assertEquals(eight.joinToString(", ") + ", +1 more", pending.namesLabel())
+        val text = problemCacheExportText(listOf(legacy))!!
+        assertTrue(text, text.contains(
+            "Pending tool schemas: 9 frozen out of this chat; " +
+                "new chats use current schemas (" +
+                eight.joinToString(", ") + ", +1 more)"))
+
+        // New rows record all nine full names: no remainder, and the
+        // count equals the names shown exactly.
+        val nine = eight + "todo_write"
+        val current = legacy.copy(
+            cacheIdentity = "system=same;tools=same;" +
+                CacheDiagnostics.pendingToolSchemaDetail(nine))
+        val currentPending = pendingToolSchemaFold(listOf(current))!!
+        assertEquals(9, currentPending.count)
+        assertEquals(nine, currentPending.names)
+        assertEquals(0, currentPending.moreCount)
+        val currentText = problemCacheExportText(listOf(current))!!
+        assertTrue(currentText, currentText.contains(
+            "Pending tool schemas: 9 frozen out of this chat; " +
+                "new chats use current schemas (" +
+                nine.joinToString(", ") + ")"))
+        assertFalse(currentText, currentText.contains("+1 more"))
+
+        // Duplicated recorded names never inflate the shown list,
+        // and a count below the names shown never headlines fewer
+        // schemas than it lists.
+        val duplicated = legacy.copy(
+            cacheIdentity = "toolSchemaFrozenPending=2;" +
+                "toolSchemaFrozenPendingNames=shell,shell,shell_background")
+        val dupPending = pendingToolSchemaFold(listOf(duplicated))!!
+        assertEquals(2, dupPending.count)
+        assertEquals(listOf("shell", "shell_background"), dupPending.names)
+        assertEquals("shell, shell_background", dupPending.namesLabel())
+    }
+
     @Test fun `export redacts free text from legacy rows at the boundary`() {
         // Identity/firstDiff are sanitized at insert, but a legacy or
         // hand-edited row must not smuggle prompt text, a URL, or a
@@ -1653,6 +1710,110 @@ class CacheUsageTest {
         assertTrue(shortReason, shortReason.contains(
             "exact prefix was unavailable (exactPrefixUnavailable)"))
         assertTrue(shortReason, shortReason.contains("candidates"))
+    }
+
+    @Test fun `keepalive 400 cold return exact fixture names cause pending and stop`() {
+        // Exact device fixture: headline 72.4 percent (677,596 of
+        // 935,869), Request 1 cold 0 of 230,204 after update
+        // 140->141 and 528 idle minutes, system/tools/routing same,
+        // append(+3), keepalive stopped with 0 pings, prior stop
+        // pingFailedNotRetriedHttp400, 0 chats, covered 0, and
+        // pending schemas recorded as count 9 beside only 8 names.
+        // The cold label must name the keepalive HTTP 400 cause,
+        // the pending count must equal the names actually listed,
+        // and the stop reason must stay untruncated.
+        val pendingNames = listOf(
+            "bg_kill", "bg_list", "env_status", "recall", "recent_chats",
+            "remember", "search_chats", "shell", "ask_user")
+        val pendingIdentity = pendingToolSchemaIdentityDetail(pendingNames)!!
+        val identity = "system=same;tools=same;history=append(+3);tail=same;" +
+            "params=same;routingKey=same;strip=same;wire=same;" +
+            "endpoint=same;model=same;headers=same;keyIdentity=same;" +
+            "retention=sent;idleMin=528;lastMainAgeMin=528;processAgeMin=0;" +
+            "appVersionChanged=1;appVersion=140->141;" +
+            "divergenceClass=appendOnly;keepaliveState=stopped;" +
+            "keepalivePings=0;keepaliveLastHit=0.0;" +
+            "keepaliveStop=newUserTurn;" +
+            "keepalivePriorStop=pingFailedNotRetriedHttp400;" +
+            "keepaliveChats=0;keepaliveCoveredNow=0;" + pendingIdentity
+        val sanitized = CacheDiagnostics.sanitizeIdentityDetail(identity)!!
+        for (field in listOf("system=same", "tools=same", "routingKey=same",
+            "idleMin=528", "appVersion=140->141",
+            "keepaliveState=stopped", "keepalivePings=0",
+            "keepalivePriorStop=pingFailedNotRetriedHttp400",
+            "keepaliveChats=0", "keepaliveCoveredNow=0",
+            "toolSchemaFrozenPending=9")) {
+            assertTrue(field, field in sanitized.split(";"))
+        }
+        val cold = row(230204, 0, model = "muse-ember-1.1").copy(
+            firstDiff = "firstRequestRestart+append(+3)", cacheClass = "main",
+            cacheIdentity = sanitized)
+        // Remaining headline requests re-warm: 677,596 of 705,665.
+        val warm = row(705665, 677596, model = "muse-ember-1.1").copy(
+            firstDiff = "append(+3)", cacheClass = "main",
+            cacheIdentity = pendingIdentity)
+        val rows = listOf(cold, warm)
+        val summary = cacheUsageSummary(rows)
+        assertEquals(935869L, summary.input)
+        assertEquals(677596L, summary.cached)
+        assertEquals("72.4", cachePercentage(summary.cached, summary.input))
+        assertEquals("Cache partial \u00b7 72.4%", summary.label)
+        assertEquals(1, summary.hits)
+        assertEquals(1, summary.misses)
+
+        // Cold label names the keepalive HTTP 400 cause, not a
+        // benign expected-once upgrade return or a restart switch.
+        assertEquals(listOf("keepalive400"), cacheProblemKinds(cold))
+        val problemSummary = cacheProblemSummary(rows)!!
+        assertTrue(problemSummary, problemSummary.contains(
+            "cold after keepalive ping HTTP 400 (not retried)"))
+        assertFalse(problemSummary, problemSummary.contains("expected once"))
+        assertFalse(problemSummary, problemSummary.contains(
+            "restart/provider switch"))
+        val reason = cacheMissReason(cold, force = true)!!
+        assertTrue(reason, reason.startsWith(
+            "Cold after update (140->141) and 528 idle minutes: " +
+                "keepalive stopped after its ping failed with HTTP 400 " +
+                "and was not retried (pingFailedNotRetriedHttp400)"))
+        assertTrue(reason, reason.contains(
+            "0 pings sent, 0 keepalive chats, covered now 0"))
+        assertTrue(reason, reason.contains(
+            "System, tools, and routing key are recorded unchanged " +
+                "and history is append-only"))
+        assertTrue(reason, reason.contains("inferred, not proven"))
+        assertFalse(reason, reason.contains("changed cache key"))
+
+        // Pending count equals the names listed: all nine survive
+        // producer, sanitizer, panel fold, and copy export.
+        val pending = pendingToolSchemaFold(rows)!!
+        assertEquals(9, pending.count)
+        assertEquals(pendingNames, pending.names)
+        assertEquals(pending.count, pending.names.size)
+        val text = problemCacheCopyText(rows)!!
+        assertTrue(text, text.contains("Headline: Cache partial \u00b7 72.4%"))
+        assertTrue(text, text.contains(
+            "677,596 of 935,869 headline input tokens cached"))
+        assertTrue(text, text.contains("Request 1"))
+        assertTrue(text, text.contains(
+            "Problems: cold after keepalive ping HTTP 400 (not retried)"))
+        assertTrue(text, text.contains("0 of 230,204 input tokens cached"))
+        assertTrue(text, text.contains("Pending tool schemas: 9"))
+        for (name in pendingNames) assertTrue(name, text.contains(name))
+
+        // No recorded HTTP 400 stop: plain expected-once upgrade
+        // return, and no keepalive-400 cause is invented.
+        val noFailure = cold.copy(cacheIdentity = sanitized.replace(
+            "pingFailedNotRetriedHttp400", "newUserTurn"))
+        assertEquals(listOf("upgradeReturn"), cacheProblemKinds(noFailure))
+        assertFalse(cacheMissReason(noFailure, force = true)!!
+            .contains("HTTP 400"))
+        // Identity not proven unchanged: the HTTP 400 label and
+        // unchanged-head claim must not mask the recorded change.
+        val systemChanged = cold.copy(cacheIdentity =
+            sanitized.replace("system=same", "system=changed"))
+        assertFalse(cacheProblemKinds(systemChanged).contains("keepalive400"))
+        assertFalse(cacheMissReason(systemChanged, force = true)!!
+            .contains("recorded unchanged"))
     }
 
     @Test fun `provably zero savings and miss cost are zero not unknown`() {

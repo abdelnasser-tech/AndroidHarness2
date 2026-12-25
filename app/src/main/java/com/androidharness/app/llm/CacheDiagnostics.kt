@@ -337,6 +337,8 @@ data class CacheDiagnostics(
                     uncached * 50 <= inputTokens)
         }
 
+        private const val MAX_IDENTITY_DETAIL_CHARS = 2400
+
         private val IDENTITY_FIELDS = setOf(
             "system", "tools", "history", "tail", "images", "params", "routingKey",
             "strip", "wire", "endpoint", "model", "headers", "headersOrder", "safety",
@@ -347,7 +349,16 @@ data class CacheDiagnostics(
             "keepaliveLastHit", "keepaliveLastCost", "keepaliveNextMin",
             "keepaliveStop", "keepalivePriorStop", "keepaliveChats", "keepaliveCoveredNow",
             "keepaliveQueued", "keepaliveQueuedAgeMin", "keepaliveQueuedChats",
+            "keepaliveArm",
             "keepaliveStopCap", "keepaliveStoppedAgeMin",
+            // Captured provider error behind a ping-failure stop:
+            // HTTP status, error type/code/param, and the sanitized
+            // message as a bounded camel token (see
+            // ProviderErrorCapture), so a cold return names the
+            // provider reason instead of a 48-char truncation.
+            "keepaliveStopHttp", "keepaliveStopErrorType",
+            "keepaliveStopErrorCode", "keepaliveStopErrorParam",
+            "keepaliveStopMessage",
             "keepaliveIntervalMin", "keepaliveFullHitStreak",
             "keepaliveOverdueMin", "keepaliveLastMainAgeMin", "tailEffect",
             "stallKind", "stallMs", "stallRetry", "stallIdentity", "networkKind",
@@ -355,6 +366,7 @@ data class CacheDiagnostics(
             "tailAdjacentCandidate", "requestClass",
             "prefixFloorChars", "divergenceClass", "keySlot",
             "toolSchemaFrozenPending", "toolSchemaFrozenPendingNames",
+            "toolSchemaFrozenPendingMore",
             "toolSchemaPendingFold", "toolSchemaPendingFoldNames", "toolFreeze",
             "systemKeyChanged",
             // Subagent routing evidence: route taken (mainPrefix,
@@ -366,18 +378,101 @@ data class CacheDiagnostics(
             "subagentRoute", "subagentIter", "subagentHead",
             "subagentShard", "subagentTools", "subagentBurst60s",
         )
+        // Camel tokens (keepalive stop reasons) may run to 96 chars:
+        // the old 48-char bound cut a ping-failed HTTP 400 reason
+        // off at the status code, hiding the provider detail after
+        // it. Still a bounded label, never free text with separators.
         private val IDENTITY_VALUE = Regex(
             "same|changed|unknown|append\\(\\+\\d{1,6}\\)|sent|notSent|" +
                 "-?\\d{1,9}|\\d{1,3}\\.\\d|\\d{1,3}\\.\\d{4}|" +
-                "[a-z][a-zA-Z0-9]{0,47}|\\d{1,9}->\\d{1,9}|" +
+                "[a-z][a-zA-Z0-9]{0,95}|\\d{1,9}->\\d{1,9}|" +
                 "\\d{1,6}:[a-zA-Z]{1,32}:chars[\\d?]{1,9}->[\\d?]{1,9}:count\\d{1,6}->\\d{1,6}"
         )
+        /**
+         * Longest keepalive stop-reason token that survives identity
+         * sanitizing. The old 48-char cap (shared with the generic
+         * camel-label bound below) cut the device stop reason at
+         * "pingFailedNotRetriedHttp400ErrorCodeNullMessageM", hiding
+         * the provider message the user needed to see. 512 chars holds
+         * a full provider error sentence camelized, while still
+         * bounding what one field can persist. The token producer
+         * (keepaliveStopReasonToken) caps at this same value and
+         * redacts secret-shaped substrings before camelizing.
+         */
+        const val MAX_STOP_REASON_CHARS = 512
+
+        /**
+         * Most pending tool-schema names recorded by name. The old
+         * cap of 8 hid every name past the eighth; 256 covers the
+         * whole tool catalog plus MCP tools, and the companion count
+         * field still shows the true total if this ever binds.
+         */
+        const val MAX_PENDING_TOOL_NAMES = 256
+
+        private val STOP_REASON_FIELDS =
+            setOf("keepaliveStop", "keepalivePriorStop")
+        private val STOP_REASON_VALUE = Regex(
+            "[a-z][a-zA-Z0-9]{0,${MAX_STOP_REASON_CHARS - 1}}")
+        // A secret that reached the sanitizer already camelized
+        // (sk/pk/bearer/secret followed by a long digit-bearing
+        // tail) drops the whole stop field instead of persisting.
+        // The token producer redacts these earlier and keeps the
+        // rest of the reason; this is the backstop for any caller
+        // that bypasses it.
+        private val SECRETISH_STOP_VALUE = Regex(
+            "(?i)(sk|pk|bearer|secret)(?=[a-zA-Z0-9]{12,})" +
+                "(?=[a-zA-Z0-9]*\\d)[a-zA-Z0-9]{12,}")
         // Tool names may carry hyphens and underscores and arrive as a
         // bounded comma list. That shape is allowed for the pending-fold
         // names field only, never for key or routing identity fields,
         // where a hyphenated value could be a secret or a session id.
+        // The cap is [MAX_PENDING_TOOL_NAMES] names, matching
+        // [pendingToolSchemaDetail]: the old 8-name cap here (and the
+        // matching take(8) at the producer) silently dropped the ninth
+        // name while the count field still said 9. Names past the cap
+        // are accounted by toolSchemaFrozenPendingMore, never cut.
+        private const val MAX_PENDING_NAMES_SHOWN = 32
+        private val TOOL_NAME_VALUE = Regex("[A-Za-z][A-Za-z0-9_-]{0,63}")
         private val TOOL_NAMES_VALUE = Regex(
-            "[a-z][a-zA-Z0-9_-]{0,63}(,[a-z][a-zA-Z0-9_-]{0,63}){0,7}")
+            "[A-Za-z][A-Za-z0-9_-]{0,63}" +
+                "(,[A-Za-z][A-Za-z0-9_-]{0,63}){0,${MAX_PENDING_TOOL_NAMES - 1}}")
+        // Sanitized provider error message/param behind a keepalive
+        // ping failure, camelized by the caller after secret
+        // redaction (ProviderErrorCapture). Longer than the generic
+        // 48-char token so the reason survives; still one bounded
+        // alphanumeric token, no free text, spaces, or punctuation.
+        private val STOP_ERROR_VALUE = Regex("[a-z0-9][a-zA-Z0-9]{0,239}")
+
+        /**
+         * Identity fields for tool-schema changes frozen out of a chat:
+         * the distinct pending count, up to 32
+         * full names, and, when any name is not shown (past the cap or
+         * not a bounded tool-name token), the exact remainder as
+         * toolSchemaFrozenPendingMore. Count always equals names shown
+         * plus the remainder; no name is ever truncated mid-name and
+         * duplicates or blanks never inflate the count. Diagnostics
+         * only: the frozen attached tool list is untouched. Null when
+         * nothing is pending.
+         */
+        fun pendingToolSchemaDetail(pending: List<String>): String? {
+            val distinct = pending.map { it.trim() }
+                .filter { it.isNotEmpty() }.distinct()
+            if (distinct.isEmpty()) return null
+            val shown = distinct.filter { TOOL_NAME_VALUE.matches(it) }
+                .take(MAX_PENDING_NAMES_SHOWN)
+            val more = distinct.size - shown.size
+            return buildString {
+                append("toolSchemaFrozenPending=").append(distinct.size)
+                if (shown.isNotEmpty()) {
+                    append(";toolSchemaFrozenPendingNames=")
+                        .append(shown.joinToString(","))
+                }
+                if (more > 0) {
+                    append(";toolSchemaFrozenPendingMore=").append(more)
+                }
+            }
+        }
+
         // Rebuild attribution: comma list of known SystemKeyInputs
         // field names only (volatile included: fold adoption of a
         // deferred bodies/worldbook/template change must name it),
@@ -395,20 +490,50 @@ data class CacheDiagnostics(
 
         /**
          * Identity detail is diagnostic proof, not free text. Only named
-         * fields with bounded enum/numeric values survive, so a caller bug
-         * cannot persist prompt text, a URL, a session id, or a key.
+         * fields with bounded enum/numeric values survive, plus the
+         * keepalive stop-reason token (single camel token, see
+         * [MAX_STOP_REASON_CHARS]) and the pending tool-name list, so
+         * a caller bug cannot persist prompt text, a URL, a session
+         * id, or a key. Values are kept verbatim or dropped whole,
+         * never truncated mid-value.
          */
         fun sanitizeIdentityDetail(raw: String?): String? {
             if (raw.isNullOrBlank()) return null
             val fields = raw.split(';').mapNotNull { part ->
                 val name = part.substringBefore('=', "").trim()
                 val value = part.substringAfter('=', "").trim()
-                val valueOk = IDENTITY_VALUE.matches(value) ||
+                val valueOk = !(name in STOP_REASON_FIELDS &&
+                        SECRETISH_STOP_VALUE.containsMatchIn(value)) &&
+                    (IDENTITY_VALUE.matches(value) ||
+                    (name in STOP_REASON_FIELDS &&
+                        STOP_REASON_VALUE.matches(value)) ||
                     ((name == "toolSchemaFrozenPendingNames" || name == "toolSchemaPendingFoldNames") && TOOL_NAMES_VALUE.matches(value)) ||
-                    (name == "systemKeyChanged" && SYSTEM_KEY_FIELDS_VALUE.matches(value))
+                    (name == "systemKeyChanged" && SYSTEM_KEY_FIELDS_VALUE.matches(value)) ||
+                    ((name == "keepaliveStopMessage" || name == "keepaliveStopErrorParam") &&
+                        STOP_ERROR_VALUE.matches(value))
                 if (name in IDENTITY_FIELDS && valueOk) "$name=$value" else null
             }.distinctBy { it.substringBefore('=') }
-            return fields.takeIf { it.isNotEmpty() }?.joinToString(";")?.take(1200)
+            // Bound the persisted identity by whole fields only. The
+            // old character cap cut the joined string mid-field, so a
+            // long keepalive detail ahead of the pending-names field
+            // left a partial last name ("shell,sh") that read as a
+            // real tool. A field that does not fit is dropped whole;
+            // the pending count field ahead of the names still records
+            // the total, and renderers show the remainder as +N more.
+            // The cap itself rises from 1200: base identity plus
+            // keepalive detail plus full pending names legitimately
+            // exceed it, which is how the names got cut in the first
+            // place.
+            val kept = mutableListOf<String>()
+            var length = 0
+            for (field in fields) {
+                val added = field.length + if (kept.isEmpty()) 0 else 1
+                if (length + added <= MAX_IDENTITY_DETAIL_CHARS) {
+                    kept += field
+                    length += added
+                }
+            }
+            return kept.takeIf { it.isNotEmpty() }?.joinToString(";")
         }
 
         /** Attempt classification from the debug attempt counter providers already stamp. */

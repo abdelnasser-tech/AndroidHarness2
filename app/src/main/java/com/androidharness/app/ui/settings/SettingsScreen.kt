@@ -2541,7 +2541,15 @@ private fun PrivacySection(container: AppContainer, settings: AppSettings, scope
                 },
             )
         }
-        item(onClick = { scope.launch { container.settings.setMetaCacheRetention24h(!settings.metaCacheRetention24h) } }) {
+        item(onClick = {
+            val next = !settings.metaCacheRetention24h
+            scope.launch {
+                container.settings.setMetaCacheRetention24h(next)
+                // Re-enabling re-arms transient stops now; no
+                // activity resume follows an in-app toggle.
+                if (next) container.cacheKeepalive.recoverOnForeground(force = true)
+            }
+        }) {
             SettingsItemRow(
                 title = stringResource(R.string.meta_cache_retention_title),
                 subtitle = if (settings.metaCacheRetention24h) uiContext.getString(R.string.meta_cache_retention_on)
@@ -2550,13 +2558,24 @@ private fun PrivacySection(container: AppContainer, settings: AppSettings, scope
                 leading = { SettingsIconBadge(Icons.Rounded.Timer, SettingsTone.PRIMARY) },
                 trailing = {
                     Switch(checked = settings.metaCacheRetention24h,
-                        onCheckedChange = { scope.launch { container.settings.setMetaCacheRetention24h(it) } })
+                        onCheckedChange = { next ->
+                            scope.launch {
+                                container.settings.setMetaCacheRetention24h(next)
+                                if (next) {
+                                    container.cacheKeepalive
+                                        .recoverOnForeground(force = true)
+                                }
+                            }
+                        })
                 },
             )
         }
         item(onClick = {
             val next = !settings.cacheKeepaliveEnabled
-            scope.launch { container.settings.setCacheKeepaliveEnabled(next) }
+            scope.launch {
+                container.settings.setCacheKeepaliveEnabled(next)
+                if (next) container.cacheKeepalive.recoverOnForeground(force = true)
+            }
             if (!next) container.cacheKeepalive.cancel("disabled in settings")
         }) {
             SettingsItemRow(
@@ -2568,7 +2587,13 @@ private fun PrivacySection(container: AppContainer, settings: AppSettings, scope
                 leading = { SettingsIconBadge(Icons.Rounded.Timer, SettingsTone.PRIMARY) },
                 trailing = {
                     Switch(checked = settings.cacheKeepaliveEnabled, onCheckedChange = { next ->
-                        scope.launch { container.settings.setCacheKeepaliveEnabled(next) }
+                        scope.launch {
+                            container.settings.setCacheKeepaliveEnabled(next)
+                            if (next) {
+                                container.cacheKeepalive
+                                    .recoverOnForeground(force = true)
+                            }
+                        }
                         if (!next) container.cacheKeepalive.cancel("disabled in settings")
                     })
                 },

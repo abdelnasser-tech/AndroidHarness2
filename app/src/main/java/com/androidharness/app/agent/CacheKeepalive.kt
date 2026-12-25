@@ -13,10 +13,12 @@ import com.androidharness.app.AppContainer
 import com.androidharness.app.HarnessApp
 import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.core.Role
+import com.androidharness.app.llm.CacheDiagnostics
 import com.androidharness.app.llm.ModelsDev
 import com.androidharness.app.llm.PolicyBlock
 import com.androidharness.app.llm.PromptCachePolicy
 import com.androidharness.app.llm.ProviderConfig
+import com.androidharness.app.llm.ProviderErrorCapture
 import com.androidharness.app.llm.ProviderFactory
 import com.androidharness.app.llm.ProviderKeyPool
 import com.androidharness.app.llm.ProviderType
@@ -92,8 +94,17 @@ internal object CacheKeepalivePolicy {
     const val START_INTERVAL_MINUTES = 25
     /** Interval after one full hit; never stretches past this. */
     const val BACKOFF_CAP_MINUTES = 30
-    /** Ping output cap: one token, thinking off. See cacheKeepaliveOptions. */
-    const val PING_MAX_OUTPUT_TOKENS = 1
+    /**
+     * Ping output cap: 16 tokens, thinking off. Ember cannot turn
+     * reasoning off ("none" is a 400), so thinking OFF resolves to
+     * mandatory minimal reasoning, and a 1-token cap under that
+     * reasoning plus a detailed summary is the inferred rejection
+     * root for failing pings. 16 matches the provider health probe
+     * cap and costs at most 16 output tokens per ping, still
+     * negligible against the cached prefix read. See
+     * cacheKeepaliveOptions.
+     */
+    const val PING_MAX_OUTPUT_TOKENS = 16
     /**
      * A ping at or above this cached share counts as a full hit for
      * backoff. The ping appends a tiny uncached tail, so a literal
@@ -123,7 +134,7 @@ internal object CacheKeepalivePolicy {
         val breakEvenPings: Double,
         /**
          * Cost of one ping that misses: the whole input at the full
-         * input price plus the one-token ping output. Named for the
+         * input price plus the 16-token ping output. Named for the
          * tail-risk arithmetic and the global ledger, not reserved
          * per-chat: reserving it collapsed coverage to one ping.
          */
@@ -475,7 +486,7 @@ internal object CacheKeepalivePolicy {
      * cold-miss saving, capped at 5 cents. The price ratio is
      * scale-invariant (cold extra / cached ping = 34 at every
      * prefix size on Ember 1.1), so this buys 16 full-hit pings at
-     * any size once the one-token output is reserved; at probe
+     * any size once the 16-token output is reserved; at probe
      * spacing (25m, then 30/45/60/90/120m after full hits) the
      * last lands at 1,570 idle minutes (26.2h), so the 50 percent
      * budget itself now spans an overnight gap and the duration
@@ -724,10 +735,19 @@ internal fun keepaliveShouldArmAfterTurn(
 /**
  * Stop reasons that end coverage for a reason that can pass on
  * its own — the global spend window slides, the user re-enables
- * keepalive/retention, a worker or network failure clears — as
+ * keepalive/retention, a worker or network failure clears, a
+ * provider/key/price/eligibility gate is fixed in settings — as
  * opposed to terminal stops (budget/duration/ping caps, eviction,
- * provider or key change, new user turn) where re-arming would
- * either overspend or replay a prefix whose scope changed. A
+ * chat deleted or truncated, new user turn, exact-prefix identity
+ * change) where re-arming would either overspend or replay a
+ * prefix whose scope changed. Re-arming a transient stop only
+ * schedules a ping; the ping re-checks every provider, model,
+ * key, price, eligibility, and running-chat gate before billing,
+ * so a still-broken gate stops again unbilled instead of sending
+ * on the wrong scope. "disabled in settings" and "24h retention
+ * is off" are terminal while the toggle is off (no retry is ever
+ * scheduled under them, see [keepaliveShouldScheduleFailureRetry])
+ * and re-arm only when the user turns the toggle back on. A
  * policy failure is never transient: re-arming would resend the
  * blocked history unchanged and risk the API key.
  */
@@ -738,8 +758,66 @@ internal fun keepaliveTransientStop(detail: String): Boolean {
         text.startsWith("keepalive worker failed") ||
         text.startsWith("ping failed") ||
         text.startsWith("arming failed") ||
+        text.startsWith("provider was removed") ||
+        text.startsWith("provider or model changed") ||
+        text.startsWith("captured generation params changed") ||
+        text.startsWith("recorded provider key unavailable or changed") ||
+        text.startsWith("unknown or uneconomical price") ||
+        text.startsWith("not eligible") ||
+        text.startsWith("chat became active") ||
         text == "disabled in settings" ||
         text == "24h retention is off"
+}
+
+/**
+ * Bounded self-retry for one failed ping or gate check. A single
+ * failure (one HTTP 400 of any non-policy kind, a network drop, a
+ * temporarily missing key/provider/price) used to stop the chat
+ * until the next foreground, so an idle phone stayed uncovered
+ * for the whole idle period and returned cold. The failure now
+ * schedules its own retry after a bounded backoff instead of
+ * stopping; only exhausting the retry budget, a cap, or a
+ * terminal/policy reason stops the idle period. The retry ping
+ * re-runs every gate and cap check before billing, and a billed
+ * failure still counts against the ping/budget caps, so the
+ * series cannot overspend. Foreground/update/turn-end re-arm
+ * resets the counter: a user-visible trigger earns a fresh
+ * bounded series, never an unbounded one.
+ */
+internal const val KEEPALIVE_MAX_CONSECUTIVE_FAILURE_RETRIES = 3
+
+/** Backoff before failure retry [consecutiveFailures] (0-based): 5m, 10m, 20m, capped 30m. */
+internal fun keepaliveFailureBackoffMs(consecutiveFailures: Int): Long {
+    val shift = consecutiveFailures.coerceIn(0, 3)
+    return minOf(5L shl shift, 30L) * 60_000L
+}
+
+/**
+ * Whether this failure schedules its own backoff retry rather
+ * than stopping. Explicit prefix list, not "any transient stop":
+ * user-disabled and retention-off must never self-retry (the user
+ * said off), the global cap already defers to the spend-window
+ * slide, and an arming failure has no schedule to retry from
+ * (foreground re-arm covers it).
+ */
+internal fun keepaliveShouldScheduleFailureRetry(
+    detail: String,
+    consecutiveFailures: Int,
+): Boolean {
+    if (consecutiveFailures >= KEEPALIVE_MAX_CONSECUTIVE_FAILURE_RETRIES) {
+        return false
+    }
+    if (!keepaliveTransientStop(detail)) return false
+    val text = detail.trim()
+    return text.startsWith("ping failed") ||
+        text.startsWith("keepalive worker failed") ||
+        text.startsWith("provider was removed") ||
+        text.startsWith("provider or model changed") ||
+        text.startsWith("captured generation params changed") ||
+        text.startsWith("recorded provider key unavailable or changed") ||
+        text.startsWith("unknown or uneconomical price") ||
+        text.startsWith("not eligible") ||
+        text.startsWith("chat became active")
 }
 
 /**
@@ -853,8 +931,81 @@ internal fun keepaliveRearmNextPingAt(record: KeepaliveRecord, now: Long): Long 
     val interval = record.currentIntervalMinutes.takeIf { it > 0 }
         ?: CacheKeepalivePolicy.START_INTERVAL_MINUTES
     val lastWarmAt = maxOf(record.lastMainAt, record.lastPingAt)
-    return maxOf(now, lastWarmAt + interval * 60_000L)
+    // A failure stop also waits out its bounded backoff from the
+    // stop itself: foreground churn a minute after a failed ping
+    // must not re-fire it immediately, and repeated gate stops
+    // cannot cycle faster than the backoff. The floor is anchored
+    // to stoppedAt, so a stop from hours ago is already past it
+    // and re-arms due now; it never pushes a re-arm indefinitely.
+    val failureFloor = if (record.stoppedAt > 0 &&
+        (record.detail.startsWith("ping failed") ||
+            record.detail.startsWith("keepalive worker failed") ||
+            record.detail.startsWith("arming failed"))
+    ) {
+        record.stoppedAt +
+            keepaliveFailureBackoffMs(record.consecutivePingFailures)
+    } else 0L
+    return maxOf(now, lastWarmAt + interval * 60_000L, failureFloor)
 }
+
+/**
+ * Next ping when foreground re-arms a transient stop. After an app
+ * update the ping is due now, exactly like an armed record's
+ * update re-arm: the new build's routing may differ, so waiting
+ * out the old interval leaves the return request cold while a
+ * due CONNECTED ping could have re-warmed it. Without a version
+ * change the interval still anchors to last warm activity.
+ */
+internal fun keepaliveTransientRearmNextPingAt(
+    record: KeepaliveRecord,
+    now: Long,
+    appVersionChanged: Boolean,
+): Long = if (appVersionChanged) now else keepaliveRearmNextPingAt(record, now)
+
+/**
+ * Why this chat is or is not armed, as one bounded token for
+ * identity diagnostics. chats=0/coveredNow=0/queued=0 alone
+ * cannot separate a chat that was never eligible (gate stop,
+ * named in keepaliveStop) from a registration bug (eligible,
+ * transiently stopped, foreground already ran, still not
+ * re-armed) or from no record at all (arming never landed).
+ * A new-user-turn stop is judged by the prior detail it
+ * preserved, suffixed BeforeTurn, because diagnostics run after
+ * that cancel overwrote the detail.
+ */
+internal fun keepaliveArmDiagnostic(record: KeepaliveRecord?): String {
+    if (record == null) return "noneNoRecord"
+    if (record.coveredBeforeTurn) return "armedBeforeTurn"
+    when (record.state) {
+        "scheduled", "pinging" -> return "armed"
+        "queued" -> return "queued"
+    }
+    val fromPrior = record.detail == "new user turn" &&
+        record.priorDetail.isNotBlank()
+    val detail = if (fromPrior) record.priorDetail else record.detail
+    val base = when {
+        detail.startsWith("not eligible") -> "notEligible"
+        detail == "disabled in settings" ||
+            detail == "24h retention is off" -> "disabled"
+        keepaliveTransientStop(detail) -> "transientNotRearmed"
+        detail.startsWith("awaiting next main turn") ->
+            "transientNotRearmed"
+        else -> "stoppedTerminal"
+    }
+    return if (fromPrior) base + "BeforeTurn" else base
+}
+
+/**
+ * An arming throw after the scheduled record already landed
+ * (WorkManager enqueue, promotion) must not overwrite it with a
+ * stopped gate record: the record is the registration, and
+ * foreground recovery re-enqueues its work. Only a throw before
+ * any live record exists records the transient gate stop.
+ */
+internal fun keepaliveArmingFailureKeepsRecord(
+    record: KeepaliveRecord?,
+): Boolean = record != null &&
+    (record.state == "scheduled" || record.state == "queued")
 
 /**
  * Foreground recovery runs on every activity resume — rotation,
@@ -963,11 +1114,16 @@ internal fun cacheKeepaliveMessages(
  * history, routing class, key, strip level, and retention replay
  * the captured main request exactly, because those decide which
  * cached prefix the ping touches. Generation params do not: the
- * ping asks for one output token with thinking off, because
- * thinking bills at the output rate ($0.35/1M, 175x cached input)
- * and 2,300 accidental thinking tokens cost more than reading the
- * whole 400k cached prefix. Custom reasoning maps are cleared so
- * no mapping can resurrect effort. Only the cache labels change
+ * ping asks for 16 output tokens with thinking off, because
+ * thinking bills at the output rate and 2,300 accidental thinking
+ * tokens cost more than reading the whole 400k cached prefix.
+ * Ember resolves thinking off to mandatory minimal reasoning, so
+ * the cap is 16, not 1: a 1-token cap under that reasoning plus a
+ * detailed summary is the inferred ping rejection root. The ping
+ * summary is AUTO for the same reason; the captured main summary
+ * (detailed by default) is untouched and still governs main turns.
+ * Custom reasoning maps are cleared so no mapping can resurrect
+ * effort. Only the cache labels change
  * besides: diagnostics and usage record "keepalive", while the
  * wire routing class stays pinned to the captured main class so
  * the Meta prompt_cache_key matches the main turn exactly.
@@ -996,10 +1152,14 @@ internal fun keepalivePingDetail(
     dedupedCount: Int, recovered: Boolean,
     nextIntervalMinutes: Int = 0, baseIntervalMinutes: Int = 0,
     fullHitStreak: Int = 0,
+    fallbackLabels: List<String> = emptyList(),
 ): String = buildString {
     append("ping $ping after ${idleMinutes}m idle, ${"%.1f".format(hitPercent)}% cached")
     if (dedupedCount > 0) append(", deduped $dedupedCount duplicate item(s)")
     if (recovered) append(", retry recovered")
+    if (fallbackLabels.isNotEmpty()) {
+        append(", 400 fallback recovered (${fallbackLabels.joinToString(",")})")
+    }
     if (nextIntervalMinutes > 0) {
         append(", next ping in ${nextIntervalMinutes}m")
         if (baseIntervalMinutes > 0 && nextIntervalMinutes > baseIntervalMinutes) {
@@ -1027,12 +1187,71 @@ internal fun keepaliveStopCap(detail: String): String {
     }
 }
 
+/**
+ * Persisted ping-failure stop detail. The provider error is parsed
+ * into structured fields and rendered sanitized at a generous cap
+ * (see ProviderErrorCapture): the raw JSON used to persist verbatim
+ * and identity diagnostics then truncated it mid-message at 48
+ * camel chars, losing the reason entirely. This detail is saved in
+ * the keepalive record (detail, then priorDetail), so the full
+ * reason survives process death and app update.
+ */
 internal fun keepaliveFailureDetail(
     failure: String, dedupedCount: Int, recovered: Boolean,
+    fallbackLabels: List<String> = emptyList(),
+    noRetryReason: String? = null,
 ): String = buildString {
-    append(if (recovered) "ping failed after dedupe retry: " else "ping failed, not retried: ")
-    append(ResponsesInputDedupe.sanitizeError(failure))
+    append(when {
+        fallbackLabels.isNotEmpty() ->
+            "ping failed after ${fallbackLabels.size} 400 fallback(s) " +
+                "(${fallbackLabels.joinToString(",")}): "
+        recovered -> "ping failed after dedupe retry: "
+        noRetryReason != null -> "ping failed, not retried ($noRetryReason): "
+        else -> "ping failed, not retried: "
+    })
+    append(ProviderErrorCapture.capture(failure).render())
     if (dedupedCount > 0) append(" (deduped $dedupedCount duplicate item(s))")
+}
+
+/**
+ * Identity stop token for a persisted detail. A captured provider
+ * error names itself structurally (pingFailedHttp400 plus the error
+ * type) instead of camelizing the whole detail into a 48-char
+ * truncation that cuts mid-word; the full type/code/param/message
+ * ride in their own keepaliveStop* identity fields. Other details
+ * keep the bounded camel token.
+ */
+internal fun keepaliveStopToken(detail: String): String {
+    val captured = ProviderErrorCapture.parseRendered(detail)
+        ?: return keepaliveStopReasonToken(detail)
+    val type = captured.type?.let { keepaliveStopReasonToken(it) }
+        ?.takeIf { it != "none" }
+        ?.replaceFirstChar { it.uppercase() }
+    return ("pingFailedHttp${captured.httpCode}" + type.orEmpty()).take(48)
+}
+
+/**
+ * Structured identity fields for the captured provider error in
+ * [detail] or [priorDetail] (the failure moves to priorDetail when
+ * a new turn overwrites detail), or empty when neither carries one.
+ * Values are bounded camel/numeric tokens only, per identity rules;
+ * the message token is capped well past the old 48-char truncation
+ * so the reason itself is readable in diagnostics after a restart.
+ */
+internal fun keepaliveStopErrorFields(detail: String, priorDetail: String): List<String> {
+    val captured = ProviderErrorCapture.parseRendered(detail)
+        ?: ProviderErrorCapture.parseRendered(priorDetail)
+        ?: return emptyList()
+    fun token(value: String?, max: Int = 48): String? = value
+        ?.let { keepaliveStopReasonToken(it, max) }?.takeIf { it != "none" }
+    return listOfNotNull(
+        captured.httpCode?.let { "keepaliveStopHttp=$it" },
+        token(captured.type)?.let { "keepaliveStopErrorType=$it" },
+        (token(captured.code) ?: if (captured.codeWasNull) "null" else null)
+            ?.let { "keepaliveStopErrorCode=$it" },
+        token(captured.param)?.let { "keepaliveStopErrorParam=$it" },
+        token(captured.message, max = 240)?.let { "keepaliveStopMessage=$it" },
+    )
 }
 
 /**
@@ -1043,12 +1262,40 @@ internal fun keepaliveFailureDetail(
  * money and should go off). Numbers and booleans only — no session
  * id, prompt text, or key material can enter by construction.
  */
-/** Bounded camel token for a stop reason; free text can never enter a row. */
-internal fun keepaliveStopReasonToken(reason: String?): String = reason.orEmpty().lowercase()
-    .replace(Regex("[^a-z0-9]+"), " ").trim().split(" ")
-    .filter { it.isNotBlank() }
-    .mapIndexed { index, word -> if (index == 0) word else word.replaceFirstChar { it.uppercase() } }
-    .joinToString("").take(48).ifBlank { "none" }
+/**
+ * Bounded camel token for a stop reason; free text can never enter a
+ * row as-is. Secret-shaped substrings (keys, bearer values, URLs,
+ * emails, long opaque ids) are redacted before camelizing, because
+ * camelizing alone would keep a key's characters and only strip its
+ * punctuation. The cap is [CacheDiagnostics.MAX_STOP_REASON_CHARS],
+ * the same bound the identity sanitizer allows, so a full provider
+ * error sentence survives instead of the old 48-char prefix that
+ * ended mid-word at "...ErrorCodeNullMessageM". Single token, so
+ * single-line by construction.
+ */
+internal fun keepaliveStopReasonToken(
+    reason: String?,
+    maxChars: Int = CacheDiagnostics.MAX_STOP_REASON_CHARS,
+): String {
+    val redacted = reason.orEmpty()
+        .replace(Regex("""(?i)\bhttps?://\S+"""), "redacted")
+        .replace(Regex("""\b\S+@\S+\.\S+\b"""), "redacted")
+        .replace(Regex("""(?i)\b(bearer)\s+\S+"""), "$1 redacted")
+        .replace(
+            Regex("""(?i)\b(api[_-]?key|access[_-]?token|password|secret)\s*[:=]\s*\S+"""),
+            "$1 redacted")
+        .replace(Regex("""\b(?:sk|pk)-[A-Za-z0-9_-]{8,}\b"""), "redacted")
+        .replace(Regex("""\b[A-Za-z0-9_-]{40,}\b"""), "redacted")
+    return redacted.lowercase()
+        .replace(Regex("[^a-z0-9]+"), " ").trim().split(" ")
+        .filter { it.isNotBlank() }
+        .mapIndexed { index, word ->
+            if (index == 0) word else word.replaceFirstChar { it.uppercase() }
+        }
+        .joinToString("")
+        .take(maxChars)
+        .ifBlank { "none" }
+}
 
 internal fun keepaliveTelemetryRow(
     event: String,
@@ -1085,12 +1332,18 @@ internal fun cacheKeepaliveOptions(
     cacheRoutingClass = captured.cacheRoutingClass ?: captured.cacheClass,
     // Never reset the strip level: if the main turn only succeeded after
     // stripping cache fields, or the downgrade registry has since
-    // recorded a strip, the ping must send the same stripped field set.
-    // Resending the rejected fields would 400 the ping, and this path
-    // deliberately has no strip-retry that could bill a second call.
+    // recorded a strip, the ping must send the same stripped field set
+    // first. Resending known-rejected fields would waste the ping on a
+    // 400 the bounded fallback in KeepalivePingRetry then has to spend
+    // one of its two attempts re-learning.
     cacheStrip = maxOf(captured.cacheStrip, registryStrip).coerceIn(0, 3),
     metaCacheRetention24h = true,
     maxOutputTokens = CacheKeepalivePolicy.PING_MAX_OUTPUT_TOKENS,
+    // Ping-only summary downgrade: AUTO, never the captured main
+    // detailed summary. Mandatory minimal reasoning plus a detailed
+    // summary under a tiny output cap is the inferred rejection
+    // root; main turns keep the captured summary unchanged.
+    metaReasoningSummary = com.androidharness.app.data.MetaReasoningSummary.AUTO,
     thinking = ThinkingLevel.OFF,
     forceThinkingOff = true,
     customReasoning = emptyMap(),
@@ -1262,36 +1515,79 @@ internal fun keepaliveStoredPrefixAcceptable(
         keepalivePrefixMatches(
             prefixRecord, stored.systemPrompt, stored.tools,
             stored.messages, identity)) return true
+    // Id-head rescue: every stored message that carries a DB id
+    // must sit at the same index in the persisted history.
+    // Synthetic captured messages (compaction summary, injected
+    // notes) carry no id; requiring ALL ids non-blank let one
+    // such message kill the rescue and discard exact bytes whose
+    // system, tools, and routing had already verified above.
+    // At least one anchor is required, and an edited/truncated
+    // head still mismatches at its first anchored index.
     val storedIds = stored.messages.map { it.id }
-    return storedIds.isNotEmpty() &&
-        storedIds.all { !it.isNullOrBlank() } &&
+    val anchors = storedIds.withIndex()
+        .filter { !it.value.isNullOrBlank() }
+    return anchors.isNotEmpty() &&
         persistedMessageIds.size >= storedIds.size &&
-        persistedMessageIds.subList(0, storedIds.size) == storedIds
+        anchors.all { persistedMessageIds[it.index] == it.value }
 }
 
 /**
- * Stop reasons that keep the stored exact prefix for a later
- * re-arm: transient stops re-arm on foreground, and an
- * exact-prefix-unavailable stop retries once after an app update
- * (new code may accept bytes the old build discarded). Deleting
- * the bytes at stop made both re-arms reconstruction-only, which
- * is the path that had just failed. Cancel, new user turn,
- * deletion, truncation, provider change, and cap stops still
- * purge immediately.
+ * Whether a stop/cancel/gate reason keeps the stored exact
+ * prefix. Everything keeps it except the reasons that make the
+ * bytes themselves impermissible to resend: the chat was
+ * deleted, its history was truncated, or a policy block forbids
+ * resending the history. Replay re-verifies system, tools,
+ * routing, and the history id head before billing
+ * (keepaliveStoredPrefixAcceptable), and the store is bounded
+ * (8 chats / 24MB, LRU), so retained bytes cannot bill a cold
+ * call and cannot grow without limit. Purging on the other
+ * stops forfeited the whole prefix whenever the reason later
+ * cleared on its own: a failed ping, a key temporarily
+ * unavailable after an update, a provider removed and re-added,
+ * an unknown model price fixed by a catalog update, keepalive
+ * toggled off and back on, or a new user turn whose own turn
+ * then failed before re-arming. Each of those read at return as
+ * chats0/covered0/pings0 with system, tools, and routing
+ * unchanged, and the returning request billed fully cold.
  */
 internal fun keepaliveStopKeepsStoredPrefix(reason: String): Boolean =
-    keepaliveTransientStop(reason) ||
-        reason.startsWith("exact prefix unavailable")
+    !PolicyBlock.isPolicyText(reason) &&
+        reason != "session deleted" &&
+        reason != "history truncated"
 
 /**
- * A chat stopped exact-prefix-unavailable before an app update
- * gets one re-arm under the new build: the update may have fixed
- * acceptance (generation/version binding, hash format), and the
- * ping still verifies system/tools/routing before billing, so a
- * still-unavailable prefix stops again without a cold call.
+ * A chat stopped before an app update for a reason the update
+ * itself may have fixed gets one re-arm under the new build:
+ * exact-prefix acceptance (generation/version binding, hash
+ * format), a key or provider the old build could not resolve,
+ * an unknown model price, an eligibility or captured-params
+ * verdict from old code. The ping still verifies
+ * system/tools/routing and every cap before billing, so a
+ * still-broken registration stops again without a cold call.
  * Stamping the current version at re-arm makes it once per
- * upgrade, never a foreground loop.
+ * upgrade, never a foreground loop. Terminal-by-design stops
+ * never re-arm here: caps and eviction (spend already decided),
+ * a new user turn (the turn re-arms itself), deletion,
+ * truncation, and policy blocks.
  */
+internal fun keepaliveShouldRearmAfterUpdate(
+    record: KeepaliveRecord,
+    appVersionChanged: Boolean,
+): Boolean {
+    if (!appVersionChanged || record.state != "stopped") return false
+    if (record.systemHash.isNullOrBlank()) return false
+    val detail = record.detail
+    if (PolicyBlock.isPolicyText(detail)) return false
+    return detail.startsWith("exact prefix unavailable") ||
+        detail.startsWith("exact prefix changed") ||
+        detail.startsWith("captured generation params changed") ||
+        detail.startsWith("recorded provider key unavailable") ||
+        detail.startsWith("provider was removed") ||
+        detail.startsWith("provider or model changed") ||
+        detail.startsWith("unknown or uneconomical price") ||
+        detail.startsWith("not eligible")
+}
+
 internal fun keepaliveShouldRearmExactUnavailableAfterUpdate(
     record: KeepaliveRecord,
     appVersionChanged: Boolean,
@@ -1489,6 +1785,13 @@ internal data class KeepaliveRecord(
      */
     val pingStartedAt: Long = 0L,
     val queuedSince: Long = 0L,
+    /**
+     * Consecutive ping/gate failures this idle period; bounds the
+     * self-scheduled backoff retry series (see
+     * [keepaliveShouldScheduleFailureRetry]). Reset by a
+     * successful ping and by a foreground/update/turn-end re-arm.
+     */
+    val consecutivePingFailures: Int = 0,
 ) {
     fun status(): CacheKeepaliveStatus = CacheKeepaliveStatus(
         state = state, sessionId = sessionId, model = model, pingsSent = pingsSent,
@@ -1525,6 +1828,7 @@ internal data class KeepaliveRecord(
         put("appVersionCode", appVersionCode)
         put("coveredBeforeTurn", coveredBeforeTurn)
         put("pingStartedAt", pingStartedAt); put("queuedSince", queuedSince)
+        put("consecutivePingFailures", consecutivePingFailures)
     }
     companion object {
         fun fromJson(o: org.json.JSONObject): KeepaliveRecord? {
@@ -1568,6 +1872,10 @@ internal data class KeepaliveRecord(
                 coveredBeforeTurn = o.optBoolean("coveredBeforeTurn"),
                 pingStartedAt = o.optLong("pingStartedAt").coerceAtLeast(0L),
                 queuedSince = o.optLong("queuedSince").coerceAtLeast(0L),
+                // Legacy records predate failure retries: no series
+                // in progress, so the first failure may retry.
+                consecutivePingFailures =
+                    o.optInt("consecutivePingFailures").coerceAtLeast(0),
             )
         }
     }
@@ -1909,7 +2217,12 @@ class CacheKeepaliveManager(
 
     private fun appVersionChanged(record: KeepaliveRecord): Boolean {
         val current = CachePrefixLogger.currentAppVersionCode()
-        return record.appVersionCode > 0 && current > 0 && record.appVersionCode != current
+        // appVersionCode 0 is a legacy record scheduled by a build
+        // predating the stamp: this build is newer by construction,
+        // so it counts as changed and re-arms once (the re-arm
+        // stamps the current version). Requiring > 0 left legacy
+        // registrations stranded across the update forever.
+        return current > 0 && record.appVersionCode != current
     }
 
     /**
@@ -1963,7 +2276,15 @@ class CacheKeepaliveManager(
         val records = loadRecords()
         val now = System.currentTimeMillis()
         if (sessionId == null) {
-            prefixStore.deleteAll()
+            // Work and registration stop for every chat; stored
+            // bytes purge only for deleted/truncated/policy
+            // reasons (see keepaliveStopKeepsStoredPrefix). A
+            // settings toggle off/on used to deleteAll here, so
+            // the transient re-arm on re-enable was
+            // reconstruction-only and the prefix went cold.
+            if (!keepaliveStopKeepsStoredPrefix(reason)) {
+                prefixStore.deleteAll()
+            }
             WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
             records.keys.forEach { cancelWork(it) }
             val updated = records.mapValues { (_, record) ->
@@ -1979,7 +2300,13 @@ class CacheKeepaliveManager(
             }
             saveRecords(updated)
         } else {
-            prefixStore.delete(sessionId)
+            // A new user turn cancels the ping, not the bytes:
+            // if this turn fails before re-arming, the stored
+            // head is still this chat's head and re-verifies
+            // before any later ping. Deletion/truncation purge.
+            if (!keepaliveStopKeepsStoredPrefix(reason)) {
+                prefixStore.delete(sessionId)
+            }
             cancelWork(sessionId)
             records[sessionId]?.let { record ->
                 // Always refresh the stop reason: a stale pre-update
@@ -2003,13 +2330,16 @@ class CacheKeepaliveManager(
         val records = loadRecords()
         val record = records[sessionId]
         val active = records.values.count { it.state == "scheduled" || it.state == "pinging" }
-        if (record == null) return "keepaliveState=none;keepaliveChats=$active;keepaliveCoveredNow=0"
+        if (record == null) return "keepaliveState=none;keepaliveChats=$active;" +
+            "keepaliveCoveredNow=0;keepaliveQueued=0;" +
+            "keepaliveQueuedChats=${records.values.count { it.state == "queued" }};" +
+            "keepaliveArm=${keepaliveArmDiagnostic(null)}"
         val now = System.currentTimeMillis()
         fun ageMin(at: Long): Int = if (at > 0) ((now - at).coerceAtLeast(0L) / 60_000L).toInt() else -1
-        fun camel(text: String): String = keepaliveStopReasonToken(text)
+        fun camel(text: String): String = keepaliveStopToken(text)
         val stop = if (record.state == "scheduled" || record.state == "pinging") "none"
         else camel(record.detail)
-        return listOf(
+        return (listOf(
             "keepaliveState=${record.state}",
             "keepalivePings=${record.pingsSent}",
             "keepaliveLastAgeMin=${ageMin(record.lastPingAt)}",
@@ -2049,7 +2379,11 @@ class CacheKeepaliveManager(
             "keepaliveQueued=${if (record.state == "queued") 1 else 0}",
             "keepaliveQueuedAgeMin=${if (record.state == "queued") ageMin(record.queuedSince) else 0}",
             "keepaliveQueuedChats=${records.values.count { it.state == "queued" }}",
-        ).joinToString(";")
+            // Not-eligible gate vs transient-not-rearmed
+            // registration bug vs no record at all.
+            "keepaliveArm=${keepaliveArmDiagnostic(record)}",
+        ) + keepaliveStopErrorFields(record.detail, record.priorDetail))
+            .joinToString(";")
     }
 
     /**
@@ -2059,13 +2393,17 @@ class CacheKeepaliveManager(
      * next ping stays anchored to last main/ping activity; an overdue
      * eligible ping runs immediately on foreground within existing caps.
      */
-    fun recoverOnForeground() {
+    fun recoverOnForeground(force: Boolean = false) {
         synchronized(recordsLock) {
         val now = System.currentTimeMillis()
         // Every activity resume lands here; one pass a minute
         // is plenty against a 25m+ ping interval and stops
-        // resume churn REPLACE-cancelling overdue workers.
-        if (!keepaliveForegroundRecoverDue(lastForegroundRecoverAt, now)) {
+        // resume churn REPLACE-cancelling overdue workers. A
+        // user re-enabling keepalive/retention in settings forces
+        // a pass: no activity resume follows an in-app toggle, and
+        // the throttle would otherwise delay the re-arm.
+        if (!force &&
+            !keepaliveForegroundRecoverDue(lastForegroundRecoverAt, now)) {
             return
         }
         lastForegroundRecoverAt = now
@@ -2090,15 +2428,18 @@ class CacheKeepaliveManager(
                         state = "scheduled",
                         nextPingAt = now,
                         detail = "rearmed immediately after app update",
+                        consecutivePingFailures = 0,
                         appVersionCode = CachePrefixLogger.currentAppVersionCode(),
                     )
                 }
-                // Stopped exact-prefix-unavailable under the old
-                // build: one re-arm under the new build, whose
-                // acceptance may now take the stored bytes. The
-                // version stamp makes it once per upgrade; the
-                // ping re-verifies before billing.
-                keepaliveShouldRearmExactUnavailableAfterUpdate(
+                // Stopped under the old build for a reason the
+                // update may have fixed (exact-prefix acceptance,
+                // key/provider resolution, model price,
+                // eligibility): one re-arm under the new build.
+                // The version stamp makes it once per upgrade;
+                // the ping re-verifies before billing, and the
+                // stored bytes survived the stop.
+                keepaliveShouldRearmAfterUpdate(
                     record, appVersionChanged(record)) -> {
                     changed = true
                     record.copy(
@@ -2107,6 +2448,7 @@ class CacheKeepaliveManager(
                         pingStartedAt = 0L,
                         detail = "rearmed after app update: " +
                             record.detail.take(80),
+                        consecutivePingFailures = 0,
                         appVersionCode = CachePrefixLogger.currentAppVersionCode(),
                     )
                 }
@@ -2117,31 +2459,44 @@ class CacheKeepaliveManager(
                         pingStartedAt = 0L,
                         detail = "recovered after process stop")
                 }
-                record.state == "scheduled" && record.nextPingAt in 1 until now -> {
+                record.state == "scheduled" && record.nextPingAt in 1 until now &&
+                    record.detail !=
+                    "recovered on foreground; overdue ping due now" -> {
                     // Overdue eligible ping fires immediately on
                     // foreground, before the next user turn, within
                     // worker gates/caps. On device: idle 243m,
                     // overdue 218m, 0 pings, then Request 1 cold.
+                    // Once only: rewriting nextPingAt=now on every
+                    // pass changed the enqueue signature and
+                    // REPLACE-cancelled the pending due worker on
+                    // each resume. Leaving the record unchanged
+                    // lets the signature dedupe keep the one due
+                    // CONNECTED work; a failed enqueue is retried
+                    // by promoteQueued because its signature is
+                    // only recorded after a successful enqueue.
                     changed = true
                     record.copy(
                         nextPingAt = now,
                         detail = "recovered on foreground; overdue ping due now")
                 }
-                record.state == "stopped" && isRecoverableStaleStop(record.detail) -> {
+                record.state == "stopped" && isRecoverableStaleStop(record.detail) &&
+                    record.exactOptions && !record.systemHash.isNullOrBlank() -> {
                     // Pre-dedupe builds stopped forever on duplicate-item
                     // 400. Rearm from the last warm activity; the ping
                     // dedupes and verifies the exact prefix before sending.
+                    // exactOptions=false falls through unchanged: its
+                    // detail is still a transient ping-failed stop, so
+                    // the sweep below re-arms it under settings/caps
+                    // and stored-prefix replay (which exactOptions
+                    // does not gate) gets its chance. Overwriting the
+                    // detail here used to erase that eligibility.
                     changed = true
-                    if (record.exactOptions && !record.systemHash.isNullOrBlank()) {
-                        record.copy(
-                            state = "scheduled",
-                            nextPingAt = keepaliveRearmNextPingAt(record, now),
-                            pingStartedAt = 0L,
-                            detail = "rearmed after duplicate-item fix",
-                        )
-                    } else {
-                        record.copy(detail = "awaiting next main turn after duplicate-item fix")
-                    }
+                    record.copy(
+                        state = "scheduled",
+                        nextPingAt = keepaliveRearmNextPingAt(record, now),
+                        pingStartedAt = 0L,
+                        detail = "rearmed after duplicate-item fix",
+                    )
                 }
                 else -> record
             }
@@ -2179,11 +2534,22 @@ class CacheKeepaliveManager(
                     }
                     current[sessionId] = record.copy(
                         state = "scheduled",
-                        nextPingAt = keepaliveRearmNextPingAt(record, rearmedAt),
+                        // Arm-on-update: a transiently stopped chat
+                        // (prior ping HTTP 400) re-arms due now
+                        // under the new build, not after the old
+                        // interval; stamping the version makes it
+                        // once per upgrade.
+                        nextPingAt = keepaliveTransientRearmNextPingAt(
+                            record, rearmedAt, appVersionChanged(record)),
                         pingStartedAt = 0L,
                         detail = "rearmed after transient stop: " +
                             record.detail.take(80),
                         coveredBeforeTurn = false,
+                        appVersionCode =
+                            CachePrefixLogger.currentAppVersionCode(),
+                        // A foreground re-arm earns a fresh bounded
+                        // failure-retry series.
+                        consecutivePingFailures = 0,
                     )
                     anyRearmed = true
                 }
@@ -2291,26 +2657,36 @@ class CacheKeepaliveManager(
         inputTokens: Int,
     ) = synchronized(recordsLock) {
         cancelWork(sessionId)
-        // Same purge as stop(): an ineligible/gated chat keeps no
-        // stored exact prefix on disk. Arming failure is the one
-        // exception: it is transient, foreground recovery re-arms
-        // it, and the prior stored head (system/tools/routing
-        // re-verified, ids still a DB prefix) can still warm most
-        // of the prefix instead of reconstruction-or-nothing.
-        if (!reason.startsWith("arming failed")) {
+        // Gate failure never purges the stored prefix (only
+        // deletion/truncation/policy do): a gate verdict from
+        // this build, a missing captured request after process
+        // death, or a temporarily unresolvable key must not
+        // destroy bytes a later re-arm can re-verify and replay.
+        if (!keepaliveStopKeepsStoredPrefix(reason)) {
             prefixStore.delete(sessionId)
         }
         val records = loadRecords()
         val now = System.currentTimeMillis()
         val prior = records[sessionId]
+        // A prior registration with recorded hashes keeps its
+        // routing identity, anchors, and coverage flag: stamping
+        // the gate config's model/provider/baseUrl/protocol over
+        // the old hashes made the stored bytes fail the routing
+        // check forever, even after switching back, and clearing
+        // coveredBeforeTurn erased the coverage proof. Only a
+        // chat with no prior prefix identity adopts the gate
+        // config, so its silence is still named.
+        val priorHasPrefix = !prior?.systemHash.isNullOrBlank()
         val updated = (prior ?: KeepaliveRecord(sessionId = sessionId)).copy(
             state = "stopped",
-            model = config.model,
-            providerId = config.id,
-            baseUrl = config.baseUrl,
-            protocol = config.type.name,
-            lastMainAt = now,
-            contextTokens = inputTokens,
+            model = if (priorHasPrefix) prior?.model else config.model,
+            providerId = if (priorHasPrefix) prior?.providerId else config.id,
+            baseUrl = if (priorHasPrefix) prior?.baseUrl else config.baseUrl,
+            protocol = if (priorHasPrefix) prior?.protocol else config.type.name,
+            lastMainAt = if (priorHasPrefix) prior!!.lastMainAt else now,
+            contextTokens = if (priorHasPrefix && prior!!.contextTokens > 0) {
+                prior.contextTokens
+            } else inputTokens,
             nextPingAt = 0L,
             pingStartedAt = 0L,
             detail = reason,
@@ -2319,8 +2695,9 @@ class CacheKeepaliveManager(
             stoppedAt = if (prior?.state == "stopped" && prior.stoppedAt > 0) {
                 prior.stoppedAt
             } else now,
-            appVersionCode = CachePrefixLogger.currentAppVersionCode(),
-            coveredBeforeTurn = false,
+            appVersionCode = CachePrefixLogger.currentAppVersionCode()
+                .takeIf { it > 0 } ?: prior?.appVersionCode ?: 0,
+            coveredBeforeTurn = prior?.coveredBeforeTurn ?: false,
         )
         records[sessionId] = updated
         saveRecords(records)
@@ -2334,8 +2711,9 @@ class CacheKeepaliveManager(
      * used to vanish: record stayed scheduled, nextPingAt in the
      * past, pings 0, nothing re-enqueued until foreground. Record
      * the failure as the stop reason instead, generation-guarded so
-     * a stale worker cannot stop a newer schedule. No retry: the
-     * ping may already have billed.
+     * a stale worker cannot stop a newer schedule. A bounded
+     * backoff retry is scheduled (fresh ping, gates and caps
+     * re-checked); only an exhausted retry budget stops.
      */
     fun noteWorkerFailure(sessionId: String?, generation: String, failure: String) =
         synchronized(recordsLock) {
@@ -2346,13 +2724,27 @@ class CacheKeepaliveManager(
         if (record.state != "scheduled" && record.state != "pinging") return
         val now = System.currentTimeMillis()
         val reason = "keepalive worker failed before pinging: $failure"
+        // Same bounded backoff retry as a ping failure: stopping
+        // until the next foreground left an idle phone uncovered
+        // for the whole idle period. The retry is a fresh
+        // scheduled ping that re-checks every gate and cap, not a
+        // WorkManager retry of possibly-billed work.
+        val retry = keepaliveShouldScheduleFailureRetry(
+            reason, record.consecutivePingFailures)
         records[record.sessionId] = record.copy(
-            state = "stopped", nextPingAt = 0L, pingStartedAt = 0L,
-            detail = reason,
+            state = if (retry) "scheduled" else "stopped",
+            nextPingAt = if (retry) {
+                now + keepaliveFailureBackoffMs(record.consecutivePingFailures)
+            } else 0L,
+            pingStartedAt = 0L,
+            detail = if (retry) {
+                reason + "; backoff retry scheduled"
+            } else reason,
             stoppedAt = now,
+            consecutivePingFailures = record.consecutivePingFailures + 1,
         )
         saveRecords(records)
-        logStopTelemetry(record, reason, now)
+        if (!retry) logStopTelemetry(record, reason, now)
         promoteQueued()
         }
 
@@ -2373,6 +2765,15 @@ class CacheKeepaliveManager(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            // A throw after the scheduled record landed (enqueue /
+            // promotion) keeps the registration: overwriting it
+            // with a stopped gate record un-armed an eligible chat
+            // whose only fault was a WorkManager hiccup, and
+            // foreground recovery now re-enqueues the kept record.
+            if (keepaliveArmingFailureKeepsRecord(loadRecords()[sessionId])) {
+                runCatching { promoteQueued() }
+                return
+            }
             runCatching {
                 recordGateStop(
                     sessionId,
@@ -2528,6 +2929,12 @@ class CacheKeepaliveManager(
                     protocol = config.type.name,
                     cacheRoutingClass = record.cacheRoutingClass,
                 ),
+                // Live coverage registrations are eviction-
+                // protected: this save's LRU prune must not evict
+                // a scheduled/queued/pinging chat's prefix.
+                protectedSessionIds = records.values
+                    .filter { keepaliveIsLive(it.state) }
+                    .map { it.sessionId }.toSet(),
             )
         }
         promoteQueued()
@@ -2537,7 +2944,6 @@ class CacheKeepaliveManager(
         val signature = "promote|" + record.generation + "|" + record.nextPingAt
         synchronized(enqueuedSignatures) {
             if (enqueuedSignatures[record.sessionId + "-promote"] == signature) return
-            enqueuedSignatures[record.sessionId + "-promote"] = signature
         }
         val delay = keepalivePromotionDelayMs(
             record.nextPingAt, System.currentTimeMillis())
@@ -2557,13 +2963,20 @@ class CacheKeepaliveManager(
             ExistingWorkPolicy.REPLACE,
             request,
         )
+        // Signature only after the enqueue landed: recording it
+        // first poisoned the dedupe when WorkManager threw (not
+        // yet initialized at container construction), and every
+        // later promoteQueued pass skipped re-enqueueing work
+        // that never existed.
+        synchronized(enqueuedSignatures) {
+            enqueuedSignatures[record.sessionId + "-promote"] = signature
+        }
     }
 
     private fun enqueue(record: KeepaliveRecord, delayMs: Long) {
         val signature = record.generation + "|" + record.nextPingAt + "|" + record.state
         synchronized(enqueuedSignatures) {
             if (enqueuedSignatures[record.sessionId] == signature) return
-            enqueuedSignatures[record.sessionId] = signature
         }
         val now = System.currentTimeMillis()
         fun request(network: NetworkType, delay: Long) =
@@ -2592,6 +3005,12 @@ class CacheKeepaliveManager(
             )
         } else {
             wm.cancelUniqueWork(workName(record.sessionId) + "-metered")
+        }
+        // Signature only after both enqueues landed (see
+        // enqueuePromotion): a WorkManager throw must leave the
+        // next promoteQueued pass free to actually register work.
+        synchronized(enqueuedSignatures) {
+            enqueuedSignatures[record.sessionId] = signature
         }
     }
 
@@ -2628,8 +3047,15 @@ class CacheKeepaliveManager(
         // Duplicate-work guard: the metered fallback and the
         // unmetered primary share a generation. Whichever fires
         // first advances nextPingAt; the other must not ping again
-        // early. One minute of clock/worker grace.
-        if (record.nextPingAt > System.currentTimeMillis() + 60_000L) return
+        // early. One minute of clock/worker grace. Re-arm before
+        // returning: this worker consumed one enqueued work and
+        // cleared the signatures above, so returning bare could
+        // leave a scheduled chat with no work at all until the
+        // next foreground pass.
+        if (record.nextPingAt > System.currentTimeMillis() + 60_000L) {
+            promoteQueued()
+            return
+        }
         // Deleted chat: never replay its prefix. cancel() also
         // purges the stored exact prefix and cancels the work.
         // (Deletion normally cancels first via onSessionsDeleted;
@@ -2654,15 +3080,15 @@ class CacheKeepaliveManager(
         val settings = container.settings.settings.first()
         if (!settings.cacheKeepaliveEnabled) return stop("disabled in settings", sessionId, record.generation)
         if (!settings.metaCacheRetention24h) return stop("24h retention is off", sessionId, record.generation)
-        if (container.runManager.isRunning(sessionId)) return stop("chat became active", sessionId, record.generation)
+        if (container.runManager.isRunning(sessionId)) return stopOrRetry("chat became active", sessionId, record.generation)
 
         val providerId = record.providerId
         val current = container.providers.providers.first().firstOrNull { it.id == providerId }
-            ?: return stop("provider was removed", sessionId, record.generation)
+            ?: return stopOrRetry("provider was removed", sessionId, record.generation)
         if (status.model != current.model ||
             record.baseUrl != current.baseUrl ||
             record.protocol != current.type.name
-        ) return stop("provider or model changed", sessionId, record.generation)
+        ) return stopOrRetry("provider or model changed", sessionId, record.generation)
         val persisted = container.sessions.messages(sessionId)
         val capturedAt = if (record.capturedAt > 0) record.capturedAt else record.lastMainAt
         val afterCapture = persisted.filter { it.createdAt >= capturedAt }
@@ -2687,7 +3113,7 @@ class CacheKeepaliveManager(
             if (current.id != side.config.id || current.model != side.config.model ||
                 current.baseUrl != side.config.baseUrl || current.type != side.config.type ||
                 current.headers != side.config.headers
-            ) return stop("provider or model changed", sessionId, record.generation)
+            ) return stopOrRetry("provider or model changed", sessionId, record.generation)
             // The captured request in memory must still be the one recorded at
             // schedule time. A replaced side context (a newer main turn) would
             // replay different generation params than the reserve was priced on.
@@ -2696,7 +3122,7 @@ class CacheKeepaliveManager(
                 record.metaReasoningSummary != side.options.metaReasoningSummary.name ||
                 record.cacheRoutingClass !=
                     (side.options.cacheRoutingClass ?: side.options.cacheClass)
-            ) return stop("captured generation params changed", sessionId, record.generation)
+            ) return stopOrRetry("captured generation params changed", sessionId, record.generation)
             val recordedPrefix = KeepalivePrefixRecord(
                 systemHash = record.systemHash.orEmpty(),
                 toolsHash = record.toolsHash.orEmpty(),
@@ -2819,13 +3245,13 @@ class CacheKeepaliveManager(
         }
         CacheKeepalivePolicy.ineligibilityReason(
             current, record.contextTokens, capturedOptions.maxOutputTokens,
-        )?.let { return stop(it, sessionId, record.generation) }
+        )?.let { return stopOrRetry(it, sessionId, record.generation) }
 
         val economics = CacheKeepalivePolicy.economics(
             current.model,
             record.contextTokens,
             capturedOptions.maxOutputTokens,
-        ) ?: return stop("unknown or uneconomical price", sessionId, record.generation)
+        ) ?: return stopOrRetry("unknown or uneconomical price", sessionId, record.generation)
         val startedAt = if (record.startedAt > 0) record.startedAt else System.currentTimeMillis()
         CacheKeepalivePolicy.shouldContinueReason(
             status.pingsSent,
@@ -2881,18 +3307,37 @@ class CacheKeepaliveManager(
             record.keyId,
             starterApiKey,
             record.keyHash,
-        ) ?: return stop("recorded provider key unavailable or changed", sessionId, record.generation)
+        ) ?: return stopOrRetry("recorded provider key unavailable or changed", sessionId, record.generation)
         // Exact model + api + baseUrl registry entry, maxed with the
         // captured strip in cacheKeepaliveOptions. An entry past its
-        // TTL reads as 0 here; the ping still sends the captured strip
-        // (no strip retry on this path, it could bill a second call),
-        // and the next main turn re-probes the full field set.
-        val registryStrip = PromptCachePolicy.downgradeLevel(
-            current.model,
-            if (current.type == ProviderType.OPENAI_RESPONSES) "responses" else "chat",
-            current.baseUrl,
+        // TTL reads as 0 here; the ping still sends the captured strip,
+        // a fresh 400 re-learns the drop through the bounded fallback
+        // (the 400 itself bills nothing), and the next main turn
+        // re-probes the full field set.
+        val registryStrip = maxOf(
+            PromptCachePolicy.downgradeLevel(
+                current.model,
+                if (current.type == ProviderType.OPENAI_RESPONSES) {
+                    "responses"
+                } else "chat",
+                current.baseUrl,
+            ),
+            // Strip a previous ping of this chat proved, persisted
+            // on the record; the in-memory side-context path would
+            // otherwise resend the rejected field set.
+            record.cacheStrip,
         )
-        val options = cacheKeepaliveOptions(capturedOptions, keySlot, registryStrip)
+        val pingApi = if (current.type == ProviderType.OPENAI_RESPONSES) {
+            "responses"
+        } else "chat"
+        // Working shape a previous ping's 400 fallback proved for
+        // this model + api + baseUrl, sent first so the ping does
+        // not re-buy the rejection. Non-prefix fields only.
+        var options = rememberedKeepalivePingShape(
+            current.model, pingApi, current.baseUrl)
+            ?.applyTo(cacheKeepaliveOptions(capturedOptions, keySlot, registryStrip))
+            ?: cacheKeepaliveOptions(capturedOptions, keySlot, registryStrip)
+        val initialPingOptions = options
         // Stored history can carry the same Responses reasoning item on two
         // messages. Dedupe before the first ping; the wire serializer is a
         // second backstop. A valid ping beats exact invalid replay.
@@ -2939,15 +3384,43 @@ class CacheKeepaliveManager(
         // identity detail come from prepare(), so nothing is lost
         // by waiting.
         var attempt = 0
+        // Bounded 400 fallback state. A 400 is rejected before
+        // processing, so a failed attempt bills nothing and a
+        // corrected retry cannot double-bill the ping; the attempt
+        // bound and the cap re-check before every fallback are what
+        // keep that safe. See KeepalivePingRetry.
+        var fallbacksUsed = 0
+        val fallbackLabels = mutableListOf<String>()
+        var noRetryReason: String? = null
+        fun fallbackWithinCaps(): Boolean =
+            CacheKeepalivePolicy.shouldContinue(
+                status.pingsSent, settings.cacheKeepaliveMaxPings,
+                startedAt, System.currentTimeMillis(),
+                status.totalCostUsd,
+                CacheKeepalivePolicy.nextPingReserveUsd(
+                    economics, status.lastCostUsd),
+                CacheKeepalivePolicy.maxTotalCostUsd(
+                    economics,
+                    ((System.currentTimeMillis() - startedAt) / 60_000L).toInt(),
+                    record.currentIntervalMinutes,
+                    record.consecutiveFullHits)) &&
+                keepaliveGlobalSpendUsd(
+                    loadGlobalSpend(), System.currentTimeMillis()) +
+                    CacheKeepalivePolicy.globalReserveUsd(
+                        economics, status.lastCostUsd) <=
+                    CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD +
+                    CacheKeepalivePolicy.COST_EPSILON_USD
         while (true) {
             attempt++
             usage = null
             failure = null
+            var failureEvent: StreamEvent.Failure? = null
             try {
-                // Direct wire provider only: no fallback model, no key
-                // rotation, and no cache-field strip retry. The one
-                // exception is a duplicate-item 400, which bills no usage:
-                // dedupe and retry once within the same caps.
+                // Direct wire provider only: no fallback model and no
+                // key rotation, which could warm a different cache
+                // scope. The only retries are the bounded,
+                // prefix-identical 400 fallbacks classified in
+                // KeepalivePingRetry (duplicate-item dedupe included).
                 ProviderFactory.create(current.type).streamChat(
                     current,
                     apiKey,
@@ -2958,30 +3431,55 @@ class CacheKeepaliveManager(
                 ).collect { event ->
                     when (event) {
                         is StreamEvent.Usage -> usage = event
-                        is StreamEvent.Failure -> failure = event.message
+                        is StreamEvent.Failure -> {
+                            failure = event.message
+                            failureEvent = event
+                        }
                         else -> Unit.also { } // Text and tool calls are discarded, never executed or saved.
                     }
                 }
+            } catch (e: com.androidharness.app.llm.ApiException) {
+                failure = e.message ?: e.javaClass.simpleName
+                failureEvent = StreamEvent.Failure(
+                    failure.orEmpty(), e.code, e.errorCode,
+                    retryAfterSeconds = e.retryAfterSeconds)
             } catch (e: Exception) {
                 failure = e.message ?: e.javaClass.simpleName
             }
-            if (!shouldRetryKeepaliveDuplicate(failure, attempt, usage != null)) break
-            val again = ResponsesInputDedupe.sanitizeMessages(pingMessages)
-            dedupedCount += again.duplicateCount
-            pingMessages = again.messages
-            recoveredDuplicate = true
-            if (!CacheKeepalivePolicy.shouldContinue(
-                    status.pingsSent, settings.cacheKeepaliveMaxPings,
-                    startedAt, System.currentTimeMillis(),
-                    status.totalCostUsd,
-                    CacheKeepalivePolicy.nextPingReserveUsd(
-                        economics, status.lastCostUsd),
-                    CacheKeepalivePolicy.maxTotalCostUsd(
-                        economics,
-                        ((System.currentTimeMillis() - startedAt) / 60_000L).toInt(),
-                        record.currentIntervalMinutes,
-                        record.consecutiveFullHits))) {
-                break
+            if (failure == null && usage != null) break
+            // Duplicate-item 400: dedupe and retry, counting against
+            // the same fallback budget as every other 400 fallback.
+            if (fallbacksUsed < MAX_KEEPALIVE_PING_FALLBACKS &&
+                shouldRetryKeepaliveDuplicate(failure, attempt, usage != null)) {
+                if (!fallbackWithinCaps()) {
+                    noRetryReason = "spendCapReached"
+                    break
+                }
+                val again = ResponsesInputDedupe.sanitizeMessages(pingMessages)
+                dedupedCount += again.duplicateCount
+                pingMessages = again.messages
+                recoveredDuplicate = true
+                fallbacksUsed++
+                continue
+            }
+            when (val decision = classifyKeepalivePingFailure(
+                failureEvent, options, fallbacksUsed,
+                usageReceived = usage != null,
+                maxStrip = keepalivePingMaxStrip(current.type, current.baseUrl),
+            )) {
+                is KeepalivePingRetryDecision.Retry -> {
+                    if (!fallbackWithinCaps()) {
+                        noRetryReason = "spendCapReached"
+                        break
+                    }
+                    options = decision.options
+                    fallbackLabels += decision.label
+                    fallbacksUsed++
+                }
+                is KeepalivePingRetryDecision.NoRetry -> {
+                    noRetryReason = decision.reason
+                    break
+                }
             }
         }
         val observed = usage
@@ -3026,22 +3524,92 @@ class CacheKeepaliveManager(
                     providerKey = ModelsDev.providerKeyFor(current.baseUrl),
                 )
                 recordGlobalSpend(cost)
+            }
+            val failureDetail = keepaliveFailureDetail(
+                failure ?: "no usage returned", dedupedCount, recoveredDuplicate,
+                fallbackLabels = fallbackLabels,
+                noRetryReason = noRetryReason)
+            val failedAt = System.currentTimeMillis()
+            val billedPings = status.pingsSent + if (observed != null) 1 else 0
+            val billedTotalCostUsd = status.totalCostUsd + cost
+            // One failure is not a verdict: a non-policy ping
+            // failure of any HTTP code, or a network drop, schedules
+            // a bounded backoff retry inside the same ping/budget/
+            // duration caps instead of stopping until the next
+            // foreground. On an idle phone that foreground is the
+            // cold return itself (one 400, then pings 0 for the
+            // whole idle period). Policy failures and exhausted
+            // retry budgets stop exactly as before.
+            val retryAt = failedAt +
+                keepaliveFailureBackoffMs(record.consecutivePingFailures)
+            if (keepaliveShouldScheduleFailureRetry(
+                    failureDetail, record.consecutivePingFailures) &&
+                CacheKeepalivePolicy.shouldContinueReason(
+                    billedPings,
+                    settings.cacheKeepaliveMaxPings,
+                    startedAt,
+                    retryAt,
+                    billedTotalCostUsd,
+                    CacheKeepalivePolicy.nextPingReserveUsd(
+                        economics,
+                        if (observed != null) cost else status.lastCostUsd),
+                    CacheKeepalivePolicy.maxTotalCostUsd(
+                        economics,
+                        ((failedAt - startedAt) / 60_000L).toInt(),
+                        record.currentIntervalMinutes,
+                        record.consecutiveFullHits),
+                ) == null) {
+                if (updateRecord(record.copy(
+                        state = "scheduled",
+                        nextPingAt = retryAt,
+                        pingStartedAt = 0L,
+                        pingsSent = billedPings,
+                        lastPingAt = if (observed != null) {
+                            failedAt
+                        } else record.lastPingAt,
+                        lastInputTokens = observed?.inputTokens
+                            ?: record.lastInputTokens,
+                        lastCachedTokens = observed?.cachedInputTokens
+                            ?: record.lastCachedTokens,
+                        lastCostUsd = if (observed != null) {
+                            cost
+                        } else record.lastCostUsd,
+                        totalCostUsd = billedTotalCostUsd,
+                        detail = failureDetail + "; backoff retry scheduled",
+                        stoppedAt = failedAt,
+                        consecutivePingFailures =
+                            record.consecutivePingFailures + 1,
+                        coveredBeforeTurn = false,
+                    ), onlyIfGeneration = true)) {
+                    promoteQueued()
+                }
+                return
+            }
+            if (observed != null) {
                 updateRecord(record.copy(
                     pingStartedAt = 0L,
-                    pingsSent = status.pingsSent + 1,
-                    lastPingAt = System.currentTimeMillis(),
+                    pingsSent = billedPings,
+                    lastPingAt = failedAt,
                     lastInputTokens = observed.inputTokens,
                     lastCachedTokens = observed.cachedInputTokens,
                     lastCostUsd = cost,
-                    totalCostUsd = status.totalCostUsd + cost,
+                    totalCostUsd = billedTotalCostUsd,
+                    consecutivePingFailures =
+                        record.consecutivePingFailures + 1,
                 ), onlyIfGeneration = true)
             }
-            return stop(
-                keepaliveFailureDetail(
-                    failure ?: "no usage returned", dedupedCount, recoveredDuplicate),
-                sessionId, record.generation)
+            return stop(failureDetail, sessionId, record.generation)
         }
         CachePrefixLogger.commit(pending)
+        // A fallback shape that just succeeded is remembered so the
+        // next ping sends it first: persisted per model + api +
+        // baseUrl (and strip into the shared downgrade registry),
+        // plus the strip level on this chat's record below.
+        if (fallbackLabels.isNotEmpty()) {
+            rememberKeepalivePingShape(
+                current.model, pingApi, current.baseUrl,
+                KeepalivePingShape.fromFallback(initialPingOptions, options))
+        }
 
         val turnId = "keepalive:${UUID.randomUUID()}"
         val diagnostics = cacheDiagnosticsFor(
@@ -3102,7 +3670,8 @@ class CacheKeepaliveManager(
             status.pingsSent + 1, idleGapMinutes, hit, dedupedCount, recoveredDuplicate,
             nextIntervalMinutes = nextInterval,
             baseIntervalMinutes = baseInterval,
-            fullHitStreak = fullHitStreak)
+            fullHitStreak = fullHitStreak,
+            fallbackLabels = fallbackLabels)
         val totalCostUsd = status.totalCostUsd + cost
         // Evaluate every stop condition BEFORE persisting. This used
         // to write state="scheduled" first and overwrite it with
@@ -3198,7 +3767,11 @@ class CacheKeepaliveManager(
                 record.stoppedAt
             } else pingFinishedAt,
             consecutiveFullHits = fullHitStreak,
+            consecutivePingFailures = 0,
             currentIntervalMinutes = nextInterval,
+            // Session-persisted working strip: survives even if the
+            // shared registry entry expires mid-idle-period.
+            cacheStrip = maxOf(record.cacheStrip, options.cacheStrip),
             // This ping ran under the current build; stamp it so
             // upgrade re-arm/telemetry do not fire again for the
             // same version change.
@@ -3242,6 +3815,61 @@ class CacheKeepaliveManager(
         ping(record.sessionId, generation)
     }
 
+    /**
+     * A ping-path failure or gate stop that can pass on its own
+     * schedules its own bounded backoff retry instead of stopping
+     * until the next foreground (which, on an idle phone, is the
+     * cold return itself). Terminal, policy, user-disabled, and
+     * retry-exhausted reasons stop exactly as before. The retry
+     * spends nothing by being scheduled: the ping re-checks every
+     * gate and cap before billing.
+     */
+    private fun stopOrRetry(
+        reason: String,
+        sessionId: String,
+        generation: String? = null,
+    ) {
+        val retry = synchronized(recordsLock) {
+            val records = loadRecords()
+            val record = records[sessionId] ?: return@synchronized false
+            if (generation != null && record.generation != generation) {
+                return@synchronized false
+            }
+            // A cancel/delete that landed mid-ping stopped the
+            // record; never resurrect it into a retry schedule.
+            if (!keepaliveIsLive(record.state)) {
+                return@synchronized false
+            }
+            if (!keepaliveShouldScheduleFailureRetry(
+                    reason, record.consecutivePingFailures)) {
+                return@synchronized false
+            }
+            val now = System.currentTimeMillis()
+            val retryAt = now +
+                keepaliveFailureBackoffMs(record.consecutivePingFailures)
+            val startedAt = if (record.startedAt > 0) {
+                record.startedAt
+            } else record.lastMainAt
+            if (startedAt > 0 &&
+                retryAt > startedAt + CacheKeepalivePolicy.MAX_DURATION_MS) {
+                return@synchronized false
+            }
+            records[sessionId] = record.copy(
+                state = "scheduled",
+                nextPingAt = retryAt,
+                pingStartedAt = 0L,
+                detail = reason + "; backoff retry scheduled",
+                priorDetail = keepalivePriorDetail(record, reason, now),
+                stoppedAt = now,
+                consecutivePingFailures = record.consecutivePingFailures + 1,
+                coveredBeforeTurn = false,
+            )
+            saveRecords(records)
+            true
+        }
+        if (retry) promoteQueued() else stop(reason, sessionId, generation)
+    }
+
     private fun stop(reason: String, sessionId: String, generation: String? = null) =
         synchronized(recordsLock) {
         val records = loadRecords()
@@ -3251,10 +3879,10 @@ class CacheKeepaliveManager(
             return
         }
         cancelWork(sessionId)
-        // Terminal stops purge the stored exact prefix: bytes must
-        // not linger after provider change, new turn, truncation,
-        // or a cap. Transient and exact-prefix-unavailable stops
-        // keep them for the foreground/app-update re-arm, which
+        // Only deletion/truncation/policy purge the stored exact
+        // prefix. Every other stop (failed ping, key/provider/
+        // price/eligibility verdict, cap, new turn) keeps the
+        // bytes for a foreground/app-update re-arm, which
         // re-verifies system, tools, and routing before billing;
         // deleting them here forced that re-arm back onto the
         // reconstruction path that had just failed, and the
@@ -3315,8 +3943,17 @@ internal fun isRecoverableStaleStop(detail: String): Boolean {
     // the failure detail is phrased.
     if (PolicyBlock.isPolicyText(detail)) return false
     val text = detail.lowercase()
-    return "duplicate" in text && ("400" in text || "item" in text) ||
-        "ping failed, not retried" in text
+    // Duplicate-item only. A plain "ping failed, not retried:
+    // HTTP 400 ..." stop is a transient stop, and routing it
+    // through this stale branch destroyed it: when exactOptions
+    // was false the branch overwrote the detail with the
+    // non-transient "awaiting next main turn after duplicate-item
+    // fix", so the transient re-arm sweep never saw the chat and
+    // it stayed chats=0/coveredNow=0/queued=0 across update and
+    // foreground until a turn-end arm happened to land. Plain
+    // ping failures now reach the transient sweep, which checks
+    // settings and caps before re-arming.
+    return "duplicate" in text && ("400" in text || "item" in text)
 }
 
 class CacheKeepaliveWorker(

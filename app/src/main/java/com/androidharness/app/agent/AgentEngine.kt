@@ -35,6 +35,15 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
+ * Pending tool-schema identity fields. Every pending name is
+ * emitted beside the count: capping the names at eight made a
+ * nine-schema row read count 9 with only eight names named, so
+ * the ninth held schema was invisible in diagnostics.
+ */
+internal fun pendingToolSchemaIdentityDetail(pending: List<String>): String? =
+    com.androidharness.app.llm.CacheDiagnostics.pendingToolSchemaDetail(pending)
+
+/**
  * The harness loop: stream the model, execute requested tool calls (gated by
  * the permission mode), feed results back, repeat until the model stops.
  */
@@ -104,9 +113,13 @@ class AgentEngine(
         stripLevel = com.androidharness.app.llm.PromptCachePolicy.effectiveCacheStrip(config, options),
         extraDetail = listOfNotNull(
             runCatching { cacheKeepaliveDiagnostic?.invoke(sessionId) }.getOrNull(),
-            pendingToolSchemaChanges[sessionId]?.takeIf { it.isNotEmpty() }?.let { pending ->
-                "toolSchemaFrozenPending=" + pending.size +
-                    ";toolSchemaFrozenPendingNames=" + pending.take(8).joinToString(",")
+            // Count, full names, and any capped remainder come from
+            // one helper so they can never disagree (the old take(8)
+            // showed 8 names under a count of 9). Diagnostics only;
+            // the frozen attached tool list is unchanged.
+            pendingToolSchemaChanges[sessionId]?.let { pending ->
+                com.androidharness.app.llm.CacheDiagnostics
+                    .pendingToolSchemaDetail(pending)
             },
             toolFreezeSources[sessionId]?.let { "toolFreeze=$it" },
             frozenSystemCache.lastRebuildFields(sessionId)
