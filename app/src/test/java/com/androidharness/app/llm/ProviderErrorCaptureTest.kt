@@ -44,7 +44,7 @@ class ProviderErrorCaptureTest {
         assertTrue(fields.toString(), fields.contains("keepaliveStopErrorCode=null"))
         assertTrue(fields.toString(), fields.any {
             it.startsWith("keepaliveStopMessage=invalidValueForTools") &&
-                it.contains("functionNameTooLongForThisEndpoint")
+                it.contains("FunctionNameTooLongForThisEndpoint")
         })
     }
 

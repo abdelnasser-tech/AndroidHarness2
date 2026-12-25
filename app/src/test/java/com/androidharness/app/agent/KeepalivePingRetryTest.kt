@@ -129,9 +129,9 @@ class KeepalivePingRetryTest {
     @Test
     fun `max output too small retries with parsed minimum`() {
         val decision = retry(classifyKeepalivePingFailure(
-            failure("max_output_tokens must be at least 16 when reasoning is enabled"),
+            failure("max_output_tokens must be at least 64 when reasoning is enabled"),
             pingOptions(), fallbacksUsed = 0, usageReceived = false))
-        assertEquals(16, decision.options.maxOutputTokens)
+        assertEquals(64, decision.options.maxOutputTokens)
         assertEquals(0, decision.options.cacheStrip)
     }
 
@@ -140,7 +140,7 @@ class KeepalivePingRetryTest {
         val decision = retry(classifyKeepalivePingFailure(
             failure("""{"error":{"message":"reasoning tokens exceed max_output_tokens","param":"max_output_tokens"}}"""),
             pingOptions(), fallbacksUsed = 0, usageReceived = false))
-        assertEquals(16, decision.options.maxOutputTokens)
+        assertEquals(64, decision.options.maxOutputTokens)
     }
 
     @Test
@@ -235,10 +235,10 @@ class KeepalivePingRetryTest {
     fun `successful fallback shape is remembered and applied first next ping`() {
         val initial = pingOptions()
         val accepted = initial.copy(
-            cacheStrip = 2, maxOutputTokens = 16, temperature = null)
+            cacheStrip = 2, maxOutputTokens = 64, temperature = null)
         val shape = KeepalivePingShape.fromFallback(initial, accepted)
         assertEquals(2, shape.cacheStrip)
-        assertEquals(16, shape.maxOutputTokens)
+        assertEquals(64, shape.maxOutputTokens)
         assertTrue(shape.temperatureOff)
 
         rememberKeepalivePingShape(
@@ -252,7 +252,7 @@ class KeepalivePingRetryTest {
 
         val nextPing = remembered!!.applyTo(pingOptions())
         assertEquals(2, nextPing.cacheStrip)
-        assertEquals(16, nextPing.maxOutputTokens)
+        assertEquals(64, nextPing.maxOutputTokens)
         assertNull(nextPing.temperature)
         // Prefix-deciding fields still come from the capture.
         assertEquals(initial.cacheKey, nextPing.cacheKey)

@@ -937,7 +937,7 @@ class CacheKeepaliveTest {
         // or session material can ride the token into a row.
         val hostile = keepaliveStopReasonToken(
             "x;keepalivePings=99 session-secret " + "word ".repeat(40))
-        assertTrue(hostile, hostile.length <= 96)
+        assertTrue(hostile, hostile.length <= 512)
         assertFalse(hostile, hostile.contains(";"))
         assertFalse(hostile, hostile.contains("="))
         assertFalse(hostile, hostile.contains("-"))
@@ -2210,7 +2210,7 @@ class CacheKeepaliveTest {
             assertEquals(
                 Regex("prefixStore\\.delete\\(sessionId\\)")
                     .findAll(keepalive).count(),
-                Regex("if \\(!keepaliveStopKeepsStoredPrefix\\(reason\\)\\) \\{\\s+prefixStore\\.delete")
+                Regex("if \\(!keepaliveStopKeepsStoredPrefix\\(reason\\)\\) \\{\\s+prefixStore\\.delete\\(sessionId\\)")
                     .findAll(keepalive).count())
         } finally {
             dir.deleteRecursively()

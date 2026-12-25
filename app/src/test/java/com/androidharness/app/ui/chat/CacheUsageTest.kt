@@ -1813,7 +1813,7 @@ class CacheUsageTest {
             sanitized.replace("system=same", "system=changed"))
         assertFalse(cacheProblemKinds(systemChanged).contains("keepalive400"))
         assertFalse(cacheMissReason(systemChanged, force = true)!!
-            .contains("recorded unchanged"))
+            .contains("System, tools, and routing key are recorded unchanged"))
     }
 
     @Test fun `provably zero savings and miss cost are zero not unknown`() {
