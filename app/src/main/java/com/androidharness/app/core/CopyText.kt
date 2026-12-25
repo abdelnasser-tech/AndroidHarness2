@@ -111,7 +111,7 @@ object CopyText {
     )
 
     private val timestampFormat = java.time.format.DateTimeFormatter
-        .ofPattern("yyyy-MM-dd HH:mm:ss XXX", java.util.Locale.ROOT)
+        .ofPattern("yyyy-MM-dd HH:mm:ssXXX", java.util.Locale.ROOT)
 
     private fun timestamp(at: Long, zone: java.time.ZoneId): String? =
         if (at <= 0) null else java.time.OffsetDateTime
