@@ -1801,6 +1801,7 @@ class CacheKeepaliveManager(
         val wm = WorkManager.getInstance(context)
         wm.cancelUniqueWork(workName(sessionId))
         wm.cancelUniqueWork(workName(sessionId) + "-metered")
+        wm.cancelUniqueWork(workName(sessionId) + "-promote")
     }
 
     private fun logStopTelemetry(record: KeepaliveRecord, reason: String, now: Long) {
@@ -2118,9 +2119,20 @@ class CacheKeepaliveManager(
         records.values
             .filter { it.state == "scheduled" && it.sessionId in selected }
             .forEach { record ->
+                WorkManager.getInstance(context)
+                    .cancelUniqueWork(workName(record.sessionId) + "-promote")
                 val delay = (record.nextPingAt - System.currentTimeMillis()).coerceAtLeast(0L)
                 enqueue(record, delay)
             }
+        // Queued chats get their own due-time promotion work.
+        // Without it, promotion only ran on arm/foreground/ping
+        // completion, so a queued chat could sit overdue with
+        // 0 pings while covered workers were network-blocked.
+        // The promotion worker re-runs selection at due time and
+        // pings only if this chat now wins a covered slot.
+        records.values
+            .filter { it.state == "queued" }
+            .forEach { record -> enqueuePromotion(record) }
         }
 
     /**
@@ -2367,6 +2379,27 @@ class CacheKeepaliveManager(
         promoteQueued()
     }
 
+    private fun enqueuePromotion(record: KeepaliveRecord) {
+        val delay = (record.nextPingAt - System.currentTimeMillis())
+            .coerceAtLeast(0L)
+        val request = OneTimeWorkRequestBuilder<CacheKeepaliveWorker>()
+            .setInitialDelay(delay, TimeUnit.MILLISECONDS)
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED).build(),
+            )
+            .setInputData(workDataOf(
+                "generation" to record.generation,
+                "sessionId" to record.sessionId))
+            .addTag(WORK_NAME)
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            workName(record.sessionId) + "-promote",
+            ExistingWorkPolicy.REPLACE,
+            request,
+        )
+    }
+
     private fun enqueue(record: KeepaliveRecord, delayMs: Long) {
         val now = System.currentTimeMillis()
         fun request(network: NetworkType, delay: Long) =
@@ -2404,6 +2437,14 @@ class CacheKeepaliveManager(
     private suspend fun pingInternal(sessionId: String, generation: String) {
         var record = loadRecords()[sessionId] ?: return
         if (record.generation != generation) return
+        if (record.state == "queued") {
+            // Due-time promotion: re-run coverage selection now.
+            // Overdue zero-ping queued chats outrank larger covered
+            // chats, so this can win a slot and ping in this worker.
+            promoteQueued()
+            record = loadRecords()[sessionId] ?: return
+            if (record.generation != generation) return
+        }
         if (record.state != "scheduled") return
         // Duplicate-work guard: the metered fallback and the
         // unmetered primary share a generation. Whichever fires

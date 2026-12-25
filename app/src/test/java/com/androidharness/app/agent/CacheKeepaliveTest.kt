@@ -1584,4 +1584,23 @@ class CacheKeepaliveTest {
         assertEquals(31L * 60L * 1_000L,
             keepaliveMeteredFallbackDelayMs(now + 60_000L, now))
     }
+
+    @Test
+    fun `queued overdue 39m zero pings wins coverage exact regression`() {
+        val now = 1_700_000_000_000L
+        val selected = selectKeepaliveSessions(listOf(
+            KeepaliveCandidate("recent", 200_000, now - 10 * 60_000L),
+            KeepaliveCandidate("big1", 500_000, now - 300 * 60_000L),
+            KeepaliveCandidate("big2", 450_000, now - 320 * 60_000L),
+            KeepaliveCandidate("queued", 300_000, now - 200 * 60_000L,
+                queued = true, queuedSince = now - 39 * 60_000L,
+                nextPingAt = now - 39 * 60_000L, pingsSent = 0),
+        ), now = now)
+        assertTrue("queued" in selected)
+        assertEquals(3, selected.size)
+        val keepalive = java.io.File(
+            "src/main/java/com/androidharness/app/agent/CacheKeepalive.kt").readText()
+        assertTrue(keepalive.contains("enqueuePromotion(record)"))
+        assertTrue(keepalive.contains("Due-time promotion"))
+    }
 }

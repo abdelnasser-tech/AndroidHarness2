@@ -179,4 +179,23 @@ class TurnCostGuardTest {
         assertTrue(TurnCostGuard.coldProbability(
             TurnCostGuard.Reason.LONG_IDLE, 1_440) > 0.95)
     }
+
+    @Test fun compaction155to46hit3423AutoSendsExactRegression() {
+        // Dec 24 cache report: compaction folded history
+        // 155 -> 46 messages, first post-fold request hit only
+        // 34.23% at msg[0], keepalive queued overdue. Maximum
+        // cache means the auto decision must price that post-fold
+        // cold share, not assume compaction is free or warm.
+        // Fixed system/tools are 34.23% of a 300k Ember prefix;
+        // sending wins, no dialog, no destructive fold.
+        val warning = TurnCostGuard.evaluate(
+            "s", listOf(row(300_000, ageMinutes = 560,
+                rowModel = "muse-ember-1.1")),
+            300_000, "muse-ember-1.1", null, now, emptySet(),
+            historyTokens = 197_310, fixedTokens = 102_690)
+        assertNotNull(warning)
+        assertEquals(TurnCostGuard.Action.SEND, warning!!.action)
+        assertTrue(warning.expectedCompactUsd > warning.expectedSendUsd)
+        assertTrue(warning.postCompactTokens > 102_690L)
+    }
 }
