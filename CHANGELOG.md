@@ -4,6 +4,7 @@
 
 - Keyboard launch fixed: MainActivity returns to upstream `adjustResize` instead of `adjustPan`. With edge-to-edge Compose, `adjustPan` made the system translate the whole window to keep the focused composer visible while the chat column also applied `imePadding()`, double-lifting the header, list, and composer, blanking the app above a tall keyboard, and overlapping the composer with the list footer. Compose `imePadding()` is now the single IME displacement owner; the reading anchor stays put unless pinned to the bottom.
 - Glass chat bottom reserve removed: the composer is in-flow below the message list, so LazyColumn bottom content padding no longer adds a second composer height and the glass scene no longer fades a composer-height band above it. Scrolled-to-bottom spacing is the normal bottom padding only.
+- Question card compact scale: exact upstream vanilla geometry was the root cause, not AH2 typography drift. QuestionCard, Type.kt, and ChatAppearance matched upstream and no fontScale override exists, but upstream 22sp question title, 56dp options/send, and 40dp badge sat beside 14sp compact chat body text and read huge. Structure, colors, and behavior stay vanilla; title is 16sp titleMediumEmphasized, options/send 48dp, badge 32dp, tighter padding and gaps.
 - Expanded composer editor no longer stacks navigation-bar padding under IME padding, which double-counted the navigation bar already included in the keyboard inset.
 
 ## 4.1-98 (versionCode 138)

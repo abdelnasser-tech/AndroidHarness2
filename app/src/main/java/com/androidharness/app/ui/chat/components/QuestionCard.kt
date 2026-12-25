@@ -49,6 +49,12 @@ import com.androidharness.app.ui.common.FilledTonalButton
 import com.androidharness.app.ui.common.IconButton
 
 /**
+ * Compact scale in the chat context: upstream vanilla geometry is exact
+ * (22sp title, 56dp options/send, 40dp badge) beside 14sp compact chat
+ * body text, so it reads huge even though QuestionCard, Type.kt, and
+ * ChatAppearance match upstream and no fontScale override exists.
+ * Structure, colors, and behavior stay vanilla; only scale is reduced.
+ *
  * A pending question stays in the conversation; selecting an option never submits it.
  * [autoContinueAt] is when the app answers with the recommended option, or null while it will not.
  */
@@ -85,16 +91,16 @@ private fun ChoiceMark(checked: Boolean, multi: Boolean, enabled: Boolean) {
     val scheme = MaterialTheme.colorScheme
     val fill by animateFloatAsState(if (checked) 1f else 0f, bouncySpec(), label = "choice fill")
     val ring = if (enabled) scheme.outline else scheme.outline.copy(alpha = 0.4f)
-    Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(22.dp).border(2.dp, ring, if (multi) RoundedCornerShape(7.dp) else CircleShape))
+    Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(19.dp).border(2.dp, ring, if (multi) RoundedCornerShape(7.dp) else CircleShape))
         Box(
             Modifier
-                .size(26.dp)
+                .size(22.dp)
                 .graphicsLayer { scaleX = fill; scaleY = fill; rotationZ = (1f - fill) * -90f }
                 .background(scheme.primary, if (multi) MaterialShapes.Square.toShape() else MaterialShapes.Cookie6Sided.toShape()),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Filled.Check, null, Modifier.size(16.dp), tint = scheme.onPrimary)
+            Icon(Icons.Filled.Check, null, Modifier.size(13.dp), tint = scheme.onPrimary)
         }
     }
 }
@@ -117,13 +123,13 @@ private fun QuestionCardBody(question: QuestionRequest, onAnswer: (String) -> Un
     val answer = (selected.sorted().mapNotNull(question.options::getOrNull) +
         listOf(if (writing) writtenAnswer.trim() else "").filter(String::isNotBlank)).joinToString("; ")
 
-    CodeCard(accent = WorkState.Waiting, collapsedRadius = 28.dp) {
-        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    CodeCard(accent = WorkState.Waiting, collapsedRadius = 24.dp) {
+        Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MorphingStatusBadge(if (submitted) WorkState.Done else WorkState.Waiting,
-                    Icons.Outlined.ChatBubbleOutline, size = 40.dp, showOutcome = false)
+                    Icons.Outlined.ChatBubbleOutline, size = 32.dp, showOutcome = false)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                    Text(uiContext.getString(R.string.ui_question_for_you), style = MaterialTheme.typography.labelLarge,
+                    Text(uiContext.getString(R.string.ui_question_for_you), style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold, color = scheme.tertiary)
                     Text(
                         when {
@@ -139,7 +145,7 @@ private fun QuestionCardBody(question: QuestionRequest, onAnswer: (String) -> Un
             }
 
             SelectionContainer {
-                Text(question.question, style = MaterialTheme.typography.titleLargeEmphasized,
+                Text(question.question, style = MaterialTheme.typography.titleMediumEmphasized,
                     modifier = Modifier.semantics { heading() })
             }
 
@@ -158,7 +164,7 @@ private fun QuestionCardBody(question: QuestionRequest, onAnswer: (String) -> Un
                         }
                         // Connected list: outer corners round, inner corners tight. A chosen
                         // option springs to fully round corners and lifts to the accent tone.
-                        val outer = 22.dp
+                        val outer = 18.dp
                         val inner = 6.dp
                         val top by animateDpAsState(if (checked || index == 0) outer else inner, bouncySpec(), label = "option top")
                         val bottom by animateDpAsState(if (checked || index == last) outer else inner, bouncySpec(), label = "option bottom")
@@ -173,19 +179,19 @@ private fun QuestionCardBody(question: QuestionRequest, onAnswer: (String) -> Un
                                 .graphicsLayer { scaleX = scale; scaleY = scale }
                                 .clip(RoundedCornerShape(topStart = top, topEnd = top, bottomStart = bottom, bottomEnd = bottom))
                                 .background(container)
-                                .heightIn(min = 56.dp)
+                                .heightIn(min = 48.dp)
                                 .let {
                                     if (question.multiSelect) it.toggleable(checked, interactionSource = interaction, indication = androidx.compose.material3.ripple(),
                                         enabled = !submitted, role = Role.Checkbox, onValueChange = { choose() })
                                     else it.selectable(checked, interactionSource = interaction, indication = androidx.compose.material3.ripple(),
                                         enabled = !submitted, role = Role.RadioButton, onClick = choose)
-                                }.padding(horizontal = 14.dp, vertical = 12.dp),
+                                }.padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             ChoiceMark(checked, question.multiSelect, !submitted)
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(option, style = MaterialTheme.typography.bodyLarge,
+                                Text(option, style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = if (checked) FontWeight.Medium else FontWeight.Normal,
                                     color = if (checked) scheme.onSecondaryContainer else scheme.onSurface)
                                 if (index in question.recommended) RecommendedBadge()
@@ -220,7 +226,7 @@ private fun QuestionCardBody(question: QuestionRequest, onAnswer: (String) -> Un
                 }
             } else {
                 FilledTonalButton(onClick = { if (!question.multiSelect) selected = emptyList(); writing = true }, enabled = !submitted,
-                    modifier = Modifier.heightIn(min = 44.dp)) {
+                    modifier = Modifier.heightIn(min = 40.dp)) {
                     Icon(Icons.Outlined.Edit, null, Modifier.size(17.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(if (question.multiSelect && selected.isNotEmpty()) uiContext.getString(R.string.ui_add_a_note) else uiContext.getString(R.string.ui_write_your_own_answer))
@@ -242,8 +248,8 @@ private fun QuestionCardBody(question: QuestionRequest, onAnswer: (String) -> Un
             Button(
                 onClick = { if (answer.isNotBlank() && !submitted) { submitted = true; onAnswer(answer) } },
                 enabled = answer.isNotBlank() && !submitted,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
             ) {
                 Text(if (submitted) uiContext.getString(R.string.ui_answer_sent) else uiContext.getString(R.string.ui_send_answer),
                     style = MaterialTheme.typography.titleSmall)
