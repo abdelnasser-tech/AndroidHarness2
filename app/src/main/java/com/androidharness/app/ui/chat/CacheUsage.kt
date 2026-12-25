@@ -167,9 +167,11 @@ internal data class PendingToolSchemaFold(val count: Int, val names: List<String
  */
 internal fun pendingToolSchemaFold(rows: List<UsageEventEntity>): PendingToolSchemaFold? {
     val row = rows.lastOrNull(::isMainCacheRow) ?: return null
-    val count = identityField(row.cacheIdentity, "toolSchemaPendingFold")
+    val count = identityField(row.cacheIdentity, "toolSchemaFrozenPending")
+        ?: identityField(row.cacheIdentity, "toolSchemaPendingFold")
         ?.toIntOrNull()?.takeIf { it > 0 } ?: return null
-    val names = identityField(row.cacheIdentity, "toolSchemaPendingFoldNames")
+    val names = (identityField(row.cacheIdentity, "toolSchemaFrozenPendingNames")
+            ?: identityField(row.cacheIdentity, "toolSchemaPendingFoldNames"))
         ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
         .orEmpty()
     return PendingToolSchemaFold(count, names)
@@ -1362,8 +1364,8 @@ internal fun problemCacheCopyText(
         // scope note keeps aux rows from looking like headline rows.
         pendingToolSchemaFold(rows.map(::exportSafeRow))?.let { pending ->
             appendLine(
-                "Pending tool schemas: ${pending.count} held for adoption at the " +
-                    "next compact" +
+                "Pending tool schemas: ${pending.count} frozen out of this chat; " +
+                    "new chats use current schemas" +
                     if (pending.names.isNotEmpty())
                         " (${pending.names.joinToString(", ")})" else "")
         }
@@ -1674,7 +1676,6 @@ internal fun CacheUsageFooter(
     rows: List<UsageEventEntity>,
     running: Boolean = false,
     speed: TurnSpeed? = null,
-    onAdoptPendingSchemas: (() -> Unit)? = null,
 ) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     var copiedProblemCache by remember(rows) { mutableStateOf(false) }
@@ -1854,12 +1855,6 @@ internal fun CacheUsageFooter(
                             style = MaterialTheme.typography.labelSmall,
                             color = scheme.onSurfaceVariant,
                         )
-                        if (onAdoptPendingSchemas != null) OutlinedButton(
-                            onClick = onAdoptPendingSchemas,
-                            enabled = !running,
-                        ) {
-                            Text(uiContext.getString(R.string.ui_adopt_at_compact))
-                        }
                     }
                     // One tap copies or shares every problem request
                     // in full, byte-identical payload either way.

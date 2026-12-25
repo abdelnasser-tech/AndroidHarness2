@@ -408,24 +408,38 @@ class CacheKeepaliveTest {
         // Most recent main activity wins a slot even when smallest
         // (the return chat); remaining slots are largest-first.
         val selected = selectKeepaliveSessions(listOf(
-            Triple("small-recent", 150_000, 9_000L),
-            Triple("largest", 900_000, 1_000L),
-            Triple("middle-old", 500_000, 2_000L),
-            Triple("middle-recent", 500_000, 8_000L),
-            Triple("tiny", 100_000, 10_000L),
+            KeepaliveCandidate("small-recent", 150_000, 9_000L),
+            KeepaliveCandidate("largest", 900_000, 1_000L),
+            KeepaliveCandidate("middle-old", 500_000, 2_000L),
+            KeepaliveCandidate("middle-recent", 500_000, 8_000L),
+            KeepaliveCandidate("tiny", 100_000, 10_000L),
         ))
         assertEquals(listOf("tiny", "largest", "middle-recent"), selected)
         // The 2026-12-24 shape: a 342k chat used last is covered
         // ahead of three older, larger armed chats.
         val returned = selectKeepaliveSessions(listOf(
-            Triple("old-a", 600_000, 1_000L),
-            Triple("old-b", 550_000, 2_000L),
-            Triple("old-c", 500_000, 3_000L),
-            Triple("return", 342_201, 9_000L),
+            KeepaliveCandidate("old-a", 600_000, 1_000L),
+            KeepaliveCandidate("old-b", 550_000, 2_000L),
+            KeepaliveCandidate("old-c", 500_000, 3_000L),
+            KeepaliveCandidate("return", 342_201, 9_000L),
         ))
         assertEquals(listOf("return", "old-a", "old-b"), returned)
         assertEquals(3, CacheKeepalivePolicy.MAX_COVERED_CHATS)
         assertEquals(0.15, CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD, 0.0)
+    }
+
+    @Test
+    fun `overdue queued zero ping chat ages into coverage`() {
+        val now = 1_000_000L
+        val selected = selectKeepaliveSessions(listOf(
+            KeepaliveCandidate("recent", 200_000, now),
+            KeepaliveCandidate("large-a", 900_000, 1_000L),
+            KeepaliveCandidate("large-b", 800_000, 2_000L),
+            KeepaliveCandidate("queued", 300_000, 3_000L, queued = true,
+                queuedSince = now - 209 * 60_000L, nextPingAt = now - 60_000L,
+                pingsSent = 0),
+        ), now = now)
+        assertEquals(listOf("recent", "queued", "large-a"), selected)
     }
 
     @Test
@@ -440,7 +454,7 @@ class CacheKeepaliveTest {
             sessionId = "just-used", contextTokens = 342_201,
             lastMainAt = 8_000L, lastPingAt = 0L, capturedAt = 8_000L,
         )
-        assertEquals(1_000L, keepaliveCandidate(pinged).third)
+        assertEquals(1_000L, keepaliveCandidate(pinged).lastMainAt)
         val selected = selectKeepaliveSessions(
             listOf(keepaliveCandidate(pinged), keepaliveCandidate(justUsed)),
             maxChats = 1,
@@ -448,7 +462,7 @@ class CacheKeepaliveTest {
         assertEquals(listOf("just-used"), selected)
         // Legacy record without lastMainAt falls back to capture.
         assertEquals(900L, keepaliveCandidate(
-            pinged.copy(lastMainAt = 0L)).third)
+            pinged.copy(lastMainAt = 0L)).lastMainAt)
     }
 
     @Test

@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -145,6 +147,8 @@ internal fun CopyMessageSheet(
     com.androidharness.app.ui.theme.HarnessGlassModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        // Preview owns vertical scrolling; sheet drag must not fight it.
+        sheetGesturesEnabled = false,
     ) {
         // Bound the sheet to the window and let the preview flex, so the
         // counts and Share / Copy / Share file buttons stay pinned and
@@ -155,7 +159,7 @@ internal fun CopyMessageSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = maxSheetHeight)
+                .height(maxSheetHeight)
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -228,29 +232,23 @@ internal fun CopyMessageSheet(
                     )
                 }
             }
-            SelectionContainer(modifier = Modifier.weight(1f, fill = false)) {
-                BoxWithConstraints(Modifier.fillMaxWidth()) {
-                    val lineDp = with(LocalDensity.current) {
-                        MaterialTheme.typography.bodyMedium.lineHeight.toDp()
-                    }
-                    val viewport = copyPreviewViewport(maxHeight, lineDp)
-                    Text(
-                        exact.ifBlank {
-                            context.getString(
-                                if (scope == CopyText.Scope.ONLY_FAILS) R.string.copy_no_fails
-                                else R.string.copy_nothing)
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = minOf(120.dp, viewport), max = viewport)
-                            .verticalScroll(remember(scope, format) { ScrollState(0) })
-                            .padding(top = 4.dp, bottom = 16.dp),
-                    )
-                }
+            SelectionContainer(modifier = Modifier.weight(1f)) {
+                Text(
+                    exact.ifBlank {
+                        context.getString(
+                            if (scope == CopyText.Scope.ONLY_FAILS) R.string.copy_no_fails
+                            else R.string.copy_nothing)
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(remember(scope, format) { ScrollState(0) })
+                        .padding(top = 4.dp, end = 4.dp, bottom = 24.dp),
+                )
             }
             Text(
                 context.getString(R.string.copy_char_count, full.length.toString()),
+                modifier = Modifier.padding(top = 4.dp),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

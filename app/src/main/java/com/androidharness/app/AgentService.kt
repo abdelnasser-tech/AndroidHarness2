@@ -16,6 +16,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import android.os.Bundle
 import android.os.Process
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.androidharness.app.agent.NotificationActionReceiver
@@ -544,6 +545,8 @@ class AgentService : Service() {
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentIntent(appPendingIntent())
             .setOnlyAlertOnce(true)
+            .setGroup(RUNNING_GROUP)
+            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_ALL)
             .setOngoing(true)
             .setAutoCancel(false)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
@@ -573,9 +576,11 @@ class AgentService : Service() {
                 PendingPrompt.Kind.QUESTION -> Unit
             }
         }
+        val nm = getSystemService(NotificationManager::class.java)
+        val canPostPromoted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
+            runCatching { nm?.canPostPromotedNotifications() }.getOrNull() == true
         if (alertsEnabled && liveUpdatesEnabled && RuntimeNotifier.active.value &&
-            text.isNotBlank() && status != AgentRunStatus.Idle &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            text.isNotBlank() && status != AgentRunStatus.Idle && canPostPromoted) {
             // Android 16 promotes this ongoing notification to a Live Update, which
             // the OEM surfaces in its status bar, lock screen and live activity area
             // (Now Bar on One UI, Live updates on Pixel and near-stock builds).
@@ -591,10 +596,17 @@ class AgentService : Service() {
         }
         val notification = builder.build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
-            val nm = getSystemService(NotificationManager::class.java)
+            val nowBarGate = runCatching {
+                Settings.Secure.getInt(contentResolver, "enable_notification_nowbar_test", -1)
+            }.getOrNull()
+            val automation = notification.extras
+                .getBoolean("android.ongoingActivityNoti.automation", false)
             val logLine = "promoted canPost=${runCatching { nm?.canPostPromotedNotifications() }.getOrNull()} " +
                 "promotable=${runCatching { notification.hasPromotableCharacteristics() }.getOrNull()} " +
                 "channelImportance=${nm?.getNotificationChannel(CHANNEL_ID)?.importance} " +
+                "areNotificationsEnabled=${nm?.areNotificationsEnabled()} " +
+                "alerts=$alertsEnabled live=$liveUpdatesEnabled automation=$automation " +
+                "nowBarGate=$nowBarGate group=${notification.group} " +
                 "active=${RuntimeNotifier.active.value} status=${status::class.simpleName}"
             if (logLine != lastPromotionLog) {
                 lastPromotionLog = logLine
@@ -764,6 +776,7 @@ class AgentService : Service() {
 
     companion object {
         const val CHANNEL_ID = "agent_runs_v3"
+        const val RUNNING_GROUP = "agent_running"
         const val RESULTS_CHANNEL_ID = "run_results"
         const val ERRORS_CHANNEL_ID = "run_errors"
         const val ALERT_CHANNEL_ID = "action_needed"

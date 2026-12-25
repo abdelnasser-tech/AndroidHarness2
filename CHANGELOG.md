@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.1-94 (versionCode 134)
+
+- Running notification: promotion is now gated on canPostPromotedNotifications, so Samsung builds that cannot post promoted notifications keep a plain ongoing shade notification instead of losing the card; singleton group prevents Android 16 autogroup burial; diagnostic log adds notifications-enabled, channel, automation, Now Bar gate, and group state.
+- Cache keepalive fairness: overdue queued chats with zero pings age into coverage ahead of larger chats, queued age/count diagnostics added, and queued chats no longer report covered.
+- Pending tool schemas are frozen out of existing chats and never adopted at compaction; diagnostics and cache panel wording now say new chats use current schemas, and the Adopt at compact button is removed.
+- Copy Message sheet: sheet drag disabled so preview scrolling no longer shifts the whole sheet, fixed header/footer, preview fills remaining space with bottom padding so the character count cannot overlap the last line.
+
 ## 4.1-93 (versionCode 133)
 
 - Running notification regression fixed: foreground service starts regardless of keep-alive toggle, new high-importance silent channel, Samsung Now Bar automation extra.

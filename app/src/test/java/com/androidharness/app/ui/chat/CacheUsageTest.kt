@@ -957,7 +957,7 @@ class CacheUsageTest {
         val aux = row(5000, 0, model = "vision-model").copy(cacheClass = "vision")
         val text = problemCacheExportText(listOf(cold, aux))!!
         assertTrue(text.contains(
-            "Pending tool schemas: 2 held for adoption at the next compact " +
+            "Pending tool schemas: 2 frozen out of this chat; new chats use current schemas " +
                 "(file_read, shell_run)"))
         assertTrue(text.contains("Headline rate covers main requests only"))
         assertTrue(text.contains("Diagnostics only"))

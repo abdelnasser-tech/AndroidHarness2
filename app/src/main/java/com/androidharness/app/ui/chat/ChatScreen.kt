@@ -2655,16 +2655,7 @@ private fun ChatScreenContent(
                                                 }
                                                 if (isTurnFinal && !isTurnRunning) {
                                                     CacheUsageFooter(state.turnCacheUsage[message.turnId].orEmpty(),
-                                                        speed = turnSpeeds[message.turnId],
-                                                        // Adopt action only on the
-                                                        // latest turn; older panels
-                                                        // would compact for a stale
-                                                        // pending count.
-                                                        onAdoptPendingSchemas =
-                                                            if (message.turnId ==
-                                                                state.messages.lastOrNull { it.turnId != null }?.turnId)
-                                                                viewModel::compactForFoldAdoption
-                                                            else null)
+                                                        speed = turnSpeeds[message.turnId])
                                                 }
                                             }
                                         }

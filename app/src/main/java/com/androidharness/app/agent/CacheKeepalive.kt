@@ -661,20 +661,41 @@ internal fun keepaliveDelayMs(lastActivityAt: Long, intervalMinutes: Int, now: L
  * activity, never last ping: pinging chats must not perpetuate
  * their own priority. Bounded to avoid ping storms.
  */
+internal data class KeepaliveCandidate(
+    val sessionId: String,
+    val contextTokens: Int,
+    val lastMainAt: Long,
+    val queued: Boolean = false,
+    val queuedSince: Long = 0L,
+    val nextPingAt: Long = 0L,
+    val pingsSent: Int = 0,
+)
+
 internal fun selectKeepaliveSessions(
-    candidates: List<Triple<String, Int, Long>>,
+    candidates: List<KeepaliveCandidate>,
     maxChats: Int = CacheKeepalivePolicy.MAX_COVERED_CHATS,
+    now: Long = System.currentTimeMillis(),
 ): List<String> {
     val cap = maxChats.coerceAtLeast(0)
     if (cap == 0 || candidates.isEmpty()) return emptyList()
     val mostRecent = candidates.maxWithOrNull(
-        compareBy<Triple<String, Int, Long>> { it.third }.thenBy { it.second })
+        compareBy<KeepaliveCandidate> { it.lastMainAt }.thenBy { it.contextTokens })
         ?: return emptyList()
-    val rest = candidates
-        .filter { it.first != mostRecent.first }
-        .sortedWith(compareByDescending<Triple<String, Int, Long>> { it.second }
-            .thenByDescending { it.third })
-    return (listOf(mostRecent) + rest).take(cap).map { it.first }
+    val rest = candidates.filter { it.sessionId != mostRecent.sessionId }
+    // Fairness aging: a queued chat that is due and has never pinged
+    // outranks larger covered chats. Without this, update/foreground
+    // re-arm stamped the version, promoteQueued demoted it behind the
+    // same 3 chats, and it stayed at 0 pings for the whole idle period.
+    val overdueQueued = rest
+        .filter { it.queued && it.pingsSent == 0 && it.nextPingAt in 1..now }
+        .sortedWith(compareBy<KeepaliveCandidate> {
+            it.queuedSince.takeIf { q -> q > 0 } ?: it.nextPingAt
+        }.thenBy { it.nextPingAt })
+    val largest = rest.filter { it !in overdueQueued }
+        .sortedWith(compareByDescending<KeepaliveCandidate> { it.contextTokens }
+            .thenByDescending { it.lastMainAt })
+    return (listOf(mostRecent) + overdueQueued + largest)
+        .distinctBy { it.sessionId }.take(cap).map { it.sessionId }
 }
 
 /**
@@ -863,10 +884,14 @@ internal fun keepaliveShouldMarkRecoveredOnForeground(detail: String): Boolean =
 /** Selection candidate: recency is last main turn, not last ping. */
 internal fun keepaliveCandidate(
     record: KeepaliveRecord,
-): Triple<String, Int, Long> = Triple(
-    record.sessionId,
-    record.contextTokens,
-    record.lastMainAt.takeIf { it > 0 } ?: record.capturedAt,
+): KeepaliveCandidate = KeepaliveCandidate(
+    sessionId = record.sessionId,
+    contextTokens = record.contextTokens,
+    lastMainAt = record.lastMainAt.takeIf { it > 0 } ?: record.capturedAt,
+    queued = record.state == "queued",
+    queuedSince = record.queuedSince,
+    nextPingAt = record.nextPingAt,
+    pingsSent = record.pingsSent,
 )
 
 /**
@@ -1357,6 +1382,7 @@ internal data class KeepaliveRecord(
      * [keepalivePingingStale]).
      */
     val pingStartedAt: Long = 0L,
+    val queuedSince: Long = 0L,
 ) {
     fun status(): CacheKeepaliveStatus = CacheKeepaliveStatus(
         state = state, sessionId = sessionId, model = model, pingsSent = pingsSent,
@@ -1392,7 +1418,7 @@ internal data class KeepaliveRecord(
         put("stoppedAt", stoppedAt)
         put("appVersionCode", appVersionCode)
         put("coveredBeforeTurn", coveredBeforeTurn)
-        put("pingStartedAt", pingStartedAt)
+        put("pingStartedAt", pingStartedAt); put("queuedSince", queuedSince)
     }
     companion object {
         fun fromJson(o: org.json.JSONObject): KeepaliveRecord? {
@@ -1435,6 +1461,7 @@ internal data class KeepaliveRecord(
                 appVersionCode = o.optInt("appVersionCode").coerceAtLeast(0),
                 coveredBeforeTurn = o.optBoolean("coveredBeforeTurn"),
                 pingStartedAt = o.optLong("pingStartedAt").coerceAtLeast(0L),
+                queuedSince = o.optLong("queuedSince").coerceAtLeast(0L),
             )
         }
     }
@@ -1866,7 +1893,10 @@ class CacheKeepaliveManager(
             "keepaliveChats=$active",
             // This chat only (live, or armed when this turn cancelled
             // it); keepaliveChats above is the global armed count.
-            "keepaliveCoveredNow=${if (keepaliveCoveredForTurn(record)) 1 else 0}",
+            "keepaliveCoveredNow=${if (record.state != "queued" && keepaliveCoveredForTurn(record)) 1 else 0}",
+            "keepaliveQueued=${if (record.state == "queued") 1 else 0}",
+            "keepaliveQueuedAgeMin=${if (record.state == "queued") ageMin(record.queuedSince) else 0}",
+            "keepaliveQueuedChats=${records.values.count { it.state == "queued" }}",
         ).joinToString(";")
     }
 
@@ -2041,11 +2071,13 @@ class CacheKeepaliveManager(
         for ((sessionId, record) in records.toMap()) {
             val next = when {
                 record.state == "queued" && sessionId in selected ->
-                    record.copy(state = "scheduled", detail = "waiting for idle interval")
+                    record.copy(state = "scheduled", queuedSince = 0L, detail = "waiting for idle interval")
                 record.state == "scheduled" && sessionId !in selected ->
                     record.copy(
                         state = "queued",
-                        detail = "queued behind ${CacheKeepalivePolicy.MAX_COVERED_CHATS} covered chats (most recent first, then largest)",
+                        queuedSince = record.queuedSince.takeIf { it > 0 }
+                            ?: System.currentTimeMillis(),
+                        detail = "queued behind ${CacheKeepalivePolicy.MAX_COVERED_CHATS} covered chats (most recent, overdue queued, then largest)",
                     )
                 else -> record
             }
@@ -2352,7 +2384,9 @@ class CacheKeepaliveManager(
         if (sessionId !in selectedSessions(loadRecords()).toSet()) {
             updateRecord(record.copy(
                 state = "queued",
-                detail = "queued behind ${CacheKeepalivePolicy.MAX_COVERED_CHATS} covered chats (most recent first, then largest)",
+                queuedSince = record.queuedSince.takeIf { it > 0 }
+                    ?: System.currentTimeMillis(),
+                detail = "queued behind ${CacheKeepalivePolicy.MAX_COVERED_CHATS} covered chats (most recent, overdue queued, then largest)",
             ), onlyIfGeneration = true)
             promoteQueued()
             return

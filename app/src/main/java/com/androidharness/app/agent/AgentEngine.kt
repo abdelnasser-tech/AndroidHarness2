@@ -105,8 +105,8 @@ class AgentEngine(
         extraDetail = listOfNotNull(
             runCatching { cacheKeepaliveDiagnostic?.invoke(sessionId) }.getOrNull(),
             pendingToolSchemaChanges[sessionId]?.takeIf { it.isNotEmpty() }?.let { pending ->
-                "toolSchemaPendingFold=" + pending.size +
-                    ";toolSchemaPendingFoldNames=" + pending.take(8).joinToString(",")
+                "toolSchemaFrozenPending=" + pending.size +
+                    ";toolSchemaFrozenPendingNames=" + pending.take(8).joinToString(",")
             },
             toolFreezeSources[sessionId]?.let { "toolFreeze=$it" },
             frozenSystemCache.lastRebuildFields(sessionId)

@@ -29,13 +29,15 @@ internal fun HarnessGlassModalBottomSheet(
     containerColor: Color = BottomSheetDefaults.ContainerColor,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     properties: ModalBottomSheetProperties = ModalBottomSheetProperties(),
+    sheetGesturesEnabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val glass = LocalHarnessGlass.current.mode != HarnessGlassMode.OFF
     ModalBottomSheet(onDismissRequest = onDismissRequest, sheetState = sheetState, modifier = modifier,
         shape = shape, dragHandle = if (glass) null else dragHandle,
         containerColor = if (glass) Color.Transparent else containerColor,
-        contentColor = contentColor, properties = properties) {
+        contentColor = contentColor, properties = properties,
+        sheetGesturesEnabled = sheetGesturesEnabled) {
         if (glass) {
         val panelBackdrop = rememberLayerBackdrop()
         Column(Modifier.fillMaxWidth().harnessGlassOverlay(shape, exportedBackdrop = panelBackdrop)) {

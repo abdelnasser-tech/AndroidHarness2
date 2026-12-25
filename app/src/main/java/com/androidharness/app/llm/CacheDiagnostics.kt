@@ -346,6 +346,7 @@ data class CacheDiagnostics(
             "appVersion", "keepaliveState", "keepalivePings", "keepaliveLastAgeMin",
             "keepaliveLastHit", "keepaliveLastCost", "keepaliveNextMin",
             "keepaliveStop", "keepalivePriorStop", "keepaliveChats", "keepaliveCoveredNow",
+            "keepaliveQueued", "keepaliveQueuedAgeMin", "keepaliveQueuedChats",
             "keepaliveStopCap", "keepaliveStoppedAgeMin",
             "keepaliveIntervalMin", "keepaliveFullHitStreak",
             "keepaliveOverdueMin", "keepaliveLastMainAgeMin", "tailEffect",
@@ -353,6 +354,7 @@ data class CacheDiagnostics(
             "responsesDedupe", "msgMutation", "msgTailDistance",
             "tailAdjacentCandidate", "requestClass",
             "prefixFloorChars", "divergenceClass", "keySlot",
+            "toolSchemaFrozenPending", "toolSchemaFrozenPendingNames",
             "toolSchemaPendingFold", "toolSchemaPendingFoldNames", "toolFreeze",
             "systemKeyChanged",
             // Subagent routing evidence: route taken (mainPrefix,
@@ -402,7 +404,7 @@ data class CacheDiagnostics(
                 val name = part.substringBefore('=', "").trim()
                 val value = part.substringAfter('=', "").trim()
                 val valueOk = IDENTITY_VALUE.matches(value) ||
-                    (name == "toolSchemaPendingFoldNames" && TOOL_NAMES_VALUE.matches(value)) ||
+                    ((name == "toolSchemaFrozenPendingNames" || name == "toolSchemaPendingFoldNames") && TOOL_NAMES_VALUE.matches(value)) ||
                     (name == "systemKeyChanged" && SYSTEM_KEY_FIELDS_VALUE.matches(value))
                 if (name in IDENTITY_FIELDS && valueOk) "$name=$value" else null
             }.distinctBy { it.substringBefore('=') }

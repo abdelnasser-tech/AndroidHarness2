@@ -436,7 +436,7 @@
     <string name="ui_cache_hit">"Cache hit"</string>
     <string name="ui_cache_missed">"Cache missed"</string>
     <string name="ui_cache_partial">"Cache partial"</string>
-    <string name="ui_pending_tool_schemas">"%1$s tool-schema changes pending adoption at the next compact: %2$s"</string>
+    <string name="ui_pending_tool_schemas">"%1$s tool-schema changes frozen out of this chat, new chats use current schemas: %2$s"</string>
     <string name="ui_adopt_at_compact">"Adopt at compact"</string>
     <string name="ui_copy_problem_cache">"Copy problem cache"</string>
     <string name="ui_copied_problem_cache">"Copied problem cache"</string>
