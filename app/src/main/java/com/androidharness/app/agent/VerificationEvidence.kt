@@ -83,7 +83,8 @@ internal object VerificationEvidence {
                 }
                 // Read-only inspection after a pass does not stale it
                 // and its failure does not owe a verification recheck.
-                val harmless = Regex("^(?:echo|printf|date|pwd|true|cd\\s+\\S+)\\s*$").containsMatchIn(command.trim())
+                val harmless = !command.contains(Regex("[;\\n]|&&|[<>]")) &&
+                    Regex("^(?:echo|printf|date|pwd|true|cd\\s+\\S+)\\b").containsMatchIn(command.trim())
                 val readOnly = !command.contains(Regex("[<>|]|\\$\\(|;|&&")) &&
                     readOnlyShell.containsMatchIn(command) &&
                     !Regex("\\bfind\\b[^\\n]*(?:-delete|-exec)").containsMatchIn(command)
@@ -105,8 +106,9 @@ internal object VerificationEvidence {
             when (status) {
                 CheckStatus.PASSED -> pendingFailures.clear()
                 CheckStatus.FAILED -> pendingFailures.removeAll { it == call.name || it.startsWith(call.name + ":") }
-                // UNKNOWN proves nothing: the owed recheck stays owed.
-                CheckStatus.UNKNOWN -> pendingFailures += call.name + ":" + normalizedKey(command)
+                // UNKNOWN proves nothing: a prior owed recheck stays owed,
+                // but an unknown check alone creates no synthetic row.
+                CheckStatus.UNKNOWN -> {}
                 else -> {}
             }
             // Recovery is scoped: only the same normalized check passing

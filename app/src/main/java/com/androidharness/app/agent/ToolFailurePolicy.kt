@@ -35,7 +35,7 @@ internal fun toolErrorClass(result: ToolResult): String? {
         text.startsWith("Image file, not text:", true) -> "image_text_read"
         text.startsWith("Binary file, not text:", true) ||
             text.contains("binary file (not text)", true) -> "binary_text_read"
-        text.contains("Missing required argument:", true) -> "missing_argument"
+        text.startsWith("Missing required argument:", true) -> "missing_argument"
         text.startsWith("Invalid tool arguments:", true) ||
             text.startsWith("Invalid glob pattern:", true) -> "invalid_arguments"
         text.startsWith("Unknown tool:", true) -> "unknown_tool"
@@ -167,7 +167,10 @@ internal fun deterministicToolFailureHint(result: ToolResult): String? {
                 "route that already exists: request_storage_access for shared-storage paths, copy_protected_file " +
                 "for another app's private data, or shell with the access level the user has already allowed. " +
                 "If no authorized route exists, say exactly which access is missing instead of retrying."
+        // Transient text alone never arms the breaker; structured
+        // timeout/connect/ssl/io/shell_exit identical calls do.
         "timeout", "dns", "connect", "ssl", "io", "shell_exit" ->
+            if (result.error == null) null else
             "Recovery, now in this turn: this exact call failed deterministically as far as " +
                 "repeating it unchanged can tell. Change the arguments, target, or state, or use a " +
                 "different tool; do not retry unchanged and do not defer this to a later turn."

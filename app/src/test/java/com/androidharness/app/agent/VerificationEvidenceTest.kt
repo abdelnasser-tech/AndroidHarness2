@@ -95,7 +95,9 @@ class VerificationEvidenceTest {
     }
 
     @Test fun `unknown keeps recheck and lint does not erase failed test`() {
-        val unknown = VerificationEvidence.collect(exchange("npm test", "All passed"))
+        val unknown = VerificationEvidence.collect(
+            exchange("rm -rf build/tmp", "exit code: 1", true, "a") +
+                exchange("npm test", "All passed", false, "b"))
         assertTrue(unknown.any { it.status == CheckStatus.UNKNOWN })
         assertTrue(unknown.any { it.status == CheckStatus.NOT_RUN })
         val lint = VerificationEvidence.collect(

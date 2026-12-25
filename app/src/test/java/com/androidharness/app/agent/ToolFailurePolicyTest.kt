@@ -238,7 +238,8 @@ class ToolFailurePolicyTest {
         assertEquals("not_found", toolErrorClass(ToolResult(false,
             "That file or folder does not exist: x. Next: verify the path")))
         assertEquals("missing_argument", toolErrorClass(ToolResult(false,
-            "empty arguments hint. Missing required argument: path")))
+            "empty arguments hint. Missing required argument: path",
+            error = ToolError("missing_argument", ToolRetryability.AFTER_CHANGE))))
         val generic = ToolResult(false, "exit code: 1\nstderr: boom", error = ToolError("shell_exit", ToolRetryability.AFTER_CHANGE))
         assertNotNull(deterministicToolFailureHint(generic))
         val loop = DeterministicToolFailureLoop()
