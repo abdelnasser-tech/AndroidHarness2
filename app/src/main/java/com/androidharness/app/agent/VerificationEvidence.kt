@@ -160,7 +160,7 @@ internal object VerificationEvidence {
     private fun isCheckStage(stage: String): Boolean {
         if (stage.contains("$(") || stage.contains('`')) return false
         if (Regex("(?:^|\\s)(?:echo|printf)(?:\\s|$)").containsMatchIn(stage)) return false
-        val segments = stage.split('|').map { it.trim() }
+        val segments = splitPipes(stage)
         if (segments.any { it.isEmpty() }) return false
         var head = segments.first()
         Regex("^(?:bash|sh)\\s+-[a-z]*c\\s+(['\"])(.*)\\1$").find(head)?.let { head = it.groupValues[2].trim() }
@@ -178,6 +178,34 @@ internal object VerificationEvidence {
                 !segment.contains(Regex("--output|--compress-program|--pre")) &&
                 !(program == "sort" && Regex("(?:^|\\s)-o").containsMatchIn(segment))
         }
+    }
+
+
+    /** Pipe segments split quote-aware, so grep -E 'a|b' stays one filter. */
+    private fun splitPipes(stage: String): List<String> {
+        val segments = mutableListOf<String>()
+        val segment = StringBuilder()
+        var inSingle = false
+        var inDouble = false
+        var i = 0
+        while (i < stage.length) {
+            val c = stage[i]
+            when {
+                inSingle -> { segment.append(c); if (c == '\'') inSingle = false; i++ }
+                inDouble -> {
+                    segment.append(c)
+                    if (c == '\\' && i + 1 < stage.length) { segment.append(stage[i + 1]); i += 2 }
+                    else { if (c == '"') inDouble = false; i++ }
+                }
+                c == '\'' -> { inSingle = true; segment.append(c); i++ }
+                c == '"' -> { inDouble = true; segment.append(c); i++ }
+                c == '\\' && i + 1 < stage.length -> { segment.append(c); segment.append(stage[i + 1]); i += 2 }
+                c == '|' -> { segments += segment.toString().trim(); segment.clear(); i++ }
+                else -> { segment.append(c); i++ }
+            }
+        }
+        segments += segment.toString().trim()
+        return segments
     }
 
     private val liveFilters = setOf("grep", "rg", "head", "tail", "wc", "sort", "uniq", "cut", "tr")
