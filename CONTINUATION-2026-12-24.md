@@ -66,3 +66,11 @@ Latest: 4.1-96 merged c793163a, summary merged 1710f5a1, PR#30 4.1-97 CI running
 - 4.1-92 versionCode132 shipped, run 51691647126 success, head e670b54f, release v4.1-92, APK 51971559 bytes SHA256 12183d604dbb98eb5c3f79478e4db66533d4c6e9421ab3e3f9dccb4d4787ba05, signer ade62a2a installs over 91.
 - Root cause running notification: first policy emission before activity visible consumed one-shot startPersistent, service never started. Fix visible transition retry, re-assert startForeground, promote before stop, silent agent_runs_v2, delete legacy agent_runs. Exactly10 builders.
 - Device owed: install over 91, cold start shade ongoing notice, active run background shade/Now Bar, Stop action.
+
+## 4.1-93 shipped Dec 24, 2026
+- versionCode 133, head 8cb3a580, CI run 51699172319 success, release v4.1-93.
+- APK AndroidHarness2-4.1-93-arm64-v8a.apk, 51,975,655 bytes, SHA-256 bd4b54f5f4d2e5e5e9a80ebd1119ec5e11a1c9f821c36bfdd7b506754911b9f5, signer ade62a2a continuity verified by CI gate, installs over 4.1-92.
+- Root cause: ba8f8f46 gated FGS start on keepAlive. Fixed decoupling, channel agent_runs_v3 IMPORTANCE_HIGH silent, Samsung automation extra only, style absent, promoted diagnostic log debounced status simpleName only.
+- Copy sheet grouped Scope/Format, larger line-snapped preview, Plain/Markdown no thoughts/tools, XML full, Only fails retained.
+- Device owed: install over 92, shade idle/active, Now Bar/lockscreen, copy large font and formats, cache restart/fold.
+- Note internal rounds once used 93 to 97, shipped 4.1-93/133 is different.
