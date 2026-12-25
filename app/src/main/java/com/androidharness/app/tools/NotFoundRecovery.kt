@@ -80,7 +80,9 @@ internal object NotFoundRecovery {
             var score = wanted.intersect(tokens).size * 2
             if (lastSegment.isNotEmpty() &&
                 candidate.encodedPath.trim('/').substringAfterLast('/').lowercase() == lastSegment) score += 5
-            if (score == 0) null else score to loc
+            // Weak one-token matches are noise; require two shared
+            // tokens or the exact last segment.
+            if (score < 4) null else score to loc
         }.sortedByDescending { it.first }.map { it.second }.distinct().take(limit)
     }
 
