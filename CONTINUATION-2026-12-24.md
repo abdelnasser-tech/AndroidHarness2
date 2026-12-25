@@ -61,3 +61,8 @@ Latest: 4.1-96 merged c793163a, summary merged 1710f5a1, PR#30 4.1-97 CI running
 - Planner/verifier expectation-observation tail, replan mismatch, self-consistency hard tasks.
 - JADX digest mandatory. R8 dontwarn optional deps.
 - Residuals/device owed: install over 90, restart Request1, fold exact, keepalive overdue ping, Nemotron label, healthy append, copy sheet/Only-fails, searched-web scroll, search relevance, guard card, Thoughts duration, running notification shade Samsung, ask_user, backup, Yandex, JADX, loop. GPU publish token unset, LangSearch free key user-side, MCP OAuth re-auth, legacy packaging tradeoff, dependency-pins/device-smoke dispatch.
+
+## Update 2026-12-24 late (4.1-92 shipped)
+- 4.1-92 versionCode132 shipped, run 51691647126 success, head e670b54f, release v4.1-92, APK 51971559 bytes SHA256 12183d604dbb98eb5c3f79478e4db66533d4c6e9421ab3e3f9dccb4d4787ba05, signer ade62a2a installs over 91.
+- Root cause running notification: first policy emission before activity visible consumed one-shot startPersistent, service never started. Fix visible transition retry, re-assert startForeground, promote before stop, silent agent_runs_v2, delete legacy agent_runs. Exactly10 builders.
+- Device owed: install over 91, cold start shade ongoing notice, active run background shade/Now Bar, Stop action.
