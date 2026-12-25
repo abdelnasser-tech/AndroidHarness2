@@ -173,6 +173,8 @@ data class ChatUiState(
     val fallbackDefaults: com.androidharness.app.llm.FallbackPolicy = com.androidharness.app.llm.FallbackPolicy(),
     val attachments: List<String> = emptyList(), // display names of picked images
     val fileAttachments: List<FileAttachment> = emptyList(),
+    /** Quoted message the next send replies to; rides the appended new user message only. */
+    val replyQuote: com.androidharness.app.core.ReplyQuote? = null,
     val attachmentImports: List<AttachmentImport> = emptyList(),
     /** The sent message open in the editor sheet, or null. */
     val editDraft: MessageEditDraft? = null,
@@ -990,8 +992,9 @@ class ChatViewModel(
         }
         attachmentBlockReason()?.let { reason -> _state.update { it.copy(error = reason) }; return false }
         val trimmed = rawText.trim()
-        // File-only sends are legitimate: the attachments carry the message.
-        if (trimmed.isEmpty() && _state.value.fileAttachments.isEmpty() && _state.value.attachments.isEmpty()) return false
+        // File-only and quote-only sends are legitimate: the attachment or quote carries the message.
+        if (trimmed.isEmpty() && _state.value.fileAttachments.isEmpty() && _state.value.attachments.isEmpty() &&
+            _state.value.replyQuote == null) return false
 
         val resolved = if (trimmed.startsWith("/") && !_state.value.conversation.isChat) {
             SlashCommands.resolve(
@@ -1114,11 +1117,11 @@ class ChatViewModel(
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     _state.update { it.copy(error = e.message) }; return@launch
                 }
-                dispatchAgentText(expanded, steering)
+                dispatchAgentText(expanded, steering, consumeReply = true)
             }
             return true
         }
-        return dispatchAgentText(agentText, steering)
+        return dispatchAgentText(agentText, steering, consumeReply = true)
     }
 
     /**
@@ -1291,7 +1294,25 @@ class ChatViewModel(
         updateGoal({ null }) { _state.update { it.copy(error = null, goalSheetDraft = null, modeToast = c.appContext.getString(R.string.goal_cleared)) } }
     }
 
-    private fun dispatchAgentText(agentText: String, steering: SteeringMode? = null): Boolean {
+    /** Attach a quoted message to the next send; never edits history or the frozen prefix. */
+    fun beginReply(message: com.androidharness.app.core.ChatMessage, visibleText: String) {
+        val quote = com.androidharness.app.core.ReplyQuote.from(message, visibleText) ?: return
+        _state.update { it.copy(replyQuote = quote, error = null) }
+    }
+
+    fun clearReply() = _state.update { it.copy(replyQuote = null) }
+
+    private fun dispatchAgentText(
+        agentText: String,
+        steering: SteeringMode? = null,
+        consumeReply: Boolean = false,
+    ): Boolean {
+        // The quote composes into the NEW appended user message (or the
+        // queued/steered text), after the frozen prefix; earlier history
+        // bytes never change. Cleared only when the send is accepted, so
+        // a blocked send keeps the chip for retry.
+        val quote = if (consumeReply) _state.value.replyQuote else null
+        val composedText = com.androidharness.app.core.ReplyQuote.compose(agentText, quote)
         val sid = sessionId
         if (sid != null && c.runManager.isRunning(sid)) {
             // A policy-blocked history must not gain a queued/steered
@@ -1304,7 +1325,7 @@ class ChatViewModel(
             // Queue text plus attachments: file blocks ride in the
             // queued text, images ride as refs on the queued prompt.
             // Dropping either here lost the user's attached file.
-            val target = SlashCommands.dispatchTarget(isRunning = true, agentText = agentText)
+            val target = SlashCommands.dispatchTarget(isRunning = true, agentText = composedText)
             val suffix = FileAttachments.buildMessageSuffix(pendingFileAttachments.toList())
             val queuedText = when {
                 suffix.isEmpty() -> target.text
@@ -1314,10 +1335,13 @@ class ChatViewModel(
             c.runManager.inject(sid, queuedText, steering, pendingAttachments.toList())
             pendingAttachments.clear()
             pendingFileAttachments.clear()
-            _state.update { it.copy(attachments = emptyList(), fileAttachments = emptyList(), error = null) }
+            _state.update { it.copy(attachments = emptyList(), fileAttachments = emptyList(),
+                replyQuote = if (quote != null) null else it.replyQuote, error = null) }
             return true
         }
-        return startRun(agentText)
+        val started = startRun(composedText)
+        if (started && quote != null) _state.update { it.copy(replyQuote = null) }
+        return started
     }
 
     /**

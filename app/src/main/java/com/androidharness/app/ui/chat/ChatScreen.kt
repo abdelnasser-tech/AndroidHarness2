@@ -1104,6 +1104,10 @@ private fun ChatScreenContent(
             confirmButton = {
                 Column(horizontalAlignment = Alignment.End) {
                     TextButton(onClick = {
+                        viewModel.beginReply(msg, UserMessageContent.visibleText(msg.text))
+                        actionsMessage = null
+                    }) { Text(uiContext.getString(R.string.ui_reply)) }
+                    TextButton(onClick = {
                         // Your own input copies directly, exact text, no scope/format sheet.
                         clipboard.setText(AnnotatedString(UserMessageContent.visibleText(msg.text)))
                         actionsMessage = null
@@ -2433,6 +2437,7 @@ private fun ChatScreenContent(
                                                         }
                                                     }
                                                     ResponseActions(
+                                                        onReply = { viewModel.beginReply(message, message.text) },
                                                         onFork = { viewModel.requestFork(message) { onNavigateToSession(it) } },
                                                         onUndo = null,
                                                         onRegenerate = if (!state.busy && com.androidharness.app.core.ChatTurnActions.userMessageFor(state.messages, message.turnId) != null)
@@ -2569,6 +2574,7 @@ private fun ChatScreenContent(
                                                         )
                                                     }
                                                     ResponseActions(
+                                                        onReply = { viewModel.beginReply(message, message.text) },
                                                         onFork = { viewModel.requestFork(message) { onNavigateToSession(it) } },
                                                         onUndo = if (canRewind) ({ message.turnId?.let { confirmRewindTurn = it } }) else null,
                                                         onRegenerate = if (!state.busy && com.androidharness.app.core.ChatTurnActions.userMessageFor(state.messages, message.turnId) != null)
@@ -3186,7 +3192,7 @@ private fun ChatScreenContent(
                 val sendComposer: (SteeringMode?) -> Unit = { steering ->
                     val payload = ResponseAttachment.attach(ArtifactAttachment.attach(SlashCommands.composeSend(attachedSkill,
                         composerText.ifBlank { if (attachedConcept != null) "Revise this concept." else if (attachedResponse != null) "Help me with this response." else "" }), attachedConcept), attachedResponse)
-                    if (payload.isNotBlank() || state.fileAttachments.isNotEmpty() || state.attachments.isNotEmpty()) {
+                    if (payload.isNotBlank() || state.fileAttachments.isNotEmpty() || state.attachments.isNotEmpty() || state.replyQuote != null) {
                         // Keep the draft when a selection is still loading/saving or unavailable.
                         if (viewModel.send(payload, steering)) {
                             setComposerText("")
@@ -3225,6 +3231,27 @@ private fun ChatScreenContent(
                     sendBlockedReason = viewModel.attachmentBlockReason(),
                     defaultSteering = if (state.conversation.isChat) null else globalSettings.steeringMode,
                     attachments = {
+                        state.replyQuote?.let { quote ->
+                            androidx.compose.material3.InputChip(
+                                selected = false,
+                                onClick = viewModel::clearReply,
+                                label = {
+                                    Text(
+                                        uiContext.getString(R.string.ui_reply) + " " + quote.chipLabel,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                },
+                                trailingIcon = {
+                                    Icon(
+                                        androidx.compose.material.icons.Icons.Filled.Close,
+                                        uiContext.getString(R.string.settings_action_cancel),
+                                        Modifier.size(14.dp),
+                                    )
+                                },
+                                modifier = Modifier.padding(horizontal = 10.dp).widthIn(max = 340.dp),
+                            )
+                        }
                         attachedResponse?.let { ref -> com.androidharness.app.ui.chat.rich.ResponseContextChip(ref.title) { attachedResponseJson = null } }
                         attachedConcept?.let { concept ->
                             com.androidharness.app.ui.chat.components.ConceptAttachmentChip(concept) { attachedConceptJson = null }
@@ -3495,6 +3522,7 @@ internal fun SpeakIconButton(active: Boolean, preparing: Boolean, onClick: () ->
 
 @Composable
 internal fun ResponseActions(
+    onReply: (() -> Unit)? = null,
     onFork: () -> Unit,
     onUndo: (() -> Unit)?,
     onRegenerate: (() -> Unit)? = null,
@@ -3515,6 +3543,9 @@ internal fun ResponseActions(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         com.androidharness.app.ui.common.ExpressiveDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            if (onReply != null) com.androidharness.app.ui.common.ExpressiveDropdownMenuItem(
+                text = { Text(uiContext.getString(R.string.ui_reply)) },
+                onClick = { expanded = false; onReply() })
             com.androidharness.app.ui.common.ExpressiveDropdownMenuItem(text = { Text(uiContext.getString(R.string.ui_fork_from_this_message)) },
                 onClick = { expanded = false; onFork() })
             if (onUndo != null) com.androidharness.app.ui.common.ExpressiveDropdownMenuItem(text = { Text(uiContext.getString(R.string.ui_undo_file_changes_from_this_turn)) },
