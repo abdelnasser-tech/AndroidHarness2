@@ -138,7 +138,8 @@ internal fun liveUpdateShortLabel(status: AgentRunStatus): Int? = when (status) 
 }
 
 internal fun liveUpdateFallbackText(status: String): String =
-    status.lineSequence().firstOrNull()?.trim().orEmpty().take(24)
+    status.lineSequence().firstOrNull()?.trim().orEmpty().take(10)
+        .ifBlank { "Working" }
 
 /**
  * One blocking prompt (tool approval, ask_user question, environment install)
@@ -782,7 +783,6 @@ class AgentService : Service() {
         const val NOTIFICATION_ID = 9101
         const val RESULT_NOTIFICATION_ID = 9102
 
-        internal fun shouldPostShadeCompanion(promoted: Boolean): Boolean = promoted
 
         /**
          * Alert id shared by all sessions, notifications are keyed by the

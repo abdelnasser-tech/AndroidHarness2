@@ -1128,12 +1128,12 @@ class CacheUsageTest {
         assertTrue(restartReason, restartReason.contains(
             "msg[341](TOOL), 9 messages from the previous tail (350->354)"))
         assertTrue(restartReason, restartReason.contains("6,128 uncached"))
-        // Wide distance with a material uncached share still flags,
-        // as does wide distance below a 95% hit, and a deep change
-        // beside the restart label keeps both kinds.
-        assertEquals(listOf("restart"), cacheProblemKinds(row(437348, 420000).copy(
+        // Bounded append within 32 messages at 90%+ is healthy even
+        // beside the restart label. A deep change beside the restart
+        // label keeps both kinds.
+        assertTrue(cacheProblemKinds(row(437348, 420000).copy(
             cacheClass = "main",
-            firstDiff = "firstRequestPrefixChanged+msg[341](TOOL)+msgCount(350->354)")))
+            firstDiff = "firstRequestPrefixChanged+msg[341](TOOL)+msgCount(350->354)")).isEmpty())
         assertTrue(cacheProblemKinds(row(437348, 410000).copy(
             cacheClass = "main", firstDiff = "msg[341](TOOL)+msgCount(350->354)")).isEmpty())
         assertEquals(listOf("restart", "history"), cacheProblemKinds(row(437348, 420000).copy(
