@@ -198,4 +198,18 @@ class TurnCostGuardTest {
         assertTrue(warning.expectedCompactUsd > warning.expectedSendUsd)
         assertTrue(warning.postCompactTokens > 102_690L)
     }
+
+    @Test fun compaction814kHit4PercentExactPrefixOnlyHeadAutoSends() {
+        // Dec 25: compaction 814k hit 4%, exact prefix only head.
+        // Auto decision must not pay a cold 814k summary replay
+        // when sending is cheaper expected cost; keepalive/routing/
+        // retention are checked before any fold.
+        val warning = TurnCostGuard.evaluate(
+            "s", listOf(row(814_000, ageMinutes = 720,
+                rowModel = "muse-ember-1.1")),
+            814_000, "muse-ember-1.1", null, now, emptySet(),
+            historyTokens = 781_440, fixedTokens = 32_560)
+        assertNotNull(warning)
+        assertEquals(TurnCostGuard.Action.SEND, warning!!.action)
+    }
 }

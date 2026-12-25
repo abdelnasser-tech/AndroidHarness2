@@ -478,8 +478,12 @@ private fun compactionMissReason(
                 "on its own prefix. That is not a main-prefix failure.$downgrade"
         warmCold == "compactionWarm" ->
             "Warm compaction replayed the exact main prefix and routed with the main " +
-                "cache class, but $served. The cause is not proven by this row; " +
-                "idle expiry or eviction and cold routing are possibilities.$downgrade"
+                "cache class, but $served. Exact prefix, only head hit: " +
+                "routing/retention/keepalive must be checked before compaction. " +
+                "24h retention is a hint, not a guarantee, and a queued or " +
+                "overdue keepalive with 0 pings means nothing rewarmed the " +
+                "history tail. Idle expiry/eviction or cold routing are the " +
+                "possibilities; this row alone does not prove which.$downgrade"
         warmCold == "compactionWarmNoSnapshot" ->
             "Warm compaction replayed the main prefix and routed with the main " +
                 "cache class, but $served. No persisted prefix snapshot survived " +
