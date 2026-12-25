@@ -127,13 +127,16 @@ class TaskUiSizesTest {
             .findAll(source).count())
         // Alignment pins: header, task rows, and the completed row share the
         // same start padding and slot/gap, rows scale from the left edge,
-        // and the pill ring always draws its own track (visible at 0/N).
+        // and the pill ring draws no white track behind the colored arc.
         assertEquals(3, Regex("padding\\(start = TaskUiSizes\\.ROW_START")
             .findAll(source).count())
         assertTrue(source.contains("transformOrigin = TransformOrigin(0f, .5f)"))
-        assertEquals(2, Regex("border\\(TaskUiSizes\\.RING_TRACK")
+        assertEquals(0, Regex("border\\(TaskUiSizes\\.RING_TRACK")
             .findAll(source).count())
         assertFalse(source.contains("trackColor = scheme.surfaceContainerLow"))
+        assertFalse(source.contains("RING_TRACK"))
+        assertEquals(2, Regex("trackColor = androidx\\.compose\\.ui\\.graphics\\.Color\\.Transparent")
+            .findAll(source).count())
         assertTrue(source.contains("Icons.Filled.PlayArrow"))
     }
 }

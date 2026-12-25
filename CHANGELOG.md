@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.1-95 (versionCode 135)
+
+- Floating task pill: removed the white track ring behind the task count. The colored squiggly progress arc, count, and task text remain unchanged.
+
 ## 4.1-94 (versionCode 134)
 
 - Running notification: promotion is now gated on canPostPromotedNotifications, so Samsung builds that cannot post promoted notifications keep a plain ongoing shade notification instead of losing the card; singleton group prevents Android 16 autogroup burial; diagnostic log adds notifications-enabled, channel, automation, Now Bar gate, and group state.

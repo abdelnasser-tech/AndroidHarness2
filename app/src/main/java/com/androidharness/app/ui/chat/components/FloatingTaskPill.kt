@@ -102,9 +102,6 @@ internal object TaskUiSizes {
      *  nominal icon must overshoot the slot for the triangle itself to read
      *  at glyph size (24 * 1.15 nominal, ~13x16dp triangle). */
     const val PLAY_ICON_FRACTION = 1.15f
-    /** Always-drawn ring track width: at 0/N the progress arc is empty, so
-     *  this track is the only ring the pill shows. */
-    val RING_TRACK = 3.dp
     /** Minimum touch target: pill, collapse button, completed-count row. */
     val TOUCH_TARGET = 48.dp
     val PILL_HEIGHT = 48.dp
@@ -600,8 +597,6 @@ private fun TaskRing(progress: Float, done: Int, total: Int, allDone: Boolean, j
                         Icon(Icons.Filled.Check, null, Modifier.size(TaskUiSizes.MIN_ICON), tint = scheme.surface)
                     }
                     RingFace.JUST_FINISHED -> Box(Modifier.size(RING), contentAlignment = Alignment.Center) {
-                        // Own track ring, always drawn (see PROGRESS).
-                        Box(Modifier.fillMaxSize().border(TaskUiSizes.RING_TRACK, scheme.outlineVariant, CircleShape))
                         com.androidharness.app.ui.common.AppCircularProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxSize(),
                             color = success, trackColor = androidx.compose.ui.graphics.Color.Transparent)
                         Box(Modifier.size(TaskUiSizes.STATUS_SLOT).background(success, CircleShape),
@@ -610,11 +605,8 @@ private fun TaskRing(progress: Float, done: Int, total: Int, allDone: Boolean, j
                         }
                     }
                     RingFace.PROGRESS -> Box(Modifier.size(RING), contentAlignment = Alignment.Center) {
-                        // Own track ring, always drawn: at 0/N the progress arc
-                        // is empty and the indicator's own track
-                        // (surfaceContainerLow on the pill) was invisible, so
-                        // the pill showed a bare count with no ring icon.
-                        Box(Modifier.fillMaxSize().border(TaskUiSizes.RING_TRACK, scheme.outlineVariant, CircleShape))
+                        // No track ring: only the colored progress arc and
+                        // count show on the pill.
                         com.androidharness.app.ui.common.AppCircularProgressIndicator(progress = { progress },
                             modifier = Modifier.fillMaxSize().graphicsLayer { rotationZ = twist.value },
                             color = scheme.primary, trackColor = androidx.compose.ui.graphics.Color.Transparent)
