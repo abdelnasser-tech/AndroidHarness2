@@ -50,3 +50,14 @@ Read this file + ~/MEMORY.md + ~/memory/topics/androidharness2.md first. You inh
 ## Standing instruction (2026-12-24 14:51 CST)
 Update this summary after each update (merge, PR, round, release, user request) and push to GitHub main CONTINUATION-2026-12-24.md.
 Latest: 4.1-96 merged c793163a, summary merged 1710f5a1, PR#30 4.1-97 CI running, round15 exactly10 launched.
+
+## Update 2026-12-24 evening (91 shipped)
+- User renumber exception: next APK after 90 is 4.1-91 versionCode131, consolidating rounds 8-14 (formerly 91-97). Main head d399f4cdc2cb, release run 51689209104 success, GitHub Release v4.1-91 asset AndroidHarness2-4.1-91-arm64-v8a.apk 51,971,559B SHA256 0af4e31eb9e6ebe84d73eddb583d42fa5c513f17b03dd66ecf83254936f3ed56, signer ade62a (CI gate), package com.androidharness.app2, arm64-v8a only, installs over 90.
+- Cache: cold adoption removed (restart/idle/routing never adopt), fold preserves exact frozen system+tool list/order/schemas (history summary only), keepalive overdue foreground recovery due now, Nemotron no-cache-support expected excluded denominator, healthy append >=90% tail distance<=32 omitted deep still flags.
+- Copy: Only-fails scope, timestamps/durations, selected chips filled/bordered, preview padding, count above Share/Copy, whole-turn Plain/Markdown/XML exact preview share-file over cap.
+- Search: Exa/Tavily/Brave order, LangSearch spillover, Marginalia niche last, relevance gate majority, RRF/BM25 fusion, deterministic query expansion. Searched-web expand preserves scroll anchor.
+- UI automation last resort hierarchy encoded; guard card informational not Failed; Thoughts duration excludes idle user timestamp.
+- Running notification: agent_runs_v2 IMPORTANCE_DEFAULT, PRIORITY_DEFAULT, FOREGROUND_SERVICE_IMMEDIATE.
+- Planner/verifier expectation-observation tail, replan mismatch, self-consistency hard tasks.
+- JADX digest mandatory. R8 dontwarn optional deps.
+- Residuals/device owed: install over 90, restart Request1, fold exact, keepalive overdue ping, Nemotron label, healthy append, copy sheet/Only-fails, searched-web scroll, search relevance, guard card, Thoughts duration, running notification shade Samsung, ask_user, backup, Yandex, JADX, loop. GPU publish token unset, LangSearch free key user-side, MCP OAuth re-auth, legacy packaging tradeoff, dependency-pins/device-smoke dispatch.
