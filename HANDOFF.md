@@ -70,9 +70,21 @@ outside the repo in CI secrets and the owner's local storage; never commit it.
   head `faba1aab`, run `51756937726`, 51,975,655 bytes, SHA-256
   `e001b96c672cb4f5adb726bb0c7d3ebe969300f75d24dcffb6367eff094af53e`,
   release https://github.com/abdelnasser-tech/AndroidHarness2/releases/tag/v4.1-101
-- 4.1-102 (versionCode 142) is the current round. Update this section with
-  the final run id, head, APK size, SHA-256, and release link when it lands,
-  then push this file again.
+- 4.1-102 (versionCode 142) landed 2026-12-25: head
+  `e8fcc42170f800a9a49ed37ad172f0e8006c7cc5`, run `51829783292`, all jobs
+  success (test, assemble, gpu-publish, sign, gate, publish), 52,000,231
+  bytes, SHA-256
+  `d140e9e72a8da85234e696bff4b22b23c2474c0f27071a08e42dbc7e750d51ff`,
+  release https://github.com/abdelnasser-tech/AndroidHarness2/releases/tag/v4.1-102
+  Verified from the downloaded APK: package com.androidharness.app2, label
+  AndroidHarness 2, versionName 4.1-102, versionCode 142, arm64-v8a only,
+  SHA-256 matches the release digest, signer pinned digest verified in the
+  CI sign job. Installs over 4.1-101 by signer and versionCode; device
+  install and behavior proof still owed, see below.
+- HANDOFF.md itself landed in commit
+  `60c29810f2c6c932ade1a6c7391b05c0d022e152` and was read back from GitHub
+  byte-identical (16,271 bytes at first landing). Keep updating it with
+  every discovery.
 
 ### Why 4.1-102 exists: the 2026-12-25 cache report
 
@@ -179,6 +191,13 @@ signed APK had not assembled when each arrived:
   method name that did not match the merged test name.
 - Run 51825692232 failed RegressionGatesTest pinning the same old name.
 - Run 51826686014 was cancelled to fold in the notification shade heal.
+- Run 51827206057 failed 4 tests: snooze source pin matched prose, 404
+  structured success broke the old gone-page expectation, diagnostics
+  report summary format changed, sitemap token order.
+- Run 51828661467 failed 1 test: weak one-token sitemap candidate counted.
+  Fixed with a relevance threshold (two shared tokens or exact last
+  segment).
+- Run 51829783292 head e8fcc421 succeeded and published v4.1-102.
 - Lesson: when renaming or merging a test, update both
   `scripts/regression_gates.py` pins and `RegressionGatesTest` pins.
 
