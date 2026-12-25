@@ -419,8 +419,11 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         }
 
         appendRound(infos, text, thinking)
-        consecutiveTodoOnlyRounds = if (infos.isNotEmpty() && infos.all { it.name == "todo_write" } && infos.none { it.todoChanged })
-            consecutiveTodoOnlyRounds + 1 else 0
+        consecutiveTodoOnlyRounds = when {
+            infos.isEmpty() || infos.any { it.name != "todo_write" } -> 0
+            infos.any { it.todoChanged } -> 1
+            else -> consecutiveTodoOnlyRounds + 1
+        }
         if (infos.any { it.errorFp != null }) errorRoundsInEpoch += 1
         if (infos.any { it.discoveryHint != null }) discoveryRoundsInEpoch += 1
         when {
