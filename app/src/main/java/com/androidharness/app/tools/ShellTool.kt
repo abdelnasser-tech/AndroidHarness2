@@ -149,7 +149,7 @@ class ShellTool(
                 rawCommand, res.exitCode, res.rawStderr, res.timedOut)
             sb.append("exit code: ").append(if (res.timedOut) "killed (timeout)" else if (hasSymlinkError && res.exitCode == 0) 1 else res.exitCode).append('\n')
             if (!res.timedOut && !sigpipeTruncated) {
-                exitCodeExplanation(res.exitCode, rawCommand, res.rawStderr)
+                exitCodeExplanation(res.exitCode, rawCommand, res.rawStderr, cwd.absolutePath)
                     ?.let { sb.append(it).append('\n') }
             }
             // Unconditional chains (; / newline / heredoc follow-ups)

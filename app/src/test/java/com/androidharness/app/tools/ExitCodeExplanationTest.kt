@@ -194,4 +194,23 @@ class ExitCodeExplanationTest {
         assertNull(shellChainFailureNote(
             "echo 'a; b'", 0, "ValueError: not a real crash"))
     }
+
+    @Test fun ghBadInterpreterPermissionRelativePathExactRegression() {
+        val note = exitCodeExplanation(
+            126, "./tools/gh runs list",
+            "bash: ./tools/gh: /usr/bin/python3: bad interpreter: Permission denied",
+            "/workspace/project")!!
+        assertTrue(note.contains("bad interpreter"))
+        assertTrue(note.contains("cwd /workspace/project"))
+        assertTrue(note.contains("python3 path/to/gh"))
+        assertTrue(note.contains("do not assume chmod"))
+    }
+
+    @Test fun ghBadInterpreterChainExitMaskingExactRegression() {
+        val note = shellChainFailureNote(
+            "./tools/gh runs list; echo done", 0,
+            "bash: ./tools/gh: bad interpreter: Permission denied")!!
+        assertTrue(note.contains("masked"))
+        assertTrue(note.contains("final stage"))
+    }
 }

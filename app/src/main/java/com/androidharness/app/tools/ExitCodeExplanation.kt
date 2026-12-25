@@ -53,7 +53,29 @@ internal fun exitCodeExplanation(
     code: Int,
     command: String,
     stderr: String,
+    cwd: String? = null,
 ): String? {
+    // Bad interpreter / permission on a script (device: gh invoked
+    // by relative path): the shebang interpreter is missing or not
+    // executable in this tier, or the file sits on noexec shared
+    // storage. chmod alone does not fix a bad shebang or noexec.
+    if (stderr.contains("bad interpreter", ignoreCase = true) ||
+        (code == 126 && stderr.contains("Permission denied", ignoreCase = true))) {
+        val where = cwd?.let { " Relative tool paths resolve against cwd $it." } ?: ""
+        return "[exit $code = bad interpreter / permission denied: the script's " +
+            "shebang interpreter is missing or not executable in this shell " +
+            "tier, or the file is on noexec storage.$where Invoke it through " +
+            "its interpreter explicitly (e.g. python3 path/to/gh, sh path/to/gh) " +
+            "or use the absolute path to a known-good binary; do not retry " +
+            "the relative path unchanged and do not assume chmod fixes it]"
+    }
+    if ((code == 126 || code == 127) && cwd != null &&
+        Regex("""(^|[;&|]\s*)(\./|\.\./|[\w.-]+/)[\w./-]*""").containsMatchIn(command)) {
+        return "[exit $code = relative tool path did not resolve or execute " +
+            "from cwd $cwd: verify the path exists relative to that cwd, " +
+            "or invoke the tool by absolute path / through its interpreter; " +
+            "do not retry unchanged]"
+    }
     val stage = finalShellStage(command) ?: return exitCodeExplanation(code)
     val word = stage.command
     val gitSub = if (word == "git") stage.gitSubcommand else null
@@ -133,7 +155,7 @@ internal fun shellExitNoMatchInformational(
 
 private val strongChainFailure = Regex(
     """Traceback \(most recent call last\)|\b[A-Z][A-Za-z0-9_]*(?:Error|Exception)\b|""" +
-        """No such file or directory|command not found|cannot open|Permission denied|""" +
+        """No such file or directory|command not found|cannot open|Permission denied|bad interpreter|""" +
         """Segmentation fault|core dumped|\bFATAL\b|\bpanic:""")
 private val weakChainFailure = Regex(
     """\berror\b|\bfailed\b|\bfailure\b|not found|No such|invalid|denied""",
