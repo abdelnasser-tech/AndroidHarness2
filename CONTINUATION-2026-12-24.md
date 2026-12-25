@@ -74,3 +74,11 @@ Latest: 4.1-96 merged c793163a, summary merged 1710f5a1, PR#30 4.1-97 CI running
 - Copy sheet grouped Scope/Format, larger line-snapped preview, Plain/Markdown no thoughts/tools, XML full, Only fails retained.
 - Device owed: install over 92, shade idle/active, Now Bar/lockscreen, copy large font and formats, cache restart/fold.
 - Note internal rounds once used 93 to 97, shipped 4.1-93/133 is different.
+
+## 4.1-94 shipped Dec 24, 2026
+- versionCode 134, head 0f5b9a1a, CI run 51703297861 success, release v4.1-94.
+- APK AndroidHarness2-4.1-94-arm64-v8a.apk, 51,975,655 bytes, SHA-256 b00df3552e202fffc200e40b4b9c99d4797a7f5facd826d94c0a204cc784984f, signer ade62a2a continuity CI gate, installs over 4.1-93.
+- Notification: promotion gated on canPostPromotedNotifications (Samsung builds that cannot post promoted keep plain ongoing shade card), singleton group agent_running against Android 16 autogroup burial, diagnostic log adds areNotificationsEnabled/channel/automation/nowBarGate/group/alerts/live.
+- Cache: keepalive fairness aging (overdue queued 0-ping chats enter coverage ahead of larger), queuedSince persisted, queued diagnostics age/count, queued never coveredNow. Pending tool schemas frozen out of existing chats, never adopted at compact, diagnostic toolSchemaFrozenPending, Adopt at compact button removed.
+- Copy: compact grouped Scope/Format grid chips, sheet drag disabled, fixed header/footer, preview fills space with bottom padding, count cannot overlap last line.
+- Device owed: install over 93, shade idle/active, Now Bar/lockscreen, promoted log line values, copy grid screenshot/scroll, keepalive queued ping, pending-9 wording.
