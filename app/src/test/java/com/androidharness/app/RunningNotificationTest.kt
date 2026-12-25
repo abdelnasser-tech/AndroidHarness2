@@ -128,4 +128,15 @@ class RunningNotificationTest {
         assertTrue("startForeground promotion missing from onCreate", promoteAt >= 0)
         assertTrue("channels must be created before promotion", createAt < promoteAt)
     }
+    @Test
+    fun `keep alive toggle does not block foreground service start`() {
+        val acquire = slice("fun acquireKeepalive", "fun releaseKeepalive")
+        assertTrue(acquire.contains("runInBackground"))
+        assertFalse(acquire.contains("canHoldWakeLock"))
+        val build = slice("private fun buildNotification", "private fun appPendingIntent")
+        assertTrue(build.contains("android.ongoingActivityNoti.automation"))
+        assertFalse(build.contains("android.ongoingActivityNoti.style"))
+        assertTrue(build.contains("canPostPromotedNotifications"))
+        assertTrue(build.contains("hasPromotableCharacteristics"))
+    }
 }

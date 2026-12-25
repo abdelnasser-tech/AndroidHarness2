@@ -588,7 +588,18 @@ class AgentService : Service() {
                 })
             }
         }
-        return builder.build()
+        val notification = builder.build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            val nm = getSystemService(NotificationManager::class.java)
+            android.util.Log.i(
+                "AgentService",
+                "promoted canPost=${runCatching { nm?.canPostPromotedNotifications() }.getOrNull()} " +
+                    "promotable=${runCatching { notification.hasPromotableCharacteristics() }.getOrNull()} " +
+                    "channelImportance=${nm?.getNotificationChannel(CHANNEL_ID)?.importance} " +
+                    "active=${RuntimeNotifier.active.value} status=$status",
+            )
+        }
+        return notification
     }
 
     private fun appPendingIntent(): PendingIntent = PendingIntent.getActivity(
