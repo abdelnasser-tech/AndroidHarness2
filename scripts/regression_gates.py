@@ -135,7 +135,7 @@ GATES = {
          (P + "agent.CacheKeepaliveTest",
           "keepalive stop reason token is not truncated at 48 chars"),
          (P + "llm.CacheDiagnosticsTest",
-          "nine pending names and long keepalive stop survive identity sanitizing")],
+          "long stop reason and pending names survive verbatim, secret drops")],
     ),
 }
 
