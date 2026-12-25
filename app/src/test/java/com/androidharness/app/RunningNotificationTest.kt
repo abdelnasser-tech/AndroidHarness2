@@ -137,7 +137,7 @@ class RunningNotificationTest {
         assertTrue(build.contains("android.ongoingActivityNoti.automation"))
         assertFalse(build.contains("android.ongoingActivityNoti.style"))
         assertTrue(build.contains("canPostPromotedNotifications"))
-        assertTrue(build.contains("setGroup(RUNNING_GROUP)"))
+        assertFalse(build.contains("setGroup(RUNNING_GROUP)"))
         assertTrue(build.contains("nowBarGate"))
         assertTrue(build.contains("hasPromotableCharacteristics"))
     }

@@ -547,8 +547,11 @@ class AgentService : Service() {
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentIntent(appPendingIntent())
             .setOnlyAlertOnce(true)
-            .setGroup(RUNNING_GROUP)
-            .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_ALL)
+            // No group: the 94 singleton group buried the idle
+            // ongoing card in Samsung's shade (grouped child with
+            // no summary), while the promoted active pill worked.
+            // Pre-regression idle card was ungrouped and always in
+            // the shade; promotion stays active-only below.
             .setOngoing(true)
             .setAutoCancel(false)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)

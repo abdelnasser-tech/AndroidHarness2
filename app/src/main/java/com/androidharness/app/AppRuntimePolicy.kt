@@ -90,7 +90,7 @@ internal class AppRuntimePolicy(private val context: Context, private val settin
                     withContext(Dispatchers.IO) { onBackgroundDisabled() }
                 } else {
                     if (!previous.canRun || next.visible && !previous.visible) onAvailable()
-                    if (next.runInBackground && (!previous.runInBackground || !previous.ready || (next.visible && !previous.visible))) {
+                    if (next.runInBackground && (next.visible || !previous.runInBackground || !previous.ready)) {
                         runCatching {
                             if (RuntimeNotifier.active.value) AgentService.acquireKeepalive(context)
                             else if (next.visible) AgentService.startPersistent(context)
