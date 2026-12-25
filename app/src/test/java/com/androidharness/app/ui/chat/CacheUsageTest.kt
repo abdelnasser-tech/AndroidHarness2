@@ -1491,10 +1491,10 @@ class CacheUsageTest {
         val reason = cacheMissReason(cold, force = true)!!
         assertTrue(reason, reason.contains("Cold after update (112->113)"))
         assertTrue(reason, reason.contains(
-            "Keepalive could not ping after the restart because the exact " +
-                "prefix was unavailable (exactPrefixUnavailable, stopped 36 min before this request)"))
+            "keepalive could not ping after the restart because the exact " +
+                "prefix was unavailable (exactPrefixUnavailable) (stopped 36 min before this request)"))
         assertTrue(reason, reason.contains("candidates, not a proven cause"))
-        assertTrue(reason, reason.contains("recorded unchanged"))
+        assertTrue(reason, reason.contains("No proven local change"))
         // Same version, or no keepalive gap: no update claim invented.
         val sameVersion = cold.copy(cacheIdentity =
             identity.replace("appVersion=112->113", "appVersion=113->113"))

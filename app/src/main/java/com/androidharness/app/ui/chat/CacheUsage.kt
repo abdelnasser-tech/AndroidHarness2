@@ -333,14 +333,10 @@ internal fun cacheMissReason(row: UsageEventEntity, force: Boolean = false): Str
             } else if (identityField(identity, "routingKey") == "changed") {
                 " The routing key is recorded changed across the update."
             } else ""
-            val stoppedAge = identityField(identity, "keepaliveStoppedAgeMin")
-                ?.toLongOrNull()?.takeIf { it >= 0 }
             return "Cold after update ($from->$to) and $idle idle minutes: " +
                 "expected once. Keepalive could not ping after the restart " +
                 "because the exact prefix was unavailable " +
-                "(exactPrefixUnavailable" +
-                (if (stoppedAge != null) ", stopped $stoppedAge min before this request" else "") +
-                "), so nothing held the prefix warm " +
+                "(exactPrefixUnavailable), so nothing held the prefix warm " +
                 "across the gap and the whole prefix re-billed uncached." +
                 unchanged +
                 " Provider expiry or eviction during the unpinged gap and " +
