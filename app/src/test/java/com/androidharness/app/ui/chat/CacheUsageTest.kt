@@ -1581,4 +1581,12 @@ class CacheUsageTest {
         assertEquals(0L, legacy.unreportedInputTokens)
         assertEquals(710L, legacy.freshInputTokens)
     }
+
+    @Test fun `95_87 history append false problem exact regression`() {
+        val exact = row(100000, 95870).copy(
+            cacheClass = "main",
+            firstDiff = "msg[100](TOOL)+msgCount(350->354)")
+        assertTrue(cacheProblemKinds(exact).isEmpty())
+        assertNull(problemCacheCopyText(listOf(exact)))
+    }
 }

@@ -213,4 +213,13 @@ class ExitCodeExplanationTest {
         assertTrue(note.contains("masked"))
         assertTrue(note.contains("final stage"))
     }
+
+    @Test fun pilMissingPreflightFallbackExactRegression() {
+        val note = exitCodeExplanation(
+            1, "python3 analyze.py image.png",
+            "ModuleNotFoundError: No module named 'PIL'")!!
+        assertTrue(note.contains("Preflight"))
+        assertTrue(note.contains("built-in"))
+        assertTrue(note.contains("do not retry"))
+    }
 }

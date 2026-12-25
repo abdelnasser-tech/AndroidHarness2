@@ -76,6 +76,15 @@ internal fun exitCodeExplanation(
             "or invoke the tool by absolute path / through its interpreter; " +
             "do not retry unchanged]"
     }
+    if (stderr.contains("No module named 'PIL'") ||
+        stderr.contains("No module named \"PIL\"") ||
+        stderr.contains("ModuleNotFoundError: PIL")) {
+        return "[PIL/Pillow is not installed in this Python: do not retry " +
+            "the image script unchanged. Preflight with python3 -c " +
+            "'import PIL' before image analysis, fall back to the built-in " +
+            "image tools (view/zoom/crop) or Android Bitmap paths, and only " +
+            "pip install Pillow if package installation is allowed here]"
+    }
     val stage = finalShellStage(command) ?: return exitCodeExplanation(code)
     val word = stage.command
     val gitSub = if (word == "git") stage.gitSubcommand else null

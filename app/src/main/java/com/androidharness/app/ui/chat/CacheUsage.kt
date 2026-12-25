@@ -1070,8 +1070,11 @@ private fun healthyAppendHistory(
     if (index < 16) return false
     if (from - index <= 32) return true
     val uncached = row.inputTokens - row.cachedTokens
-    return row.cachedTokens * 100 >= row.inputTokens * 98 &&
-        uncached * 50 <= row.inputTokens
+    // 95.87% history append device row: bounded 4.13% re-bill at a
+    // high hit with growing count is healthy append mechanics, not
+    // a headline problem. Low hit / shrinking / system still flag.
+    return row.cachedTokens * 100 >= row.inputTokens * 95 &&
+        uncached * 20 <= row.inputTokens
 }
 
 internal fun cacheProblemKinds(
