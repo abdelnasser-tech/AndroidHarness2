@@ -3,6 +3,11 @@
 ## 4.1-95 (versionCode 135)
 
 - Floating task pill: removed the white track ring behind the task count. The colored squiggly progress arc, count, and task text remain unchanged.
+- Cache: healthy restart append at a high hit (97.39% device row) is no longer labeled a problem for a cached-token drop versus a larger previous request; problems require a low hit or deep divergence.
+- Verification and work summary: chain verification rechecks count, a passing recheck recovers earlier failed checks, read-only shell no longer stales a pass, and recovered tool failures stay in history without headlining the summary failed beside 20/20. Changed todo-only rounds no longer count toward the todo loop guard.
+- Running notification: live channel moves to agent_runs_v4 at high importance because agent_runs_v3 was demoted on device to default importance with the user-set flag, which the app cannot raise.
+- Shell and deferred tools: a masked early failure in a ;/newline chain now reports as an error instead of exit-0 success; tool_search partial loads name what did not load and no-match is an error.
+- Daily backup: a missed midnight now catches up on foreground instead of leaving a silent day gap.
 
 ## 4.1-94 (versionCode 134)
 

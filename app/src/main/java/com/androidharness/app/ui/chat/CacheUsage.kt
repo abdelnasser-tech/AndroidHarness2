@@ -1080,7 +1080,11 @@ internal fun cacheProblemKinds(
             component == "firstRequestPrefixChanged" ||
             component == "firstRequestNewChat"
     }
-    val drop = !explainedDrop && previousMainCached != null && isMainCacheRow(row) &&
+    // 97.39% restart append was labeled problem only because cached
+    // tokens fell versus a larger previous request. A high hit is
+    // healthy; problem requires a low hit or a deep divergence kind
+    // (system/tools/history/routing), which still fires separately.
+    val drop = !highHit && !explainedDrop && previousMainCached != null && isMainCacheRow(row) &&
         row.cachedTokens < previousMainCached - maxOf(2048L, previousMainCached / 100)
     // Tracking counts only when the previous main prefix was itself
     // warm; tracking a cold previous row is still a low hit. A caller

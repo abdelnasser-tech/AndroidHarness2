@@ -512,6 +512,8 @@ class AgentService : Service() {
         )
         nm.deleteNotificationChannel("agent_runs")
         nm.deleteNotificationChannel("agent_runs_v2")
+        // v3 demoted on device to DEFAULT user-set; app cannot raise it, fresh v4 at HIGH.
+        nm.deleteNotificationChannel("agent_runs_v3")
         RunResultNotifications.createChannels(this, nm)
         nm.createNotificationChannel(
             NotificationChannel(
@@ -775,7 +777,7 @@ class AgentService : Service() {
     }
 
     companion object {
-        const val CHANNEL_ID = "agent_runs_v3"
+        const val CHANNEL_ID = "agent_runs_v4"
         const val RUNNING_GROUP = "agent_running"
         const val RESULTS_CHANNEL_ID = "run_results"
         const val ERRORS_CHANNEL_ID = "run_errors"

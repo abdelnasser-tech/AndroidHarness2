@@ -21,9 +21,18 @@ class VerificationEvidenceTest {
         assertTrue(VerificationEvidence.collect(listOf(ChatMessage(Role.ASSISTANT, "All tests passed"))).isEmpty())
     }
     @Test fun `rejects echo pipelines and fake test commands`() {
-        for (command in listOf("echo npm test", "npm test | cat", "npm test; true", "npm install", "git status")) {
+        for (command in listOf("echo npm test", "npm test | cat", "npm install", "git status")) {
             assertTrue(command, VerificationEvidence.collect(exchange(command)).isEmpty())
         }
+    }
+    @Test fun `chain recheck recovers and read only shell does not stale`() {
+        val recovered = VerificationEvidence.collect(
+            exchange("./gradlew test", "exit code: 1", true) +
+                exchange("cd app && ./gradlew test", id = "c"))
+        assertEquals(listOf(CheckStatus.PASSED), recovered.map { it.status })
+        val inspected = VerificationEvidence.collect(
+            exchange("npm test") + exchange("ls -la", id = "c"))
+        assertEquals(CheckStatus.PASSED, inspected.single().status)
     }
     @Test fun `later mutations make passed checks stale`() {
         val edit = listOf(ChatMessage(Role.ASSISTANT, "", toolCalls = listOf(ToolCallData("b", "edit_file", "{}"))),

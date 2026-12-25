@@ -55,9 +55,16 @@ class ToolSearchTool(
                     }
                 })
             }
-            deferred.filter { it.name in resolved }
+            deferred.filter { it.name in resolved }.also { found ->
+                val notLoaded = resolved.filter { w -> found.none { it.name == w } }
+                if (notLoaded.isNotEmpty()) return ToolResult(false,
+                    "Loaded tools: " + found.joinToString { it.name } +
+                    ". Not loaded (not deferred): " + notLoaded.joinToString() +
+                    ". Call only loaded tools.\n" +
+                    found.joinToString("\n") { "- " + it.name + ": " + it.description + "\n  parameters: " + it.parametersJson })
+            }
         } else search(query).take(limit)
-        if (matches.isEmpty()) return ToolResult(true, "No deferred tool matches \"$query\". Deferred tools: ${deferred.joinToString { it.name }}.")
+        if (matches.isEmpty()) throw ToolFailure( "No deferred tool matches \"$query\". Deferred tools: ${deferred.joinToString { it.name }}.")
         return ToolResult(true, buildString {
             append(LOADED_PREFIX).append(matches.joinToString(", ") { it.name }).append('\n')
             append("Call each loaded tool by its exact name from your next step, using the schema below. ")

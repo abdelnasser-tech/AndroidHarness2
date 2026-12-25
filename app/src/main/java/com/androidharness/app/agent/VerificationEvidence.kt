@@ -17,16 +17,13 @@ internal object VerificationEvidence {
     private val checkTask = Regex("(?:^|[\\s:])(?:test\\w*|check\\w*|lint\\w*|build|assemble\\w*|verify|typecheck|tsc|pytest)(?:$|[\\s:])", RegexOption.IGNORE_CASE)
     private val edits = setOf("write_file", "edit_file", "multi_edit", "apply_patch", "move_file", "delete_file", "shell_background", "device_owner_shell", "task", "git_checkout", "git_pull", "create_dir")
     private val exit = Regex("(?m)^exit code: (-?\\d+)\\s*$")
+    private val readOnlyShell = Regex("^(?:ls|cat|head|tail|wc|grep|rg|find|stat|file|pwd|git\\s+(?:status|diff|log|show))\\b")
 
     fun collect(messages: List<ChatMessage>): List<VerificationCheck> {
         val calls = messages.filter { it.role == Role.ASSISTANT && it.toolCallId == null }
             .flatMap { it.toolCalls }.associateBy { it.id }
         val checks = linkedMapOf<String, VerificationCheck>()
         fun invalidate() { checks.replaceAll { _, check -> if (check.status == CheckStatus.PASSED) check.copy(status = CheckStatus.STALE) else check } }
-        // A failed shell/mutation tool leaves verification owed
-        // until a check actually runs after it; a failed edit or
-        // script may also have partially applied, so earlier passes
-        // go stale either way (previously failures left them green).
         var pendingFailure: String? = null
         for (message in messages) {
             if (message.role != Role.TOOL) continue
@@ -39,23 +36,37 @@ internal object VerificationEvidence {
             val command = runCatching {
                 Json.parseToJsonElement(call.argumentsJson).jsonObject["command"]?.jsonPrimitive?.contentOrNull
             }.getOrNull()?.trim() ?: continue
-            val simple = command.substringAfterLast("&&").trim().replace(Regex("""['"]([A-Za-z0-9:_-]+)['"]"""), "$1")
-            val isCheck = !command.contains(Regex("[|;`\\n\\r]|\\$\\(")) &&
-                !command.contains(Regex("(?:^|\\s)(?:echo|printf)(?:\\s|$)")) &&
-                checkCommand.containsMatchIn(simple) && checkTask.containsMatchIn(simple)
+            // A verification stage inside an && or ; chain counts:
+            // the shell error flag and exit line are the evidence,
+            // and a masked early chain failure reports as an error.
+            // Fake checks (echo npm test) still never count.
+            val stages = command.split(Regex("&&|;|\\n")).map { it.trim() }
+            val isCheck = stages.any { stage ->
+                val clean = stage.replace(Regex("""['"]([A-Za-z0-9:_-]+)['"]"""), "$1")
+                !stage.contains(Regex("[|`]|\\$\\(")) &&
+                    !stage.contains(Regex("(?:^|\\s)(?:echo|printf)(?:\\s|$)")) &&
+                    checkCommand.containsMatchIn(clean) && checkTask.containsMatchIn(clean)
+            }
             if (!isCheck) {
-                invalidate()
-                if (message.isError) pendingFailure = call.name
+                // Read-only inspection after a pass does not stale it
+                // and its failure does not owe a verification recheck.
+                if (!readOnlyShell.containsMatchIn(command)) {
+                    invalidate()
+                    if (message.isError) pendingFailure = call.name
+                }
                 continue
             }
-            // A check ran after the failure (pass, fail or unclear):
-            // verification is no longer silently owed.
             pendingFailure = null
             val code = exit.find(message.text)?.groupValues?.get(1)?.toIntOrNull()
             val status = when {
                 message.isError || (code != null && code != 0) -> CheckStatus.FAILED
                 code == 0 -> CheckStatus.PASSED
                 else -> CheckStatus.UNKNOWN
+            }
+            // A later passing recheck recovers earlier failed checks;
+            // they are history, not the current verification state.
+            if (status == CheckStatus.PASSED) {
+                checks.entries.removeAll { it.value.status == CheckStatus.FAILED }
             }
             checks[command] = VerificationCheck(command, status)
         }

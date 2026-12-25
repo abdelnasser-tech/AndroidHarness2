@@ -534,6 +534,12 @@ class CacheUsageTest {
         val warmRestart = row(399008, 394484).copy(
             firstDiff = "firstRequestRestart+append(+4)", cacheClass = "main")
         assertTrue(cacheProblemKinds(warmRestart).isEmpty())
+        // 97.39% restart append with a cached-token drop versus a
+        // larger previous request is healthy, not a problem.
+        val healthy9739 = row(100000, 97390).copy(
+            firstDiff = "firstRequestRestart+append(+2)", cacheClass = "main")
+        assertTrue(cacheProblemKinds(healthy9739,
+            previousMainCached = 200000, previousMainInput = 205000).isEmpty())
         val rows = listOf(
             warmRestart,
             row(405000, 396000).copy(firstDiff = "append(+2)", cacheClass = "main"),

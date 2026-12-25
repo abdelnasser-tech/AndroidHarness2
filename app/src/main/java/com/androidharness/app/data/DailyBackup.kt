@@ -105,6 +105,11 @@ object DailyBackupSchedule {
         nextRunMillis(HOUR, MINUTE, now)
 
     /** Next local occurrence of hour:minute strictly after [now]. */
+    fun missedToday(lastSuccessAt: Long, now: ZonedDateTime = ZonedDateTime.now()): Boolean {
+        if (lastSuccessAt <= 0) return false
+        return lastSuccessAt < now.toLocalDate().atStartOfDay(now.zone).toInstant().toEpochMilli()
+    }
+
     fun nextRunMillis(hour: Int, minute: Int, now: ZonedDateTime = ZonedDateTime.now()): Long {
         require(hour in 0..23 && minute in 0..59)
         var next = now.withHour(hour).withMinute(minute).withSecond(0).withNano(0)
@@ -510,6 +515,10 @@ class DailyBackupManager(
         scope.launch { runCatching { backfillLastSuccessMetadata() } }
         if (settings.value.enabled && settings.value.retryDue &&
             settings.value.runState !in setOf("queued", "running")) {
+            enqueueRetryNow()
+        } else if (settings.value.enabled &&
+            settings.value.runState !in setOf("queued", "running") &&
+            DailyBackupSchedule.missedToday(settings.value.lastSuccessAt)) {
             enqueueRetryNow()
         }
     }

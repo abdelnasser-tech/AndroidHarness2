@@ -301,7 +301,7 @@ internal fun ToolGroupCard(
     val scheme = MaterialTheme.colorScheme
     val activeIds = activeToolIds(calls, results, runningIds)
     val anyRunning = activeIds.isNotEmpty()
-    val failedCount = calls.count { results[it.id]?.isError == true }
+    val failedCount = unrecoveredFailedCount(calls, results)
     val doneCount = calls.count { results[it.id]?.isError == false }
     val allSubagents = calls.isNotEmpty() && calls.all { it.name == "task" }
     val groupState = when {
@@ -432,7 +432,7 @@ internal fun TurnActivityCard(
     }
     var expanded by rememberSaveable(calls.joinToString(",") { it.id }) { mutableStateOf(false) }
     val scheme = MaterialTheme.colorScheme
-    val failedCount = calls.count { results[it.id]?.isError == true }
+    val failedCount = unrecoveredFailedCount(calls, results)
     val completedCount = calls.count { results[it.id] != null }
     val state = if (failedCount > 0) WorkState.Failed else WorkState.Done
     val outcomes = remember(calls, results) { calls.map { toolState(it.id, results, emptySet()) } }
@@ -604,3 +604,11 @@ internal object ToolImageMemory {
     /** Drops decoded screenshots under memory pressure; ratios stay, they are tiny. */
     fun clear() = bitmaps.evictAll()
 }
+
+/** Recovered failures stay red in history, not in the summary headline. */
+internal fun unrecoveredFailedCount(calls: List<ToolCallData>, results: Map<String, ChatMessage?>): Int =
+    calls.withIndex().count { (index, call) ->
+        results[call.id]?.isError == true && calls.drop(index + 1).none { later ->
+            later.name == call.name && results[later.id]?.isError == false
+        }
+    }

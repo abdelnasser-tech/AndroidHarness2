@@ -157,9 +157,10 @@ class ShellTool(
             // letting later missing-file errors read as new failures.
             // Result-tail annotation only: no execution-semantics or
             // tool-description (cache-prefix) change.
+            var maskedChainFailure = false
             if (!res.timedOut && !sigpipeTruncated && !noMatch) {
                 shellChainFailureNote(rawCommand, res.exitCode, res.rawStderr)
-                    ?.let { sb.append(it).append('\n') }
+                    ?.let { maskedChainFailure = res.exitCode == 0; sb.append(it).append('\n') }
             }
             val out = res.rawOutput.trimEnd()
             val err = res.rawStderr.trimEnd()
@@ -177,7 +178,7 @@ class ShellTool(
             if (err.isNotEmpty()) sb.append("stderr (JSON string): ").append(kotlinx.serialization.json.JsonPrimitive(err.truncated(errCaptured))).append('\n')
             if (out.isEmpty() && err.isEmpty()) sb.append("(no output)")
             ToolResult(
-                ok = !res.timedOut && (res.exitCode == 0 || sigpipeTruncated || noMatch) && !hasSymlinkError,
+                ok = !res.timedOut && (res.exitCode == 0 || sigpipeTruncated || noMatch) && !hasSymlinkError && !maskedChainFailure,
                 output = sb.toString().trimEnd(),
             )
         }

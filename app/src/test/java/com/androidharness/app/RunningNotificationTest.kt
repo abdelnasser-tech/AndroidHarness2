@@ -19,7 +19,7 @@ import org.junit.Test
  * The fix has three load-bearing parts, and each one is easy to undo
  * by accident in a cleanup:
  *
- * 1. A NEW channel id (`agent_runs_v3`) at IMPORTANCE_HIGH.
+ * 1. A NEW channel id (`agent_runs_v4`) at IMPORTANCE_HIGH.
  *    Channel importance is immutable once the channel exists on a
  *    device: editing IMPORTANCE_LOW to IMPORTANCE_HIGH on the old
  *    id is a no-op on every existing install, which is exactly the
@@ -64,7 +64,7 @@ class RunningNotificationTest {
 
     @Test
     fun `running channel is the v2 id, not the immutable low-importance legacy id`() {
-        assertEquals("agent_runs_v3", AgentService.CHANNEL_ID)
+        assertEquals("agent_runs_v4", AgentService.CHANNEL_ID)
         assertNotEquals("agent_runs", AgentService.CHANNEL_ID)
         // The running channel must not collapse into a sibling channel:
         // results/errors/alerts have different importance and user
