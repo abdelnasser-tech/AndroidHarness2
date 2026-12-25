@@ -137,7 +137,15 @@ class RunningNotificationTest {
         assertTrue(build.contains("android.ongoingActivityNoti.automation"))
         assertFalse(build.contains("android.ongoingActivityNoti.style"))
         assertTrue(build.contains("canPostPromotedNotifications"))
-        assertFalse(build.contains("setGroup(RUNNING_GROUP)"))
+        assertFalse(build.contains("setGroup("))
+        assertFalse(source.contains("RUNNING_GROUP"))
+        // Idle: plain ongoing shade card, never promoted.
+        assertTrue(build.contains("status != AgentRunStatus.Idle"))
+        assertTrue(build.contains("RuntimeNotifier.active.value"))
+        // Diagnostic names posted/importance/group/promoted state.
+        assertTrue(build.contains("posted="))
+        assertTrue(build.contains("channelImportance="))
+        assertTrue(build.contains("group="))
         assertTrue(build.contains("nowBarGate"))
         assertTrue(build.contains("hasPromotableCharacteristics"))
     }

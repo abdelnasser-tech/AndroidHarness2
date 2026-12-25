@@ -606,7 +606,10 @@ class AgentService : Service() {
             }.getOrNull()
             val automation = notification.extras
                 .getBoolean("android.ongoingActivityNoti.automation", false)
-            val logLine = "promoted canPost=${runCatching { nm?.canPostPromotedNotifications() }.getOrNull()} " +
+            val posted = runCatching {
+                nm?.activeNotifications?.any { it.id == NOTIFICATION_ID }
+            }.getOrNull()
+            val logLine = "posted=$posted promoted canPost=${runCatching { nm?.canPostPromotedNotifications() }.getOrNull()} " +
                 "promotable=${runCatching { notification.hasPromotableCharacteristics() }.getOrNull()} " +
                 "channelImportance=${nm?.getNotificationChannel(CHANNEL_ID)?.importance} " +
                 "areNotificationsEnabled=${nm?.areNotificationsEnabled()} " +
@@ -781,7 +784,6 @@ class AgentService : Service() {
 
     companion object {
         const val CHANNEL_ID = "agent_runs_v4"
-        const val RUNNING_GROUP = "agent_running"
         const val RESULTS_CHANNEL_ID = "run_results"
         const val ERRORS_CHANNEL_ID = "run_errors"
         const val ALERT_CHANNEL_ID = "action_needed"
