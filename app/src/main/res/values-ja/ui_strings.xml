@@ -1881,12 +1881,4 @@
     <string name="ui_loop_breaker_fix_generic">"再試行の前にツール、引数、または状態を変更してください。"</string>
     <string name="ui_huge_context_cold_warning">"巨大なコンテキスト（%1$s トークン）：コールドキャッシュミス1回で全て未キャッシュ課金されます。圧縮で次回は約160Kに制限。再起動や長時間の放置前に有効です。"</string>
     <string name="ui_huge_context_cold_warning_cost">"巨大なコンテキスト（%1$s トークン）：コールドキャッシュミスが1回あると全てキャッシュなしで再請求されます。約 %2$s。圧縮すると次のリクエストは約160Kに抑えられます。再起動や長いアイドルの前に行う価値があります。"</string>
-    <string name="ui_cost_guard_title">このターンはコールドで送信される可能性があります</string>
-    <string name="ui_cost_guard_body">約 %1$s 入力トークンがキャッシュなしで課金されます：コールド推定 %2$s、キャッシュが温かい場合 %3$s。先に圧縮すると全額を払う前にプレフィックスが小さくなります。</string>
-    <string name="ui_cost_guard_reason_first">このチャットのキャッシュを温めたリクエストはまだありません。</string>
-    <string name="ui_cost_guard_reason_model">前回のリクエストからモデルが変わったため、温かいキャッシュは前のモデルのものです。</string>
-    <string name="ui_cost_guard_reason_provider">前回のリクエストからプロバイダーが変わったため、温かいキャッシュは前のプロバイダーのものです。モデル名が同じでも同様です。</string>
-    <string name="ui_cost_guard_reason_idle">%1$s 分間キャッシュを温めるものがなく、期限切れの可能性があります。</string>
-    <string name="ui_cost_guard_compact_first">先に圧縮</string>
-    <string name="ui_cost_guard_send_anyway">それでも送信</string>
 </resources>

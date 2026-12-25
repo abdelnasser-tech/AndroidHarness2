@@ -2,6 +2,7 @@ package com.androidharness.app.ui.chat
 
 import com.androidharness.app.data.db.UsageEventEntity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -139,5 +140,43 @@ class TurnCostGuardTest {
         assertEquals(1.20, TurnCostGuard.coldMissCostUsd(model, 400_000, null)!!, 0.001)
         assertNull(TurnCostGuard.coldMissCostUsd(null, 400_000, null))
         assertNull(TurnCostGuard.coldMissCostUsd(model, 0, null))
+    }
+
+    @Test fun emberLongIdleAutoSendsWhenCompactionCostsMore() {
+        // Device shape Dec 24: 288,521 tokens, 560 idle minutes,
+        // Ember cold $0.0202 vs warm $0.0016. Compaction re-sends
+        // the prefix to summarize, pays summary output, then pays
+        // a cold post-fold prefix, so sending is cheaper. No ask.
+        val emberRow = row(288_521, ageMinutes = 560, rowModel = "muse-ember-1.1")
+        val warning = TurnCostGuard.evaluate(
+            "s", listOf(emberRow), 288_521, "muse-ember-1.1", null, now,
+            emptySet(), historyTokens = 200_000, fixedTokens = 88_521)
+        assertNotNull(warning)
+        assertEquals(TurnCostGuard.Action.SEND, warning!!.action)
+        assertTrue(warning.expectedSendUsd < warning.expectedCompactUsd)
+        assertTrue(warning.coldProbability in 0.80..0.85)
+    }
+
+    @Test fun expensiveLargeHistoryAutoCompacts() {
+        // Sonnet 586k cold: summary + cold post-fold + cheap warm
+        // carry of the shrunken prefix beats carrying 586k warm
+        // for the horizon. Compact automatically, no ask.
+        val warning = TurnCostGuard.evaluate(
+            "s", listOf(row(586_182, ageMinutes = 560)), 586_182, model,
+            null, now, emptySet(), historyTokens = 550_000,
+            fixedTokens = 36_182)
+        assertNotNull(warning)
+        assertEquals(TurnCostGuard.Action.COMPACT, warning!!.action)
+        assertTrue(warning.expectedCompactUsd < warning.expectedSendUsd)
+        assertTrue(warning.postCompactTokens < warning.projectedTokens)
+    }
+
+    @Test fun identityChangeIsCertainColdIdleIsHazard() {
+        assertEquals(1.0, TurnCostGuard.coldProbability(
+            TurnCostGuard.Reason.MODEL_CHANGED, 5), 0.0)
+        assertTrue(TurnCostGuard.coldProbability(
+            TurnCostGuard.Reason.LONG_IDLE, 180) < 0.6)
+        assertTrue(TurnCostGuard.coldProbability(
+            TurnCostGuard.Reason.LONG_IDLE, 1_440) > 0.95)
     }
 }

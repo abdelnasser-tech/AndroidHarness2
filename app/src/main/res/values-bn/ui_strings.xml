@@ -1883,12 +1883,4 @@
     <string name="ui_loop_breaker_fix_generic">"আবার চেষ্টার আগে টুল, আর্গুমেন্ট বা অবস্থা পরিবর্তন করুন।"</string>
     <string name="ui_huge_context_cold_warning">"বিশাল প্রসঙ্গ (%1$s টোকেন): একটি ঠান্ডা ক্যাশ মিস সবকিছু আনক্যাশড পুনরায় বিল করে। কমপ্যাক্ট পরের অনুরোধ ~160K-তে সীমাবদ্ধ করে; রিস্টার্ট বা দীর্ঘ নিষ্ক্রিয়তার আগে মূল্যবান।"</string>
     <string name="ui_huge_context_cold_warning_cost">"বিশাল প্রসঙ্গ (%1$s টোকেন): একটি কোল্ড ক্যাশ মিস সবকিছু ক্যাশ ছাড়াই আবার বিল করে, প্রায় %2$s। কমপ্যাকশন পরের অনুরোধ প্রায় 160K-তে সীমাবদ্ধ রাখে; রিস্টার্ট বা দীর্ঘ নিষ্ক্রিয়তার আগে করা উচিত।"</string>
-    <string name="ui_cost_guard_title">এই টার্নটি কোল্ড যেতে পারে</string>
-    <string name="ui_cost_guard_body">প্রায় %1$s ইনপুট টোকেন ক্যাশ ছাড়াই বিল হবে: কোল্ডে আনুমানিক %2$s, ক্যাশ উষ্ণ থাকলে %3$s। আগে কমপ্যাক্ট করলে পুরো দাম দেওয়ার আগে প্রিফিক্স ছোট হয়।</string>
-    <string name="ui_cost_guard_reason_first">এই চ্যাটের ক্যাশ এখনো কোনো অনুরোধ উষ্ণ করেনি।</string>
-    <string name="ui_cost_guard_reason_model">শেষ অনুরোধের পর মডেল বদলেছে, তাই উষ্ণ ক্যাশ আগের মডেলের।</string>
-    <string name="ui_cost_guard_reason_provider">শেষ অনুরোধের পর থেকে প্রদানকারী বদলেছে, তাই উষ্ণ ক্যাশ আগের প্রদানকারীর, একই মডেলের নাম হলেও।</string>
-    <string name="ui_cost_guard_reason_idle">%1$s মিনিট ধরে কিছুই ক্যাশ উষ্ণ করেনি, সম্ভবত মেয়াদ শেষ।</string>
-    <string name="ui_cost_guard_compact_first">আগে কমপ্যাক্ট করুন</string>
-    <string name="ui_cost_guard_send_anyway">তবু পাঠান</string>
 </resources>

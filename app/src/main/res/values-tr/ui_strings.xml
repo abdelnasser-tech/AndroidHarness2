@@ -1883,12 +1883,4 @@
     <string name="ui_loop_breaker_fix_generic">"Yeniden denemeden önce aracı, bağımsız değişkenleri veya durumu değiştirin."</string>
     <string name="ui_huge_context_cold_warning">"Devasa bağlam (%1$s token): tek soğuk önbellek ıskası her şeyi önbelleksiz yeniden faturalar. Sıkıştırma sonraki isteği ~160K ile sınırlar; yeniden başlatma veya uzun boşta kalma öncesi değer."</string>
     <string name="ui_huge_context_cold_warning_cost">"Devasa bağlam (%1$s token): tek bir soğuk önbellek ıskası her şeyi önbelleksiz yeniden faturalandırır, yaklaşık %2$s. Sıkıştırma sonraki isteği 160K civarında sınırlar; yeniden başlatma veya uzun boşta kalma öncesi değer."</string>
-    <string name="ui_cost_guard_title">Bu tur soğuk gidebilir</string>
-    <string name="ui_cost_guard_body">Yaklaşık %1$s giriş tokeni önbelleksiz faturalandırılır: soğuk tahmini %2$s, önbellek sıcaksa %3$s. Önce sıkıştırmak, tam fiyatı ödemeden önce öneki küçültür.</string>
-    <string name="ui_cost_guard_reason_first">Bu sohbetin önbelleğini henüz hiçbir istek ısıtmadı.</string>
-    <string name="ui_cost_guard_reason_model">Son istekten beri model değişti, sıcak önbellek önceki modele ait.</string>
-    <string name="ui_cost_guard_reason_provider">Son istekten beri sağlayıcı değişti, bu yüzden sıcak önbellek önceki sağlayıcıya ait; model adı aynı olsa bile.</string>
-    <string name="ui_cost_guard_reason_idle">%1$s dakikadır hiçbir şey önbelleği ısıtmadı, muhtemelen süresi doldu.</string>
-    <string name="ui_cost_guard_compact_first">Önce sıkıştır</string>
-    <string name="ui_cost_guard_send_anyway">Yine de gönder</string>
 </resources>

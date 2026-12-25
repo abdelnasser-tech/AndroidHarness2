@@ -6,10 +6,12 @@ import com.androidharness.app.llm.ModelPrices
 /**
  * Pre-send turn cost guard: when the next request is projected to go
  * out cold (no warm prefix evidence) and the cold input bill alone
- * clears [THRESHOLD_USD], warn before sending and offer compact
- * first. On device a 586,182-token cold return billed ~$0.041 of a
- * $0.047 turn with no warning; compacting first would have shrunk
- * the prefix before paying full price for it.
+ * clears [THRESHOLD_USD], automatically choose the cheaper expected
+ * path, send or compact-then-send, with no user prompt. Compaction
+ * is not assumed cheaper: it re-sends the history to summarize it,
+ * pays summary output, and then pays a cold post-fold prefix, so
+ * all three are priced against sending now plus expected future
+ * warm carry over [HORIZON_TURNS].
  *
  * Cold is projected, never proven: Meta publishes no cache TTL, and
  * retention demonstrably died across a 341-minute uncovered gap, so
@@ -27,11 +29,10 @@ import com.androidharness.app.llm.ModelPrices
  * imported or forked chat), never on every first message to an
  * expensive model.
  *
- * The warning is once per cold episode: [Warning.ackKey] names the
+ * The decision is once per cold episode: [Warning.ackKey] names the
  * episode (session, last row, model, reason) and the caller records
- * it when the user sends anyway or compacts, so neither choice
- * re-warns on the resend. Cancelling records nothing; the next send
- * attempt warns again.
+ * it before acting, so the automatic resend never loops back into
+ * the guard. There is no dialog and no cancel path.
  */
 object TurnCostGuard {
     const val THRESHOLD_USD = 0.02
@@ -48,6 +49,15 @@ object TurnCostGuard {
 
     enum class Reason { NO_PRIOR_REQUEST, LONG_IDLE, MODEL_CHANGED, PROVIDER_CHANGED }
 
+    enum class Action { SEND, COMPACT }
+
+    /** Turns priced, current included, when comparing send vs compact. */
+    const val HORIZON_TURNS = 12
+
+    /** Minimum expected saving before a destructive fold is chosen. */
+    const val MIN_COMPACT_SAVING_USD = 0.005
+    const val MIN_COMPACT_SAVING_FRACTION = 0.05
+
     data class Warning(
         val projectedTokens: Long,
         val coldCostUsd: Double,
@@ -56,6 +66,11 @@ object TurnCostGuard {
         /** Minutes since the last warming row; null when none exists. */
         val idleMinutes: Long?,
         val ackKey: String,
+        val action: Action = Action.SEND,
+        val coldProbability: Double = 1.0,
+        val expectedSendUsd: Double = coldCostUsd,
+        val expectedCompactUsd: Double = Double.POSITIVE_INFINITY,
+        val postCompactTokens: Long = projectedTokens,
     )
 
     fun evaluate(
@@ -69,6 +84,7 @@ object TurnCostGuard {
         providerName: String? = null,
         historyTokens: Int? = null,
         providerId: String? = null,
+        fixedTokens: Int? = null,
     ): Warning? {
         if (model.isNullOrBlank()) return null
         // Rows are loaded per session asynchronously; right after a
@@ -144,7 +160,125 @@ object TurnCostGuard {
             reason.name,
         ).joinToString("|")
         if (ackKey in ackedKeys) return null
-        return Warning(projected, cold, warm, reason, idleMinutes, ackKey)
+        val decision = decide(
+            model = model,
+            providerKey = providerKey,
+            projectedTokens = projected,
+            historyTokens = historyTokens?.toLong(),
+            fixedTokens = fixedTokens?.toLong(),
+            coldCostUsd = cold,
+            warmCostUsd = warm,
+            reason = reason,
+            idleMinutes = idleMinutes,
+        )
+        return Warning(
+            projected, cold, warm, reason, idleMinutes, ackKey,
+            action = decision.action,
+            coldProbability = decision.coldProbability,
+            expectedSendUsd = decision.expectedSendUsd,
+            expectedCompactUsd = decision.expectedCompactUsd,
+            postCompactTokens = decision.postCompactTokens,
+        )
+    }
+
+    data class Decision(
+        val action: Action,
+        val coldProbability: Double,
+        val expectedSendUsd: Double,
+        val expectedCompactUsd: Double,
+        val postCompactTokens: Long,
+    )
+
+    /**
+     * Expected-cost choice. Sending prices the current request at
+     * the cold probability plus warm carry for the remaining
+     * horizon. Compacting prices (1) the summary request itself,
+     * which replays the same projected prefix at the same cold
+     * probability, (2) summary output, (3) the first post-fold
+     * request cold at the shrunken size, and (4) warm carry of the
+     * shrunken prefix for the remaining horizon. A fold is chosen
+     * only when it wins by a material margin, so estimation noise
+     * never destroys context for fractions of a cent. Unknown or
+     * unpriceable compaction inputs fall back to SEND.
+     */
+    fun decide(
+        model: String,
+        providerKey: String?,
+        projectedTokens: Long,
+        historyTokens: Long?,
+        fixedTokens: Long?,
+        coldCostUsd: Double,
+        warmCostUsd: Double,
+        reason: Reason,
+        idleMinutes: Long?,
+    ): Decision {
+        val pCold = coldProbability(reason, idleMinutes)
+        val futureTurns = (HORIZON_TURNS - 1).coerceAtLeast(0)
+        val expectedSend = pCold * coldCostUsd + (1.0 - pCold) * warmCostUsd +
+            futureTurns * warmCostUsd
+        val history = (historyTokens ?: projectedTokens).coerceIn(0L, projectedTokens)
+        val fixed = (fixedTokens ?: (projectedTokens - history))
+            .coerceIn(0L, projectedTokens)
+        // Summary size grows slowly with history and is capped well
+        // under the compactor's hard output cap; retained verbatim
+        // tail mirrors AutoCompaction's 64k cap.
+        val summaryTokens = (history / 75L).coerceIn(1_000L, 6_000L)
+        val retainedTokens = minOf(64_000L, history / 4L)
+        val postTokens = minOf(
+            projectedTokens,
+            fixed + summaryTokens + retainedTokens,
+        ).coerceAtLeast(1L)
+        fun price(tokens: Long, cachedShare: Double, outputTokens: Long = 0L): Double? =
+            ModelPrices.estimate(
+                model, tokens, outputTokens,
+                cachedTokens = (tokens * cachedShare).toLong(),
+                providerKey = providerKey,
+                perRequestInputTokens = tokens,
+            )
+        val summaryInputCold = price(projectedTokens, 0.0)
+        val summaryInputWarm = price(projectedTokens, 0.95)
+        val summaryOutput = price(0L, 0.0, summaryTokens)
+        val postCold = price(postTokens, 0.0)
+        val postWarm = price(postTokens, 0.95)
+        if (summaryInputCold == null || summaryInputWarm == null ||
+            summaryOutput == null || postCold == null || postWarm == null ||
+            postTokens >= projectedTokens) {
+            return Decision(Action.SEND, pCold, expectedSend,
+                Double.POSITIVE_INFINITY, postTokens)
+        }
+        val expectedCompact =
+            pCold * summaryInputCold + (1.0 - pCold) * summaryInputWarm +
+            summaryOutput + postCold + futureTurns * postWarm
+        val saving = expectedSend - expectedCompact
+        val material = saving >= maxOf(
+            MIN_COMPACT_SAVING_USD,
+            expectedSend * MIN_COMPACT_SAVING_FRACTION,
+        )
+        return Decision(
+            if (material) Action.COMPACT else Action.SEND,
+            pCold, expectedSend, expectedCompact, postTokens,
+        )
+    }
+
+    /**
+     * Probability the prefix is actually cold. Identity changes and
+     * first sends are cold by construction. Long idle is a rising
+     * hazard, never certainty: retention is a hint, device evidence
+     * has both a 227m hit and a 341m miss, so pricing idle as
+     * surely cold would overpay for folds.
+     */
+    fun coldProbability(reason: Reason, idleMinutes: Long?): Double = when (reason) {
+        Reason.NO_PRIOR_REQUEST, Reason.MODEL_CHANGED, Reason.PROVIDER_CHANGED -> 1.0
+        Reason.LONG_IDLE -> {
+            val idle = (idleMinutes ?: LONG_IDLE_MINUTES).coerceAtLeast(0L)
+            when {
+                idle < LONG_IDLE_MINUTES -> 0.25
+                idle < 360L -> 0.55 + (idle - LONG_IDLE_MINUTES) / 180.0 * 0.20
+                idle < 720L -> 0.75 + (idle - 360L) / 360.0 * 0.15
+                idle < 1_440L -> 0.90 + (idle - 720L) / 720.0 * 0.07
+                else -> 0.97
+            }
+        }
     }
 
     /**

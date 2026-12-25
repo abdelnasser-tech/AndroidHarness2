@@ -1519,6 +1519,25 @@ internal fun keepaliveAfterCancel(
  * verifies it against the recorded hashes; any mismatch stops instead
  * of billing a cold call.
  */
+/**
+ * Network policy for ping execution. Future background pings stay
+ * unmetered-only: each re-uploads the whole prefix, and metered
+ * data can cost more than the API saving. But unmetered-only also
+ * meant a due ping on 5G sat scheduled-and-overdue with 0 pings
+ * sent while the record said "due now". So a ping already due at
+ * enqueue time (foreground recovery) may use any connected
+ * network, and a future ping gets one metered fallback 30 minutes
+ * after its due time. Metered execution is therefore bounded to
+ * at most one ping per interval per chat, only after the cheap
+ * unmetered path had its chance, and only while the expected
+ * cold-miss saving still dwarfs one cached ping.
+ */
+internal fun keepalivePrimaryNetworkType(nextPingAt: Long, now: Long): NetworkType =
+    if (nextPingAt in 1..now) NetworkType.CONNECTED else NetworkType.UNMETERED
+
+internal fun keepaliveMeteredFallbackDelayMs(nextPingAt: Long, now: Long): Long? =
+    if (nextPingAt > now) (nextPingAt - now) + 30L * 60L * 1_000L else null
+
 class CacheKeepaliveManager(
     private val context: Context,
     private val container: AppContainer,
@@ -1778,6 +1797,12 @@ class CacheKeepaliveManager(
      * idle period and invisible if the user never returned. Numbers
      * and the bounded stop token only — no session id or free text.
      */
+    private fun cancelWork(sessionId: String) {
+        val wm = WorkManager.getInstance(context)
+        wm.cancelUniqueWork(workName(sessionId))
+        wm.cancelUniqueWork(workName(sessionId) + "-metered")
+    }
+
     private fun logStopTelemetry(record: KeepaliveRecord, reason: String, now: Long) {
         val lastTouch = maxOf(record.lastMainAt, record.lastPingAt)
         runCatching {
@@ -1813,7 +1838,7 @@ class CacheKeepaliveManager(
         if (sessionId == null) {
             prefixStore.deleteAll()
             WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
-            records.keys.forEach { WorkManager.getInstance(context).cancelUniqueWork(workName(it)) }
+            records.keys.forEach { cancelWork(it) }
             val updated = records.mapValues { (_, record) ->
                 if (record.state == "scheduled" || record.state == "pinging" || record.state == "queued") {
                     logStopTelemetry(record, reason, now)
@@ -1828,7 +1853,7 @@ class CacheKeepaliveManager(
             saveRecords(updated)
         } else {
             prefixStore.delete(sessionId)
-            WorkManager.getInstance(context).cancelUniqueWork(workName(sessionId))
+            cancelWork(sessionId)
             records[sessionId]?.let { record ->
                 // Always refresh the stop reason: a stale pre-update
                 // duplicate-item failure must not outlive a newer main turn.
@@ -2085,7 +2110,7 @@ class CacheKeepaliveManager(
                 records[sessionId] = next
                 changed = true
                 if (next.state == "queued") {
-                    WorkManager.getInstance(context).cancelUniqueWork(workName(sessionId))
+                    cancelWork(sessionId)
                 }
             }
         }
@@ -2110,7 +2135,7 @@ class CacheKeepaliveManager(
         config: ProviderConfig,
         inputTokens: Int,
     ) = synchronized(recordsLock) {
-        WorkManager.getInstance(context).cancelUniqueWork(workName(sessionId))
+        cancelWork(sessionId)
         // Same purge as stop(): an ineligible/gated chat keeps no
         // stored exact prefix on disk.
         prefixStore.delete(sessionId)
@@ -2343,25 +2368,34 @@ class CacheKeepaliveManager(
     }
 
     private fun enqueue(record: KeepaliveRecord, delayMs: Long) {
-        val request = OneTimeWorkRequestBuilder<CacheKeepaliveWorker>()
-            .setInitialDelay(delayMs.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
-            .setConstraints(
-                // Unmetered only: each ping re-uploads the entire
-                // prefix (>=100k tokens, plausibly several MB of
-                // JSON) every 25-30 minutes. That background volume
-                // must never land on metered mobile data; on a
-                // metered connection the ping simply waits (and the
-                // cache may evict, which the budget already prices).
-                Constraints.Builder().setRequiredNetworkType(NetworkType.UNMETERED).build(),
-            )
-            .setInputData(workDataOf("generation" to record.generation, "sessionId" to record.sessionId))
-            .addTag(WORK_NAME)
-            .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(
+        val now = System.currentTimeMillis()
+        fun request(network: NetworkType, delay: Long) =
+            OneTimeWorkRequestBuilder<CacheKeepaliveWorker>()
+                .setInitialDelay(delay.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
+                .setConstraints(
+                    Constraints.Builder().setRequiredNetworkType(network).build(),
+                )
+                .setInputData(workDataOf(
+                    "generation" to record.generation,
+                    "sessionId" to record.sessionId))
+                .addTag(WORK_NAME)
+                .build()
+        val wm = WorkManager.getInstance(context)
+        wm.enqueueUniqueWork(
             workName(record.sessionId),
             ExistingWorkPolicy.REPLACE,
-            request,
+            request(keepalivePrimaryNetworkType(record.nextPingAt, now), delayMs),
         )
+        val fallbackDelay = keepaliveMeteredFallbackDelayMs(record.nextPingAt, now)
+        if (fallbackDelay != null) {
+            wm.enqueueUniqueWork(
+                workName(record.sessionId) + "-metered",
+                ExistingWorkPolicy.REPLACE,
+                request(NetworkType.CONNECTED, fallbackDelay),
+            )
+        } else {
+            wm.cancelUniqueWork(workName(record.sessionId) + "-metered")
+        }
     }
 
     suspend fun ping(sessionId: String, generation: String) =
@@ -2371,6 +2405,11 @@ class CacheKeepaliveManager(
         var record = loadRecords()[sessionId] ?: return
         if (record.generation != generation) return
         if (record.state != "scheduled") return
+        // Duplicate-work guard: the metered fallback and the
+        // unmetered primary share a generation. Whichever fires
+        // first advances nextPingAt; the other must not ping again
+        // early. One minute of clock/worker grace.
+        if (record.nextPingAt > System.currentTimeMillis() + 60_000L) return
         // Deleted chat: never replay its prefix. cancel() also
         // purges the stored exact prefix and cancels the work.
         // (Deletion normally cancels first via onSessionsDeleted;
@@ -2985,7 +3024,7 @@ class CacheKeepaliveManager(
             promoteQueued()
             return
         }
-        WorkManager.getInstance(context).cancelUniqueWork(workName(sessionId))
+        cancelWork(sessionId)
         // A stop ends this idle period's coverage, so the stored
         // exact prefix goes with it: exact-prefix bytes must not
         // linger on disk after any stop (gate, provider change, new

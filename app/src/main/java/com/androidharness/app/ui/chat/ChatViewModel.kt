@@ -178,8 +178,6 @@ data class ChatUiState(
     val editDraft: MessageEditDraft? = null,
     /** True while the policy-append recovery choice (compact / switch model) is up. */
     val showPolicyAppendGate: Boolean = false,
-    /** Projected-cold cost warning awaiting compact / send-anyway / cancel. */
-    val costGuardWarning: TurnCostGuard.Warning? = null,
     val maxContextTokens: Int = 1_000_000,
     /** "providerId|model" to the window its server named when it rejected a request as too long. */
     val learnedContextLimits: Map<String, Int> = emptyMap(),
@@ -406,45 +404,15 @@ class ChatViewModel(
     /** Text of a run paused on the workspace-MCP approval dialog. */
     private var pendingRunText: String? = null
     private var pendingReplacement: ChatMessage? = null
+    private var pendingQueuedPromptId: String? = null
+    private var pendingQueuedImages: List<ImageRef>? = null
+    private var pendingRetryModel: com.androidharness.app.data.ModelShortcut? = null
+    private var pendingSearchDepth: com.androidharness.app.data.SearchDepth? = null
     private var pendingMcpWorkspace: com.androidharness.app.workspace.WorkspaceFs? = null
     private var pendingConfigFingerprint: String? = null
     private var startingRun = false
-    /** Run held by the turn cost guard until the user chooses. */
-    private var pendingCostRun: PendingCostRun? = null
-    /** Cold episodes the user already answered; never warn twice. */
+    /** Cold episodes already auto-decided; never decide twice. */
     private val ackedCostGuardKeys = mutableSetOf<String>()
-
-    private data class PendingCostRun(
-        val text: String,
-        val workspaceMcpGate: Boolean,
-        val replacement: ChatMessage?,
-        val retryModel: com.androidharness.app.data.ModelShortcut?,
-        val searchDepth: com.androidharness.app.data.SearchDepth?,
-    )
-
-    /** Send anyway: ack this cold episode so the resend does not re-warn. */
-    fun confirmCostGuardSend() {
-        val pending = pendingCostRun ?: return
-        pendingCostRun = null
-        _state.value.costGuardWarning?.let { ackedCostGuardKeys += it.ackKey }
-        _state.update { it.copy(costGuardWarning = null) }
-        startRun(pending.text, pending.workspaceMcpGate, replacement = pending.replacement,
-            retryModel = pending.retryModel, searchDepth = pending.searchDepth)
-    }
-
-    /** Compact first: ack, compact, and let the user resend the kept draft. */
-    fun compactFromCostGuard() {
-        pendingCostRun = null
-        _state.value.costGuardWarning?.let { ackedCostGuardKeys += it.ackKey }
-        _state.update { it.copy(costGuardWarning = null) }
-        compactForFoldAdoption()
-    }
-
-    /** Cancel: send nothing and ack nothing; the next attempt warns again. */
-    fun dismissCostGuard() {
-        pendingCostRun = null
-        _state.update { it.copy(costGuardWarning = null) }
-    }
 
     /**
      * User answered the workspace tools dialog: ticked items are allowed, the rest
@@ -455,8 +423,16 @@ class ChatViewModel(
         val asked = _state.value.pendingWorkspaceMcp.orEmpty().map { it.item.key }.toSet()
         val text = pendingRunText
         val replacement = pendingReplacement
+        val queuedPromptId = pendingQueuedPromptId
+        val queuedImages = pendingQueuedImages
+        val retryModel = pendingRetryModel
+        val searchDepth = pendingSearchDepth
         pendingReplacement = null
         pendingRunText = null
+        pendingQueuedPromptId = null
+        pendingQueuedImages = null
+        pendingRetryModel = null
+        pendingSearchDepth = null
         _state.update { it.copy(pendingWorkspaceMcp = null) }
         viewModelScope.launch {
             val approved = runCatching {
@@ -476,7 +452,10 @@ class ChatViewModel(
             }
             pendingMcpWorkspace = null
             if (approved.isFailure) _state.update { it.copy(error = approved.exceptionOrNull()?.message) }
-            else if (text != null) startRun(text, workspaceMcpGate = false, replacement = replacement)
+            else if (text != null) startRun(
+                text, workspaceMcpGate = false, queuedPromptId = queuedPromptId,
+                replacement = replacement, retryModel = retryModel,
+                searchDepth = searchDepth, queuedImages = queuedImages)
         }
     }
 
@@ -484,11 +463,22 @@ class ChatViewModel(
     fun denyWorkspaceMcp() {
         val text = pendingRunText
         val replacement = pendingReplacement
+        val queuedPromptId = pendingQueuedPromptId
+        val queuedImages = pendingQueuedImages
+        val retryModel = pendingRetryModel
+        val searchDepth = pendingSearchDepth
         pendingMcpWorkspace = null
         pendingReplacement = null
         pendingRunText = null
+        pendingQueuedPromptId = null
+        pendingQueuedImages = null
+        pendingRetryModel = null
+        pendingSearchDepth = null
         _state.update { it.copy(pendingWorkspaceMcp = null) }
-        if (text != null) startRun(text, workspaceMcpGate = false, replacement = replacement)
+        if (text != null) startRun(
+            text, workspaceMcpGate = false, queuedPromptId = queuedPromptId,
+            replacement = replacement, retryModel = retryModel,
+            searchDepth = searchDepth, queuedImages = queuedImages)
     }
 
     /**
@@ -2212,10 +2202,15 @@ class ChatViewModel(
             return false
         }
         // Turn cost guard: a projected-cold request whose input bill
-        // alone clears the threshold warns before the draft or
-        // attachments are consumed, offering compact first. Queued
-        // sends were already approved by the user and never warn.
-        if (queuedPromptId == null) {
+        // alone clears the threshold is auto-decided before the
+        // draft or attachments are consumed. No prompt: SEND falls
+        // through, COMPACT folds first and then automatically
+        // resends this exact run (text, replacement, retry model,
+        // search depth, queued id/images, and still-pending
+        // attachments all preserved). The episode is acked before
+        // acting so the resend cannot loop. If compaction fails,
+        // history was kept and the original send proceeds once.
+        run {
             val warning = TurnCostGuard.evaluate(
                 sessionId = targetSession,
                 rows = s0.turnCacheUsage.values.flatten(),
@@ -2228,12 +2223,29 @@ class ChatViewModel(
                 providerName = provider.name,
                 historyTokens = s0.estimate?.messagesTokens,
                 providerId = provider.id,
+                fixedTokens = s0.estimate?.let {
+                    it.systemTokens + it.toolsTokens + it.metaTokens
+                },
             )
             if (warning != null) {
-                pendingCostRun = PendingCostRun(
-                    text, workspaceMcpGate, replacement, retryModel, searchDepth)
-                _state.update { it.copy(costGuardWarning = warning) }
-                return false
+                ackedCostGuardKeys += warning.ackKey
+                if (warning.action == TurnCostGuard.Action.COMPACT &&
+                    targetSession != null) {
+                    compactionJob = viewModelScope.launch {
+                        forceCompact()
+                        if (sessionId == targetSession) {
+                            startRun(
+                                text, workspaceMcpGate,
+                                queuedPromptId = queuedPromptId,
+                                replacement = replacement,
+                                retryModel = retryModel,
+                                searchDepth = searchDepth,
+                                queuedImages = queuedImages,
+                            )
+                        }
+                    }
+                    return true
+                }
             }
         }
         // Reject a removed pinned Harness model before consuming the draft or attachments.
@@ -2300,6 +2312,10 @@ class ChatViewModel(
                     if (unapproved.isNotEmpty()) {
                         pendingRunText = payload
                         pendingReplacement = replacement
+                        pendingQueuedPromptId = queuedPromptId
+                        pendingQueuedImages = imageRefs
+                        pendingRetryModel = retryModel
+                        pendingSearchDepth = searchDepth
                         pendingMcpWorkspace = runWorkspace
                         _state.update { it.copy(pendingWorkspaceMcp = unapproved) }
                         return@launch
@@ -3092,14 +3108,14 @@ class ChatViewModel(
         }
     }
 
-    private suspend fun forceCompact() {
-        val sid = sessionId ?: return
+    private suspend fun forceCompact(): Boolean {
+        val sid = sessionId ?: return false
         val current = _state.value
         if (!current.modelSelectionReady || current.modelSelectionBusy || current.modelSelectionError != null) {
             _state.update { it.copy(error = current.modelSelectionError ?: "Choose a model before compacting this chat.") }
-            return
+            return false
         }
-        val provider = current.activeProvider?.let { it.copy(model = current.effectiveModel ?: it.model) } ?: return
+        val provider = current.activeProvider?.let { it.copy(model = current.effectiveModel ?: it.model) } ?: return false
         _state.update { it.copy(busy = true, error = null, compactionNote = "Preparing chat summary…") }
         var keepalive = false
         var committed = false
@@ -3127,7 +3143,7 @@ class ChatViewModel(
                     current.taskControl.reason, memoryProvider.id, restrictedId)) {
                 _state.update { it.copy(error =
                     c.appContext.getString(R.string.chat_policy_user_blocked_hint)) }
-                return
+                return false
             }
             c.runManager.acquireKeepalive()
             keepalive = true
@@ -3362,6 +3378,7 @@ class ChatViewModel(
             if (sessionId == sid) _state.update { it.copy(busy = false, compactionNote = null) }
             if (keepalive) c.runManager.releaseKeepalive()
         }
+        return committed
     }
 
     fun setPermissionMode(mode: PermissionMode) {

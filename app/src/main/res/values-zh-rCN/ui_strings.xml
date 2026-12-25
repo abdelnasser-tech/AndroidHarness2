@@ -1877,12 +1877,4 @@
     <string name="ui_loop_breaker_fix_generic">"重试前请更改工具、参数或状态。"</string>
     <string name="ui_huge_context_cold_warning">"庞大上下文（%1$s 个 token）：一次冷缓存未命中会全部按未缓存重计。压缩可将下一个请求限制在约 160K；重启或长时间闲置前值得执行。"</string>
     <string name="ui_huge_context_cold_warning_cost">"庞大上下文（%1$s 个 token）：一次冷缓存未命中会将全部未缓存地重新计费，约 %2$s。压缩可将下一个请求限制在约 160K；重启或长时间空闲前值得先做。"</string>
-    <string name="ui_cost_guard_title">这一轮可能冷启动发送</string>
-    <string name="ui_cost_guard_body">约 %1$s 个输入 token 将按未缓存计费：冷启动估计 %2$s，缓存温热时估计 %3$s。先压缩可缩小前缀，再支付全额。</string>
-    <string name="ui_cost_guard_reason_first">尚无请求为此对话的缓存预热。</string>
-    <string name="ui_cost_guard_reason_model">自上次请求后模型已变更，温热缓存属于先前的模型。</string>
-    <string name="ui_cost_guard_reason_provider">自上次请求以来提供商已变更，因此热缓存属于之前的提供商，即使模型名称相同。</string>
-    <string name="ui_cost_guard_reason_idle">已 %1$s 分钟无任何请求为缓存预热，可能已过期。</string>
-    <string name="ui_cost_guard_compact_first">先压缩</string>
-    <string name="ui_cost_guard_send_anyway">仍要发送</string>
 </resources>

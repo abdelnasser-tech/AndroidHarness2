@@ -871,7 +871,12 @@ class CacheKeepaliveTest {
         assertTrue(keepalive.contains("container.sessions.session(sessionId) == null"))
         assertTrue(keepalive.contains("cancel(\"session deleted\", sessionId)"))
         assertTrue(keepalive.contains("NetworkType.UNMETERED"))
-        assertFalse(keepalive.contains("NetworkType.CONNECTED"))
+        // Due/overdue pings may use connected network; future
+        // background pings stay unmetered with a +30m metered
+        // fallback, so 5G cannot strand a due ping at 0 sent.
+        assertTrue(keepalive.contains("keepalivePrimaryNetworkType"))
+        assertTrue(keepalive.contains("keepaliveMeteredFallbackDelayMs"))
+        assertTrue(keepalive.contains("NetworkType.CONNECTED"))
         assertTrue(keepalive.contains("private val recordsLock = Any()"))
         // Every composite load-modify-save runs under the one lock.
         assertTrue(
@@ -1564,5 +1569,19 @@ class CacheKeepaliveTest {
         // Unreported split reserves full input for the spend cap.
         assertEquals(0.028,
             CacheKeepalivePolicy.pingCostUsd(prices, 400_000, 0, 0), 1e-12)
+    }
+
+    @Test
+    fun `due ping uses connected future ping unmetered with metered fallback`() {
+        val now = 1_700_000_000_000L
+        assertEquals(androidx.work.NetworkType.CONNECTED,
+            keepalivePrimaryNetworkType(now - 1, now))
+        assertEquals(androidx.work.NetworkType.CONNECTED,
+            keepalivePrimaryNetworkType(now, now))
+        assertEquals(androidx.work.NetworkType.UNMETERED,
+            keepalivePrimaryNetworkType(now + 60_000L, now))
+        assertEquals(null, keepaliveMeteredFallbackDelayMs(now - 1, now))
+        assertEquals(31L * 60L * 1_000L,
+            keepaliveMeteredFallbackDelayMs(now + 60_000L, now))
     }
 }

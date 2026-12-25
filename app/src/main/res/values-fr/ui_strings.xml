@@ -1885,12 +1885,4 @@
     <string name="ui_loop_breaker_fix_generic">"Changez l'outil, les arguments ou l'état avant de réessayer."</string>
     <string name="ui_huge_context_cold_warning">"Contexte énorme (%1$s jetons) : un échec de cache à froid refacture tout sans cache. Compacter limite la requête suivante à ~160K ; utile avant un redémarrage ou une longue pause."</string>
     <string name="ui_huge_context_cold_warning_cost">"Contexte énorme (%1$s tokens) : un échec de cache à froid refacture tout sans cache, environ %2$s. Le compactage plafonne la requête suivante vers 160K ; utile avant un redémarrage ou une longue inactivité."</string>
-    <string name="ui_cost_guard_title">Ce tour risque de partir à froid</string>
-    <string name="ui_cost_guard_body">Environ %1$s tokens d\'entrée seraient facturés sans cache : est. %2$s à froid, contre %3$s cache chaud. Compacter d\'abord réduit le préfixe avant de payer plein tarif.</string>
-    <string name="ui_cost_guard_reason_first">Aucune requête n\'a encore chauffé le cache de cette discussion.</string>
-    <string name="ui_cost_guard_reason_model">Le modèle a changé depuis la dernière requête, le cache chaud appartient au modèle précédent.</string>
-    <string name="ui_cost_guard_reason_provider">Le fournisseur a changé depuis la dernière requête, le cache chaud appartient donc au fournisseur précédent, même sous le même nom de modèle.</string>
-    <string name="ui_cost_guard_reason_idle">Rien n\'a chauffé le cache depuis %1$s minutes, il a probablement expiré.</string>
-    <string name="ui_cost_guard_compact_first">Compacter d\'abord</string>
-    <string name="ui_cost_guard_send_anyway">Envoyer quand même</string>
 </resources>

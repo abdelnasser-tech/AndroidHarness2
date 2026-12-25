@@ -1887,12 +1887,4 @@
     <string name="ui_loop_breaker_fix_generic">"Измените инструмент, аргументы или состояние перед повтором."</string>
     <string name="ui_huge_context_cold_warning">"Огромный контекст (%1$s токенов): один холодный промах кэша перевыставит всё без кэша. Сжатие ограничивает следующий запрос ~160K; стоит перед перезапуском или долгим простоем."</string>
     <string name="ui_huge_context_cold_warning_cost">"Огромный контекст (%1$s токенов): один холодный промах кэша перевыставляет всё без кэша, около %2$s. Сжатие ограничивает следующий запрос примерно 160K; стоит сделать перед перезапуском или долгим простоем."</string>
-    <string name="ui_cost_guard_title">Этот ход может уйти холодным</string>
-    <string name="ui_cost_guard_body">Около %1$s входных токенов оплатятся без кэша: оценка %2$s холодно против %3$s при тёплом кэше. Сжатие сначала уменьшает префикс до полной оплаты.</string>
-    <string name="ui_cost_guard_reason_first">Ни один запрос ещё не прогрел кэш этого чата.</string>
-    <string name="ui_cost_guard_reason_model">Модель изменилась с прошлого запроса, тёплый кэш принадлежит предыдущей модели.</string>
-    <string name="ui_cost_guard_reason_provider">Провайдер изменился с прошлого запроса, поэтому тёплый кэш принадлежит предыдущему провайдеру, даже при том же имени модели.</string>
-    <string name="ui_cost_guard_reason_idle">Ничто не прогревало кэш %1$s минут, он, вероятно, истёк.</string>
-    <string name="ui_cost_guard_compact_first">Сначала сжать</string>
-    <string name="ui_cost_guard_send_anyway">Всё равно отправить</string>
 </resources>

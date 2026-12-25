@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1-97 (versionCode 137)
+
+- Cold cache: the "This turn may go out cold" dialog is gone. A projected-cold send is auto-decided by expected cost over a 12-turn horizon, pricing sending now plus warm carry against compaction honestly: summary request replaying the prefix at the same cold probability, summary output, cold post-fold prefix, and warm carry of the shrunken prefix. Idle cold probability is a rising hazard, identity changes are certain cold, and a fold must win by at least $0.005 and 5% before context is destroyed. Ember 288,521 tokens after 560 idle minutes auto-sends because compacting costs more; expensive large histories auto-compact and automatically resend the exact run with attachments preserved. Meta reasoning summary Detailed is unchanged.
+- Cache keepalive execution: future background pings stay unmetered-only, but a ping already due at enqueue time may use any connected network and a future ping gets one metered fallback 30 minutes after due time, so 5G/metered Wi-Fi cannot strand scheduled chats overdue with 0 pings sent. Duplicate primary/fallback work is due-guarded so only one ping bills per interval.
+
 ## 4.1-96 (versionCode 136)
 
 - Cache: healthy restart append rows at 96.95% and 98.79% are no longer labeled restart/provider switch problems. Restart suppression now uses the same bounded append-growth proof as the history kind (within 32 messages of the tail at a 90%+ hit, or 98%+ with at most 2% uncached), instead of the stricter 16-message tail bound alone. Low hit, shrinking count, deep material divergence, and system/tools/routing changes beside it still flag.

@@ -1883,12 +1883,4 @@
     <string name="ui_loop_breaker_fix_generic">"پیش از تلاش دوباره ابزار، آرگومان‌ها یا وضعیت را تغییر دهید."</string>
     <string name="ui_huge_context_cold_warning">"زمینه عظیم (%1$s توکن): یک از دست رفتن کش سرد همه را بدون کش دوباره صورتحساب می‌کند. فشرده‌سازی درخواست بعدی را نزدیک 160K محدود می‌کند؛ پیش از راه‌اندازی مجدد یا بیکاری طولانی ارزش دارد."</string>
     <string name="ui_huge_context_cold_warning_cost">"زمینهٔ عظیم (%1$s توکن): یک از دست رفتن سرد حافظهٔ نهان همه را بدون حافظه دوباره صورتحساب می‌کند، حدود %2$s. فشرده‌سازی درخواست بعدی را نزدیک 160K نگه می‌دارد؛ پیش از راه‌اندازی مجدد یا بیکاری طولانی ارزش دارد."</string>
-    <string name="ui_cost_guard_title">این نوبت ممکن است سرد ارسال شود</string>
-    <string name="ui_cost_guard_body">حدود %1$s توکن ورودی بدون کش صورتحساب می‌شود: تخمین %2$s سرد در برابر %3$s با کش گرم. فشرده‌سازی ابتدا پیشوند را پیش از پرداخت قیمت کامل کوچک می‌کند.</string>
-    <string name="ui_cost_guard_reason_first">هنوز هیچ درخواستی کش این گفتگو را گرم نکرده است.</string>
-    <string name="ui_cost_guard_reason_model">مدل از آخرین درخواست تغییر کرده، پس کش گرم متعلق به مدل قبلی است.</string>
-    <string name="ui_cost_guard_reason_provider">ارائه‌دهنده از آخرین درخواست تغییر کرده است، پس حافظهٔ نهان گرم متعلق به ارائه‌دهندهٔ قبلی است، حتی با نام مدل یکسان.</string>
-    <string name="ui_cost_guard_reason_idle">%1$s دقیقه است چیزی کش را گرم نکرده، احتمالاً منقضی شده است.</string>
-    <string name="ui_cost_guard_compact_first">ابتدا فشرده‌سازی</string>
-    <string name="ui_cost_guard_send_anyway">به هر حال ارسال کن</string>
 </resources>

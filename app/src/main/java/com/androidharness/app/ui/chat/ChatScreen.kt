@@ -1088,54 +1088,6 @@ private fun ChatScreenContent(
         )
     }
 
-    // Turn cost guard: projected-cold input bill clears the threshold;
-    // offer compact first instead of paying full price for the prefix.
-    state.costGuardWarning?.let { warning ->
-        fun money(cost: Double) = String.format(java.util.Locale.US, "$%.4f", cost)
-        val reasonText = when (warning.reason) {
-            TurnCostGuard.Reason.NO_PRIOR_REQUEST ->
-                uiContext.getString(R.string.ui_cost_guard_reason_first)
-            TurnCostGuard.Reason.MODEL_CHANGED ->
-                uiContext.getString(R.string.ui_cost_guard_reason_model)
-            TurnCostGuard.Reason.PROVIDER_CHANGED ->
-                uiContext.getString(R.string.ui_cost_guard_reason_provider)
-            TurnCostGuard.Reason.LONG_IDLE -> uiContext.getString(
-                R.string.ui_cost_guard_reason_idle,
-                (warning.idleMinutes ?: 0L).toString())
-        }
-        AlertDialog(
-            onDismissRequest = viewModel::dismissCostGuard,
-            title = { Text(uiContext.getString(R.string.ui_cost_guard_title)) },
-            text = {
-                Column {
-                    Text(uiContext.getString(
-                        R.string.ui_cost_guard_body,
-                        java.text.NumberFormat.getIntegerInstance()
-                            .format(warning.projectedTokens),
-                        money(warning.coldCostUsd),
-                        money(warning.warmCostUsd),
-                    ))
-                    Text(reasonText)
-                }
-            },
-            confirmButton = {
-                Button(onClick = viewModel::compactFromCostGuard) {
-                    Text(uiContext.getString(R.string.ui_cost_guard_compact_first))
-                }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = viewModel::confirmCostGuardSend) {
-                        Text(uiContext.getString(R.string.ui_cost_guard_send_anyway))
-                    }
-                    TextButton(onClick = viewModel::dismissCostGuard) {
-                        Text(uiContext.getString(R.string.settings_action_cancel))
-                    }
-                }
-            },
-        )
-    }
-
     // Message-actions dialog for YOUR messages (ellipsis under the bubble;
     // long-press on the bubble text itself selects text).
     actionsMessage?.let { msg ->

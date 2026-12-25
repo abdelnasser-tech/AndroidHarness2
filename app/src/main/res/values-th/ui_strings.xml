@@ -1881,12 +1881,4 @@
     <string name="ui_loop_breaker_fix_generic">"เปลี่ยนเครื่องมือ อาร์กิวเมนต์ หรือสถานะก่อนลองอีกครั้ง"</string>
     <string name="ui_huge_context_cold_warning">"บริบทขนาดใหญ่ (%1$s โทเคน): แคชเย็นพลาดครั้งเดียวจะคิดเงินทั้งหมดโดยไม่มีแคช การบีบอัดจำกัดคำขอถัดไปไว้ ~160K คุ้มค่าก่อนรีสตาร์ทหรือพักนาน"</string>
     <string name="ui_huge_context_cold_warning_cost">"บริบทขนาดใหญ่ (%1$s โทเคน): แคชเย็นพลาดครั้งเดียวจะคิดเงินทั้งหมดใหม่โดยไม่มีแคช ประมาณ %2$s การบีบอัดจะจำกัดคำขอถัดไปไว้ราว 160K คุ้มค่าก่อนรีสตาร์ทหรือว่างนาน"</string>
-    <string name="ui_cost_guard_title">เทิร์นนี้อาจส่งแบบเย็น</string>
-    <string name="ui_cost_guard_body">โทเค็นอินพุตประมาณ %1$s จะถูกคิดเงินโดยไม่มีแคช: ประเมินเย็น %2$s เทียบกับ %3$s หากแคชอุ่น การบีบอัดก่อนช่วยลดส่วนนำก่อนจ่ายราคาเต็ม</string>
-    <string name="ui_cost_guard_reason_first">ยังไม่มีคำขอใดอุ่นแคชของแชทนี้</string>
-    <string name="ui_cost_guard_reason_model">โมเดลเปลี่ยนตั้งแต่คำขอล่าสุด แคชอุ่นเป็นของโมเดลก่อนหน้า</string>
-    <string name="ui_cost_guard_reason_provider">ผู้ให้บริการเปลี่ยนไปตั้งแต่คำขอครั้งล่าสุด แคชที่อุ่นอยู่จึงเป็นของผู้ให้บริการรายก่อน แม้ชื่อโมเดลจะเหมือนกัน</string>
-    <string name="ui_cost_guard_reason_idle">ไม่มีสิ่งใดอุ่นแคชมา %1$s นาที น่าจะหมดอายุแล้ว</string>
-    <string name="ui_cost_guard_compact_first">บีบอัดก่อน</string>
-    <string name="ui_cost_guard_send_anyway">ส่งเลย</string>
 </resources>
