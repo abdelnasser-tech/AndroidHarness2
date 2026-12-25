@@ -47,6 +47,11 @@ data class NotificationSnapshot(
 
     /** Whitelisted one-line summary for the copied/shared report. */
     val reportSummary: String get() = "${diagnostic.name} " +
+        "appAllowed=$appAllowed channelImportance=${channelImportance ?: "missing"} " +
+        "userSetImportance=$userSetImportance runningVisible=$runningVisible " +
+        "serviceRunning=$serviceRunning shadeHeal=${com.androidharness.app.RuntimeNotifier.shadeHeal.value.let {
+            "attempts=${it.attempts} result=${it.lastResult} startError=${it.lastStartError ?: "none"}"
+        }} " +
         "batteryOptimizationExempt=${batteryOptimizationExempt ?: "unknown"} " +
         "backgroundRestricted=${backgroundRestricted ?: "unknown"}"
 
@@ -61,6 +66,9 @@ data class NotificationSnapshot(
                 if (userSetImportance) " (user-set)" else "")
             appendLine("Running notification (9101) in Android active list: ${yesNo(runningVisible)}")
             appendLine("Foreground service running: ${yesNo(serviceRunning)}")
+            val heal = com.androidharness.app.RuntimeNotifier.shadeHeal.value
+            appendLine("Shade heal: attempts=${heal.attempts}, last result: ${heal.lastResult}")
+            heal.lastStartError?.let { appendLine("Last foreground-service start error: $it") }
         }
         appendLine("Battery optimization: " + when (batteryOptimizationExempt) {
             true -> "exempt"

@@ -109,4 +109,28 @@ class RunningNotificationTest {
         assertTrue(acquire.contains("runInBackground"))
         assertFalse(acquire.contains("canHoldWakeLock"))
     }
+
+    @Test
+    fun `shade heal decision is bounded and never targets user blocks`() {
+        // Active, absent, allowed, LOW channel: heal.
+        assertTrue(shouldHealShade(true, false, true, 2, 0, 0, 100_000))
+        // Visible, inactive, app blocked, channel blocked/missing: no heal.
+        assertFalse(shouldHealShade(true, true, true, 2, 0, 0, 100_000))
+        assertFalse(shouldHealShade(false, false, true, 2, 0, 0, 100_000))
+        assertFalse(shouldHealShade(true, false, false, 2, 0, 0, 100_000))
+        assertFalse(shouldHealShade(true, false, true, 0, 0, 0, 100_000))
+        assertFalse(shouldHealShade(true, false, true, null, 0, 0, 100_000))
+        // Bounded attempts and spacing.
+        assertFalse(shouldHealShade(true, false, true, 2, 3, 0, 100_000))
+        assertFalse(shouldHealShade(true, false, true, 2, 1, 90_000, 100_000))
+        assertTrue(shouldHealShade(true, false, true, 2, 1, 30_000, 100_000))
+    }
+
+    @Test
+    fun `heal reposts same OG id and app never snoozes its own notification`() {
+        assertTrue(source.contains("nm.cancel(NOTIFICATION_ID)"))
+        assertTrue(source.contains("shouldHealShade("))
+        assertFalse(source.lowercase().contains("snooze"))
+        assertFalse(source.contains("deleteNotificationChannel"))
+    }
 }

@@ -113,7 +113,57 @@ object RuntimeNotifier {
     fun notifyResult(result: RunResultNotification) {
         _results.tryEmit(result)
     }
+
+    /**
+     * Shade-visibility self-heal state for the OG 9101 notification.
+     * A snoozed 9101 (system/user snooze, never set by this app)
+     * stays out of the shade while the service runs; reposting the
+     * same id is treated as an update to the snoozed record. The
+     * watchdog cancels and reposts the same OG id/channel to clear
+     * that record, bounded per active period, and records the
+     * outcome here for diagnostics instead of failing silently.
+     */
+    data class ShadeHeal(
+        val attempts: Int = 0,
+        val lastAttemptAtMs: Long = 0,
+        val lastResult: String = "not attempted",
+        val lastStartError: String? = null,
+    )
+
+    private val _shadeHeal = MutableStateFlow(ShadeHeal())
+    val shadeHeal: StateFlow<ShadeHeal> = _shadeHeal
+
+    fun recordShadeHeal(attempts: Int, atMs: Long, result: String) {
+        _shadeHeal.value = _shadeHeal.value.copy(
+            attempts = attempts, lastAttemptAtMs = atMs, lastResult = result)
+    }
+
+    fun recordStartError(error: String?) {
+        _shadeHeal.value = _shadeHeal.value.copy(lastStartError = error)
+    }
 }
+
+/**
+ * Pure heal decision: active run, 9101 absent from Android's active
+ * list, notifications allowed, channel not blocked, attempts and
+ * spacing bounded. Blocked app/channel states are diagnostics, not
+ * heal targets; cancelling cannot fix a user block.
+ */
+internal fun shouldHealShade(
+    active: Boolean,
+    runningVisible: Boolean,
+    appAllowed: Boolean,
+    channelImportance: Int?,
+    attemptsThisActivePeriod: Int,
+    lastAttemptAtMs: Long,
+    nowMs: Long,
+): Boolean =
+    active && !runningVisible && appAllowed &&
+        channelImportance != null &&
+        channelImportance != android.app.NotificationManager.IMPORTANCE_NONE &&
+        attemptsThisActivePeriod < 3 &&
+        (lastAttemptAtMs == 0L || nowMs - lastAttemptAtMs >= 60_000)
+
 
 /**
  * Live Update chips have room for a glance, not a sentence. Known run states
@@ -409,6 +459,59 @@ class AgentService : Service() {
                         startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
                     }.onFailure { logCollectorFailure("activity notification", it) }
                 }
+            }
+        }
+        scope.launch {
+            var attemptsThisActivePeriod = 0
+            var wasActive = false
+            while (true) {
+                kotlinx.coroutines.delay(15_000)
+                val active = RuntimeNotifier.active.value
+                if (active && !wasActive) attemptsThisActivePeriod = 0
+                wasActive = active
+                if (!active) continue
+                runCatching {
+                    val nm = getSystemService(NotificationManager::class.java) ?: return@runCatching
+                    val visible = nm.activeNotifications.any {
+                        it.id == NOTIFICATION_ID && it.packageName == packageName
+                    }
+                    if (visible) {
+                        if (RuntimeNotifier.shadeHeal.value.lastResult != "visible") {
+                            RuntimeNotifier.recordShadeHeal(
+                                attemptsThisActivePeriod, System.currentTimeMillis(), "visible")
+                        }
+                        return@runCatching
+                    }
+                    val channel = nm.getNotificationChannel(CHANNEL_ID)
+                    val now = System.currentTimeMillis()
+                    if (shouldHealShade(
+                            active = true,
+                            runningVisible = false,
+                            appAllowed = androidx.core.app.NotificationManagerCompat
+                                .from(this@AgentService).areNotificationsEnabled(),
+                            channelImportance = channel?.importance,
+                            attemptsThisActivePeriod = attemptsThisActivePeriod,
+                            lastAttemptAtMs = RuntimeNotifier.shadeHeal.value.lastAttemptAtMs,
+                            nowMs = now,
+                        )) {
+                        attemptsThisActivePeriod++
+                        // Clear a snoozed record for the same OG id,
+                        // then repost the identical OG notification as
+                        // the foreground notice. Same channel, same id,
+                        // same form; never snooze, rotate, or regroup.
+                        nm.cancel(NOTIFICATION_ID)
+                        startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
+                        RuntimeNotifier.recordShadeHeal(
+                            attemptsThisActivePeriod, now, "cancel+repost attempted")
+                        android.util.Log.i("AgentService",
+                            "9101 absent from shade while active; cancel+repost heal " +
+                                "attempt $attemptsThisActivePeriod")
+                    } else if (attemptsThisActivePeriod >= 3) {
+                        RuntimeNotifier.recordShadeHeal(
+                            attemptsThisActivePeriod, now,
+                            "still absent after heal; likely snoozed or blocked, see diagnostics")
+                    }
+                }.onFailure { logCollectorFailure("shade heal watchdog", it) }
             }
         }
         scope.launch {
@@ -813,18 +916,30 @@ class AgentService : Service() {
 
         fun startPersistent(context: Context) {
             if ((context.applicationContext as? HarnessApp)?.container?.runtimePolicy?.state?.value?.runInBackground != true) return
-            ContextCompat.startForegroundService(
-                context,
-                Intent(context, AgentService::class.java).setAction(ACTION_START),
-            )
+            runCatching {
+                ContextCompat.startForegroundService(
+                    context,
+                    Intent(context, AgentService::class.java).setAction(ACTION_START),
+                )
+            }.onSuccess { RuntimeNotifier.recordStartError(null) }
+                .onFailure {
+                    RuntimeNotifier.recordStartError(it.message ?: it.javaClass.simpleName)
+                    android.util.Log.e("AgentService", "foreground start failed", it)
+                }
         }
 
         fun acquireKeepalive(context: Context) {
             if ((context.applicationContext as? HarnessApp)?.container?.runtimePolicy?.state?.value?.runInBackground != true) return
-            ContextCompat.startForegroundService(
-                context,
-                Intent(context, AgentService::class.java).setAction(ACTION_ACQUIRE_WAKELOCK),
-            )
+            runCatching {
+                ContextCompat.startForegroundService(
+                    context,
+                    Intent(context, AgentService::class.java).setAction(ACTION_ACQUIRE_WAKELOCK),
+                )
+            }.onSuccess { RuntimeNotifier.recordStartError(null) }
+                .onFailure {
+                    RuntimeNotifier.recordStartError(it.message ?: it.javaClass.simpleName)
+                    android.util.Log.e("AgentService", "foreground start failed", it)
+                }
         }
 
         fun releaseKeepalive(context: Context) {
