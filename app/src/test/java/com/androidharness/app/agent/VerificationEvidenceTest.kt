@@ -73,4 +73,12 @@ class VerificationEvidenceTest {
         assertTrue(VerificationEvidence.collect(
             toolExchange("read_file", "missing", true, "b")).isEmpty())
     }
+
+    @Test fun `cleanup verified 33 of 33 clears false recheck exact regression`() {
+        val messages = exchange("rm -rf build/tmp", "exit code: 1", true, "a") +
+            exchange("python3 cleanup.py --verify", "exit code: 0\ncleanup verified 33/33", false, "b")
+        val checks = VerificationEvidence.collect(messages)
+        assertTrue(checks.none { it.status == CheckStatus.NOT_RUN })
+        assertTrue(checks.any { it.status == CheckStatus.PASSED })
+    }
 }

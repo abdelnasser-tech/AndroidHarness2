@@ -48,6 +48,22 @@ internal object VerificationEvidence {
                     checkCommand.containsMatchIn(clean) && checkTask.containsMatchIn(clean)
             }
             if (!isCheck) {
+                // Cleanup/verification evidence in output counts even
+                // when the command shape is not a known test runner:
+                // device case failed shell, then cleanup verified
+                // 33/33 exit 0, yet recheck was falsely owed.
+                val fraction = Regex("(\\d+)\\s*/\\s*(\\d+)").find(message.text)
+                val verifiedFraction = fraction != null &&
+                    fraction.groupValues[1] == fraction.groupValues[2] &&
+                    fraction.groupValues[1].toIntOrNull()?.let { it > 0 } == true &&
+                    Regex("verified|passed|clean|ok", RegexOption.IGNORE_CASE)
+                        .containsMatchIn(message.text)
+                if (!message.isError && verifiedFraction) {
+                    pendingFailure = null
+                    checks.entries.removeAll { it.value.status == CheckStatus.FAILED }
+                    checks[command] = VerificationCheck(command, CheckStatus.PASSED)
+                    continue
+                }
                 // Read-only inspection after a pass does not stale it
                 // and its failure does not owe a verification recheck.
                 if (!readOnlyShell.containsMatchIn(command)) {

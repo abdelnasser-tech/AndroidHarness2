@@ -155,7 +155,7 @@ internal fun shellExitNoMatchInformational(
 
 private val strongChainFailure = Regex(
     """Traceback \(most recent call last\)|\b[A-Z][A-Za-z0-9_]*(?:Error|Exception)\b|""" +
-        """No such file or directory|command not found|cannot open|Permission denied|bad interpreter|""" +
+        """No such file or directory|command not found|cannot open|Permission denied|bad interpreter|NullPointerException|￼|""" +
         """Segmentation fault|core dumped|\bFATAL\b|\bpanic:""")
 private val weakChainFailure = Regex(
     """\berror\b|\bfailed\b|\bfailure\b|not found|No such|invalid|denied""",

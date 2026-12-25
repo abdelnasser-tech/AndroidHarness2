@@ -389,7 +389,8 @@ internal fun MessageComposer(
         // ComposerValueSync tells stale, echo, and external apart.
         if (sync.onCallerValue(value)) fieldValue = value
     }
-    val onFieldValueChange: (TextFieldValue) -> Unit = { next ->
+    val onFieldValueChange: (TextFieldValue) -> Unit = { rawNext ->
+        val next = sanitizeComposerValue(rawNext)
         // The local value always takes the field's value verbatim, composing
         // region included, so the legacy field and the IME agree on the
         // buffer. Composition-only changes stay with the IME; the caller
@@ -2258,6 +2259,26 @@ internal fun android.content.Context.findActivity(): Activity? {
 }
 
 /** True when an expanded-editor value carries a text or selection change. */
+/**
+ * Strip object-replacement and interlinear annotation chars
+ * (U+FFFC etc.) that keyboards/paste inject for embedded objects.
+ * Left in, they reach providers/tools and can NPE downstream,
+ * masked by a later chain stage exiting 0. Selection is remapped.
+ */
+internal fun sanitizeComposerValue(value: TextFieldValue): TextFieldValue {
+    if (value.text.none { it in '\uFFFC'..'\uFFFD' || it == '\uFEFF' }) return value
+    fun clean(text: String) = text.filterNot {
+        it in '\uFFFC'..'\uFFFD' || it == '\uFEFF'
+    }
+    val start = clean(value.text.take(value.selection.start)).length
+    val end = clean(value.text.take(value.selection.end)).length
+    return value.copy(
+        text = clean(value.text),
+        selection = androidx.compose.ui.text.TextRange(start, end),
+        composition = null,
+    )
+}
+
 internal fun editorValueChanged(previous: TextFieldValue, next: TextFieldValue): Boolean =
     previous.text != next.text || previous.selection != next.selection
 

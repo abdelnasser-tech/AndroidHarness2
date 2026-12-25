@@ -1924,7 +1924,11 @@ private fun ChatScreenContent(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(if (floatingGlass) PaddingValues(bottom = padding.calculateBottomPadding()) else padding)
-                // The keyboard height already covers the navigation bar, so imePadding below must not add it again (#127).
+                // One IME inset owner: imePadding on the chat column
+                // below. Manifest is adjustPan, not adjustResize, so
+                // keyboard open does not double-shrink and launch
+                // the chat up; LazyColumn anchor is preserved unless
+                // pinnedToBottom.
                 .consumeWindowInsets(padding)
                 .background(if (com.androidharness.app.ui.theme.LocalHarnessCanvasVisible.current) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.surface),
             contentAlignment = Alignment.TopCenter,

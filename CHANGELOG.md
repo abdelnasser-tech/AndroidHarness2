@@ -3,6 +3,7 @@
 ## 4.1-97 (versionCode 137)
 
 - Cold cache: the "This turn may go out cold" dialog is gone. A projected-cold send is auto-decided by expected cost over a 8-turn horizon, pricing sending now plus warm carry against compaction honestly: summary request replaying the prefix at the same cold probability, summary output, cold post-fold prefix, and warm carry of the shrunken prefix. Idle cold probability is a rising hazard, identity changes are certain cold, and a fold must win by at least $0.01 and 10% before context is destroyed. Ember 288,521 tokens after 560 idle minutes auto-sends because compacting costs more; expensive large histories auto-compact and automatically resend the exact run with attachments preserved. Meta reasoning summary Detailed is unchanged.
+- Shell/verification/keyboard: gh bad-interpreter/permission and relative-path failures name cwd and interpreter invocation, chain exit masking notes bad-interpreter/NPE/U+FFFC, cleanup verified 33/33 clears false verification recheck, one IME inset owner (adjustPan plus chat imePadding, anchor preserved unless pinned), composer strips U+FFFC object-replacement chars.
 - Cache keepalive execution: future background pings stay unmetered-only, but a ping already due at enqueue time may use any connected network and a future ping gets one metered fallback 30 minutes after due time, so 5G/metered Wi-Fi cannot strand scheduled chats overdue with 0 pings sent. Duplicate primary/fallback work is due-guarded so only one ping bills per interval.
 
 ## 4.1-96 (versionCode 136)

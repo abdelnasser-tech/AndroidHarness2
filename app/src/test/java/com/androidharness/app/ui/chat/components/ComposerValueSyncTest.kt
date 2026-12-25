@@ -236,4 +236,20 @@ class YandexPlainEditorTest {
         assertEquals(0, plain and android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)
         assertEquals(0, plain and android.view.inputmethod.EditorInfo.IME_FLAG_FORCE_ASCII)
     }
+
+    @Test fun `U+FFFC stripped selection remapped exact regression`() {
+        val value = TextFieldValue("a\uFFFCb\uFEFFc", TextRange(4))
+        val clean = sanitizeComposerValue(value)
+        assertEquals("abc", clean.text)
+        assertEquals(2, clean.selection.start)
+    }
+
+    @Test fun `one IME inset owner manifest adjustPan chat imePadding`() {
+        val manifest = java.io.File("src/main/AndroidManifest.xml").readText()
+        assertTrue(manifest.contains("adjustPan"))
+        assertFalse(manifest.contains("adjustResize"))
+        val chat = java.io.File(
+            "src/main/java/com/androidharness/app/ui/chat/ChatScreen.kt").readText()
+        assertEquals(1, Regex("\\.imePadding\\(\\)").findAll(chat).count())
+    }
 }
