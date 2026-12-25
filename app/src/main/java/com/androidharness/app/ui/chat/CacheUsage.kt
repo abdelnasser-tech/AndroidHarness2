@@ -167,8 +167,8 @@ internal data class PendingToolSchemaFold(val count: Int, val names: List<String
  */
 internal fun pendingToolSchemaFold(rows: List<UsageEventEntity>): PendingToolSchemaFold? {
     val row = rows.lastOrNull(::isMainCacheRow) ?: return null
-    val count = identityField(row.cacheIdentity, "toolSchemaFrozenPending")
-        ?: identityField(row.cacheIdentity, "toolSchemaPendingFold")
+    val count = (identityField(row.cacheIdentity, "toolSchemaFrozenPending")
+        ?: identityField(row.cacheIdentity, "toolSchemaPendingFold"))
         ?.toIntOrNull()?.takeIf { it > 0 } ?: return null
     val names = (identityField(row.cacheIdentity, "toolSchemaFrozenPendingNames")
             ?: identityField(row.cacheIdentity, "toolSchemaPendingFoldNames"))
