@@ -396,6 +396,81 @@ object GoalJudge {
         )
     }
 
+    /**
+     * Deterministic backstop behind the prompt rule: a met or improve
+     * verdict cannot stand unless the evidence binds to it. When the
+     * user named a check command, the newest check entry matching it
+     * must be PASSED: a failed, stale (passed before the last change),
+     * unclear, or never-run check blocks "met", and a passing subset
+     * or a different command does not bind. Without a named check, an
+     * owed verification (NOT_RUN after a failure no passing check has
+     * cleared) still blocks "met"; a lone FAILED entry does not, since
+     * a different later check may have superseded it and only the
+     * judge can weigh that.
+     */
+    internal fun applyVerificationGate(
+        verdict: GoalVerdict,
+        checks: List<VerificationCheck>,
+        checkCommand: String?,
+    ): GoalVerdict {
+        if (verdict.outcome != GoalVerdict.Outcome.MET && verdict.outcome != GoalVerdict.Outcome.IMPROVE) return verdict
+        val wanted = checkCommand?.trim()?.takeIf { it.isNotEmpty() }
+        if (wanted != null) {
+            // Entries are oldest first with updates reinserted last, so
+            // the last match is the newest evidence for this command.
+            val bound = checks.lastOrNull { checkBinds(it.command, wanted) }
+            if (bound?.status != CheckStatus.PASSED) {
+                val state = when (bound?.status) {
+                    CheckStatus.FAILED -> "last ran and failed"
+                    CheckStatus.STALE -> "passed before the last change, so that pass is stale"
+                    CheckStatus.UNKNOWN -> "ran with an unclear result"
+                    else -> "has not been shown passing"
+                }
+                return verdict.copy(
+                    outcome = GoalVerdict.Outcome.CONTINUE,
+                    reason = "The goal's check `${wanted.take(200)}` $state. ${verdict.reason}"
+                        .take(MAX_FIELD_CHARS),
+                    next = "Run `${wanted.take(200)}` after the last change and show it passing; " +
+                        "fix what it reports if it fails.",
+                )
+            }
+        }
+        val owed = checks.firstOrNull { it.status == CheckStatus.NOT_RUN }
+        if (owed != null) {
+            return verdict.copy(
+                outcome = GoalVerdict.Outcome.CONTINUE,
+                reason = "${owed.command}; verification is still owed. ${verdict.reason}"
+                    .take(MAX_FIELD_CHARS),
+                next = "Run a verification check that covers the failed work and show it passing, " +
+                    "or fix the failure and show the same command succeeding.",
+            )
+        }
+        return verdict
+    }
+
+    /**
+     * True when [ran] is the same check as [wanted]: equal after
+     * normalization, or a chain whose stages include every stage of
+     * [wanted] exactly. A subset run (extra filter arguments) or a
+     * different task never binds.
+     */
+    private fun checkBinds(ran: String, wanted: String): Boolean {
+        val ranStages = normalizedStages(ran)
+        val wantedStages = normalizedStages(wanted)
+        return wantedStages.isNotEmpty() && ranStages.containsAll(wantedStages)
+    }
+
+    private fun normalizedStages(command: String): List<String> =
+        command.split(Regex("&&|;|\\n")).map { stage ->
+            stage.trim()
+                .replace(Regex("^(?:[A-Za-z_][A-Za-z0-9_]*=\\S+\\s+)+"), "")
+                .replace(Regex("^timeout\\s+\\d+\\s+"), "")
+                .replace(Regex("\\s+"), " ")
+                .replace("./gradlew", "gradlew")
+                .replace("npm run test", "npm test")
+                .lowercase()
+        }.filter { it.isNotEmpty() && !Regex("^cd\\s+\\S+$").matches(it) }
+
     /** What /goal and its toggles accept after the command. */
     sealed interface Command {
         data object Status : Command

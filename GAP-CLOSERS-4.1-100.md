@@ -1,5 +1,14 @@
 # Gap closers 4.1-100, deferred report
 
+Status in 4.1-101: the verifier false recheck fix lands on top of the
+deterministic verification work below, so a recheck is no longer owed
+when the recorded check evidence already proves the result. Every
+other implemented item below is carried forward unchanged in behavior,
+and the deferred list below remains accurate and deferred in 4.1-101:
+no deferred item is promoted by 4.1-101, and the device proof owed at
+the end of the list is still owed, plus the false recheck case on
+device.
+
 Implemented in 4.1-100: exit honesty (device-owner masked chain veto,
 logcat partial output not ok, single bg_list failed/missing not ok,
 shell structured exit), deterministic verification (cleanup fraction

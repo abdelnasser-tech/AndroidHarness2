@@ -1,5 +1,10 @@
 # AndroidHarness2 continuation summary — 2026-12-24 ~14:29 CST
 
+Historical note added 2026-12-25: the shipped-state, next-steps, and
+currently-working sections below are the Dec 24 snapshot and are
+superseded by the appended 4.1-98 to 4.1-101 update at the end of this
+file. Do not act on the PR, watcher, or round numbers in the snapshot.
+
 ## User / standing rules
 - GitHub `abdelnasser-tech/AndroidHarness2`, package `com.androidharness.app2`, arm64-v8a only, minSdk26 target36. Phone Samsung SM-S938U. Timezone America/Chicago. No name given; don't use handle as name.
 - Fix+merge yourself once CI green, deliver signed APK in this chat. Never debug build. APK named `AndroidHarness2-4.1-NN-arm64-v8a.apk`, version bump every build.
@@ -86,3 +91,11 @@ Latest: 4.1-96 merged c793163a, summary merged 1710f5a1, PR#30 4.1-97 CI running
 - Cache: keepalive fairness aging (overdue queued 0-ping chats enter coverage ahead of larger), queuedSince persisted, queued diagnostics age/count, queued never coveredNow. Pending tool schemas frozen out of existing chats, never adopted at compact, diagnostic toolSchemaFrozenPending, Adopt at compact button removed.
 - Copy: compact grouped Scope/Format grid chips, sheet drag disabled, fixed header/footer, preview fills space with bottom padding, count cannot overlap last line.
 - Device owed: install over 93, shade idle/active, Now Bar/lockscreen, promoted log line values, copy grid screenshot/scroll, keepalive queued ping, pending-9 wording.
+
+## Update 2026-12-25 (4.1-98 to 4.1-101)
+
+- 4.1-98 (versionCode 138) superseded the v4.1-97 release published before the final compaction diagnostic landed; there is no separate 4.1-97 heading in CHANGELOG.md, its contents are recorded under 4.1-98. Contents: projected-cold send auto-decided by expected cost over an 8-turn horizon instead of the cold-cache dialog, shell and verification fixes including cleanup verified 33/33 clearing a false verification recheck, one IME inset owner, and keepalive due execution (future pings unmetered, due-at-enqueue connected, one metered fallback 30 minutes after due time, duplicate due guard).
+- 4.1-99 (versionCode 139): keyboard launch fixed by returning MainActivity to `adjustResize` with Compose `imePadding()` as the single IME displacement owner, glass chat bottom reserve removed, question card compact scale (16sp title, 48dp options/send, 32dp badge, vanilla structure and colors), `memory_search` empty result is success, expanded composer editor no longer double-counts navigation-bar padding.
+- 4.1-100 (versionCode 140), base head 9abfe395: gap closers, see GAP-CLOSERS-4.1-100.md. Exit honesty, deterministic verification, structured errors anti-thrash, keepalive exact-prefix store 3 to 8 chats with 24MB total cap, notification snooze diagnostics, device forensics provenance, named regression gates in release, PR, and nightly workflows. The deferred list in that file is the accurate deferred list.
+- 4.1-101 in flight Dec 25, 2026: verifier false recheck fix on top of the 4.1-100 verification semantics, gap closers carried forward unchanged, deferred list unchanged, docs and release audit (README badge was stale at 4.1-98, FEATURES at 4.1-100 with stale 3-chat keepalive and unmetered-only wording, this summary ended at 4.1-94). Coordinator owns the gradle version bump to 4.1-101, CI, release, and signed APK delivery; no 4.1-101 CI, release, hash, or device result is recorded yet.
+- Device proof still owed from GAP-CLOSERS-4.1-100.md: keyboard, question scale, notification snooze readback on the snoozed device, cache keepalive coverage, breaker behavior on real repeated failures, plus the 4.1-101 false recheck case. CI green is not device proof.

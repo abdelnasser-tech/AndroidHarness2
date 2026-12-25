@@ -51,4 +51,47 @@ class ToolErrorMessagesTest {
         assertTrue(plainToolError("shell", RuntimeException()).contains("Next:"))
         assertNull(sanitizedDetail(RuntimeException("12345")))
     }
+
+    @Test fun `structured error infers typed code retryable next action and target`() {
+        // Anchored producer shapes keep the class the bare text had,
+        // instead of collapsing to generic tool_error.
+        val notFile = structuredToolError(ToolFailure("Not a file: src/Main.kt"))
+        assertEquals("not_a_file", notFile.code)
+        assertEquals(ToolRetryability.AFTER_CHANGE, notFile.retryable)
+        assertTrue(notFile.nextAction!!.contains("list the directory"))
+        assertEquals("src/Main.kt", notFile.targetPath)
+        val missing = structuredToolError(ToolFailure("Missing required argument: path"))
+        assertEquals("missing_argument", missing.code)
+        assertEquals(ToolRetryability.AFTER_CHANGE, missing.retryable)
+        assertNotNull(missing.nextAction)
+        assertNull(missing.targetPath)
+        val denied = structuredToolError(ToolFailure("The user denied permission to run shell."))
+        assertEquals("user_denied", denied.code)
+        assertEquals(ToolRetryability.NEVER, denied.retryable)
+        // Explicit producer fields win over defaults; code spelling folds.
+        val explicit = structuredToolError(ToolFailure("boom", code = " Shell-Exit ",
+            retryable = ToolRetryability.TRANSIENT, nextAction = "wait and retry smaller"))
+        assertEquals("shell_exit", explicit.code)
+        assertEquals(ToolRetryability.TRANSIENT, explicit.retryable)
+        assertEquals("wait and retry smaller", explicit.nextAction)
+        // Code named, typed fields unset: defaults fill in.
+        val defaults = structuredToolError(ToolFailure("boom", code = "dns"))
+        assertEquals(ToolRetryability.AFTER_CHANGE, defaults.retryable)
+        assertTrue(defaults.nextAction!!.contains("device is online"))
+        // Blank code is the generic class, never unclassifiable.
+        assertEquals("tool_error", structuredToolError(ToolFailure("boom", code = "  ")).code)
+        // Exception mapping carries target path where it named one.
+        val fnf = structuredToolError(FileNotFoundException("/x/notes.md (No such file or directory)"))
+        assertEquals("not_found", fnf.code)
+        assertEquals("/x/notes.md", fnf.targetPath)
+        val sock = structuredToolError(java.net.SocketException("Connection reset"))
+        assertEquals("connect", sock.code)
+        assertEquals(ToolRetryability.AFTER_CHANGE, sock.retryable)
+    }
+
+    @Test fun `structured twin leaves model facing bytes unchanged`() {
+        val e = ToolFailure("Not a file: src")
+        assertEquals(plainToolError("read_file", e), plainToolErrorResult("read_file", e).output)
+        assertEquals("not_a_file", plainToolErrorResult("read_file", e).error?.code)
+    }
 }

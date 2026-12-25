@@ -1359,7 +1359,10 @@ class CacheKeepaliveTest {
         assertFalse(keepaliveShouldRearmTransient(
             stopped.copy(detail = "keepalive cached-spend budget reached"),
             now, enabled = true, retentionOn = true, maxPings = 24))
-        assertFalse(keepaliveShouldRearmTransient(
+        // exactOptions only bounds reconstruction; stored bytes
+        // surviving a transient stop can still replay, and the
+        // ping verifies before billing, so re-arm is allowed.
+        assertTrue(keepaliveShouldRearmTransient(
             stopped.copy(exactOptions = false),
             now, enabled = true, retentionOn = true, maxPings = 24))
         assertFalse(keepaliveShouldRearmTransient(
@@ -1602,5 +1605,195 @@ class CacheKeepaliveTest {
             "src/main/java/com/androidharness/app/agent/CacheKeepalive.kt").readText()
         assertTrue(keepalive.contains("enqueuePromotion(record)"))
         assertTrue(keepalive.contains("Due-time promotion"))
+    }
+
+    @Test
+    fun `overdue queued chat that already pinged ages into coverage`() {
+        // Starvation regression: aging used to require pingsSent == 0,
+        // so a smaller chat demoted after its first ping lost every
+        // deterministic selection pass to the same larger chats and
+        // sat overdue-queued while its prefix went cold.
+        val now = 1_700_000_000_000L
+        val selected = selectKeepaliveSessions(listOf(
+            KeepaliveCandidate("recent", 200_000, now - 10 * 60_000L),
+            KeepaliveCandidate("big1", 500_000, now - 300 * 60_000L,
+                nextPingAt = now + 20 * 60_000L, pingsSent = 3),
+            KeepaliveCandidate("big2", 450_000, now - 320 * 60_000L,
+                nextPingAt = now + 22 * 60_000L, pingsSent = 3),
+            KeepaliveCandidate("demoted", 300_000, now - 200 * 60_000L,
+                queued = true, queuedSince = now - 50 * 60_000L,
+                nextPingAt = now - 5 * 60_000L, pingsSent = 2),
+        ), now = now)
+        assertEquals(listOf("recent", "demoted", "big1"), selected)
+        // A queued chat not yet due does not age past larger chats.
+        val notDue = selectKeepaliveSessions(listOf(
+            KeepaliveCandidate("recent", 200_000, now - 10 * 60_000L),
+            KeepaliveCandidate("big1", 500_000, now - 300 * 60_000L),
+            KeepaliveCandidate("big2", 450_000, now - 320 * 60_000L),
+            KeepaliveCandidate("waiting", 300_000, now - 200 * 60_000L,
+                queued = true, queuedSince = now - 50 * 60_000L,
+                nextPingAt = now + 5 * 60_000L, pingsSent = 2),
+        ), now = now)
+        assertEquals(listOf("recent", "big1", "big2"), notDue)
+        // Longest-queued overdue chat wins the aging order.
+        val ordered = selectKeepaliveSessions(listOf(
+            KeepaliveCandidate("recent", 200_000, now),
+            KeepaliveCandidate("queued-newer", 400_000, 2_000L,
+                queued = true, queuedSince = now - 10 * 60_000L,
+                nextPingAt = now - 10 * 60_000L, pingsSent = 1),
+            KeepaliveCandidate("queued-older", 250_000, 1_000L,
+                queued = true, queuedSince = now - 90 * 60_000L,
+                nextPingAt = now - 80 * 60_000L, pingsSent = 4),
+        ), now = now)
+        assertEquals(listOf("recent", "queued-older", "queued-newer"), ordered)
+    }
+
+    @Test
+    fun `promotion work rechecks overdue queued chat instead of dying`() {
+        val now = 1_700_000_000_000L
+        // Future due time: promotion fires then.
+        assertEquals(25L * 60L * 1_000L,
+            keepalivePromotionDelayMs(now + 25 * 60_000L, now))
+        // Already due and just lost selection: bounded recheck, not
+        // an immediate busy loop and not no work at all.
+        assertEquals(KEEPALIVE_PROMOTION_RECHECK_MS,
+            keepalivePromotionDelayMs(now, now))
+        assertEquals(KEEPALIVE_PROMOTION_RECHECK_MS,
+            keepalivePromotionDelayMs(now - 39 * 60_000L, now))
+        // Wiring: a consumed worker clears enqueue signatures so
+        // promoteQueued can re-arm the still-queued chat, and
+        // enqueuePromotion uses the recheck delay.
+        val keepalive = java.io.File(
+            "src/main/java/com/androidharness/app/agent/CacheKeepalive.kt").readText()
+        assertTrue(keepalive.contains("enqueuedSignatures.remove(sessionId)"))
+        assertTrue(keepalive.contains(
+            "enqueuedSignatures.remove(sessionId + \"-promote\")"))
+        assertTrue(keepalive.contains("keepalivePromotionDelayMs("))
+    }
+
+    @Test
+    fun `stored exact prefix survives restart update generation and version change`() {
+        // Device regression: idle 535m across an app update, msg99
+        // restart, keepalive stopped exactPrefixUnavailable and
+        // the return request was 0% cached despite the persisted
+        // 8-chat/24MB store. Generation equality, the exactOptions
+        // gate running before the store read, strict format
+        // version, and stop() purging the bytes each discarded a
+        // prefix whose system, tools, and routing were unchanged.
+        val dir = java.nio.file.Files.createTempDirectory("keepalive-prefix").toFile()
+        try {
+            val tools = listOf(ToolSchema(
+                "shell", "Run", Json.parseToJsonElement("{\"type\":\"object\"}").jsonObject))
+            val messages = (1..99).map { i ->
+                ChatMessage(
+                    if (i % 2 == 1) Role.USER else Role.ASSISTANT,
+                    "message $i", id = "m$i")
+            }
+            val identity = "OPENAI_COMPAT|https://api.meta.ai/v1|muse-ember-1.1"
+            val snapshot = CachePrefixLogger.snapshot(
+                "frozen system", tools, messages, identity)
+            val stored = KeepalivePrefixStore.Stored(
+                generation = "gen-before-update",
+                systemPrompt = "frozen system",
+                tools = tools,
+                messages = messages,
+                chat = false,
+                providerId = "meta",
+                model = "muse-ember-1.1",
+                baseUrl = "https://api.meta.ai/v1",
+                protocol = "OPENAI_COMPAT",
+                cacheRoutingClass = "main",
+            )
+            val store = KeepalivePrefixStore(dir)
+            assertTrue(store.save("s1", stored))
+            // Generation restamped by the update re-arm: strict
+            // load misses, replay load still reads the bytes.
+            assertNull(store.load("s1", "gen-after-update"))
+            val loaded = store.loadForReplay("s1")!!
+            assertEquals(messages, loaded.messages)
+            assertEquals("main", loaded.cacheRoutingClass)
+            // Record after restart/update: new generation, new app
+            // version, exactOptions=false, and message hashes in a
+            // format this build no longer produces. System, tools,
+            // routing, and the DB id head are unchanged, so the
+            // stored bytes must replay.
+            val record = KeepaliveRecord(
+                sessionId = "s1", generation = "gen-after-update",
+                state = "scheduled", providerId = "meta",
+                model = "muse-ember-1.1",
+                baseUrl = "https://api.meta.ai/v1",
+                protocol = "OPENAI_COMPAT",
+                cacheRoutingClass = "main", exactOptions = false,
+                chat = false, systemHash = snapshot.systemHash,
+                toolsHash = snapshot.toolsHash,
+                messageHashes = "legacyformat",
+                appVersionCode = 141,
+            )
+            val persistedIds = messages.map { it.id } + "m100"
+            assertTrue(keepaliveStoredPrefixAcceptable(
+                record, loaded, identity, persistedIds))
+            // Legacy file without routing fields: hashes plus id
+            // head still prove it.
+            assertTrue(keepaliveStoredPrefixAcceptable(
+                record,
+                loaded.copy(
+                    providerId = null, model = null, baseUrl = null,
+                    protocol = null, cacheRoutingClass = null),
+                identity, persistedIds))
+            // Any real change still rejects before billing:
+            // system, tools, routing class, provider, history head.
+            assertFalse(keepaliveStoredPrefixAcceptable(
+                record, loaded.copy(systemPrompt = "rebuilt system"),
+                identity, persistedIds))
+            assertFalse(keepaliveStoredPrefixAcceptable(
+                record, loaded.copy(tools = emptyList()),
+                identity, persistedIds))
+            assertFalse(keepaliveStoredPrefixAcceptable(
+                record, loaded.copy(cacheRoutingClass = "other"),
+                identity, persistedIds))
+            assertFalse(keepaliveStoredPrefixAcceptable(
+                record, loaded.copy(providerId = "other"),
+                identity, persistedIds))
+            assertFalse(keepaliveStoredPrefixAcceptable(
+                record, loaded, identity,
+                listOf("truncated") + persistedIds.drop(1)))
+            // A format version from another build is not a discard
+            // gate when the fields parse and content verifies.
+            val file = dir.listFiles()!!.single { it.name.endsWith(".json") }
+            file.writeText(file.readText().replace(
+                "\"version\":1", "\"version\":99"))
+            assertEquals(messages, store.loadForReplay("s1")!!.messages)
+            // Recoverable stops keep the bytes; terminal stops purge.
+            assertTrue(keepaliveStopKeepsStoredPrefix(
+                "exact prefix unavailable after process restart (msg[99] diverged)"))
+            assertTrue(keepaliveStopKeepsStoredPrefix(
+                "ping failed, not retried: HTTP 500"))
+            assertFalse(keepaliveStopKeepsStoredPrefix("new user turn arrived"))
+            assertFalse(keepaliveStopKeepsStoredPrefix("provider or model changed"))
+            // Stopped exact-unavailable under the old build re-arms
+            // once after an update, never without one.
+            val stopped = record.copy(
+                state = "stopped",
+                detail = "exact prefix unavailable after process restart")
+            assertTrue(keepaliveShouldRearmExactUnavailableAfterUpdate(
+                stopped, appVersionChanged = true))
+            assertFalse(keepaliveShouldRearmExactUnavailableAfterUpdate(
+                stopped, appVersionChanged = false))
+            assertFalse(keepaliveShouldRearmExactUnavailableAfterUpdate(
+                stopped.copy(detail = "new user turn arrived"),
+                appVersionChanged = true))
+            // Wiring: ping reads stored bytes before the
+            // exactOptions reconstruction gate, and recovery
+            // re-arms the stopped-after-update case.
+            val keepalive = java.io.File(
+                "src/main/java/com/androidharness/app/agent/CacheKeepalive.kt").readText()
+            assertTrue(keepalive.indexOf("loadForReplay(sessionId)") in
+                0 until keepalive.indexOf("!record.exactOptions"))
+            assertTrue(keepalive.contains(
+                "keepaliveShouldRearmExactUnavailableAfterUpdate("))
+            assertTrue(keepalive.contains("keepaliveStopKeepsStoredPrefix(reason)"))
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

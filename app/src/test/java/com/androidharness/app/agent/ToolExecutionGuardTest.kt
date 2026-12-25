@@ -3,8 +3,10 @@ package com.androidharness.app.agent
 import com.androidharness.app.core.ToolCallData
 import com.androidharness.app.tools.Tool
 import com.androidharness.app.tools.ToolContext
+import com.androidharness.app.tools.ToolError
 import com.androidharness.app.tools.ToolRegistry
 import com.androidharness.app.tools.ToolResult
+import com.androidharness.app.tools.ToolRetryability
 import com.androidharness.app.workspace.UnboundedFileFs
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
@@ -104,7 +106,7 @@ class ToolExecutionGuardTest {
             listOf(
                 "tracking repeated deterministic failure",
                 "armed: next identical deterministic failure blocked",
-                "blocked third identical deterministic failure",
+                "blocked identical deterministic failure",
             ),
             harness.loopStates,
         )
@@ -178,5 +180,42 @@ class ToolExecutionGuardTest {
         assertFalse(result.ok)
         assertTrue(result.output.startsWith("read_file received empty arguments ({})."))
         assertTrue(result.output.endsWith("Missing required argument: path"))
+    }
+
+    @Test
+    fun `varied structured failures class block the fourth call until progress`() {
+        val harness = Harness()
+        val failing = { ToolResult(false, "exit code: 1\nstderr: boom",
+            error = ToolError("shell_exit", ToolRetryability.AFTER_CHANGE, "change the command")) }
+        for ((id, cmd) in listOf("1" to "make a", "2" to "make b", "3" to "make c")) {
+            assertFalse(guarded(harness, call(id, "shell", """{"command":"$cmd"}"""), failing).ok)
+        }
+        assertEquals(3, harness.executions.get())
+        val fourth = guarded(harness, call("4", "shell", """{"command":"make d"}"""), failing)
+        assertEquals(3, harness.executions.get())
+        assertFalse(fourth.ok)
+        assertTrue(fourth.output, fourth.output.startsWith(
+            "Loop breaker: shell calls already failed 3 times"))
+        assertEquals("loop_breaker", fourth.error?.code)
+        assertTrue(harness.loopStates.contains("blocked repeated structured failure class"))
+        // A successful recovery step re-arms the tool for a corrected call.
+        assertTrue(guarded(harness, call("5", "read_file", """{"path":"/a"}""")) {
+            ToolResult(true, "contents")
+        }.ok)
+        assertFalse(guarded(harness, call("6", "shell", """{"command":"make d"}"""), failing).ok)
+        assertEquals(5, harness.executions.get())
+    }
+
+    @Test
+    fun `never retryable identical call executes once`() {
+        val harness = Harness()
+        val failing = { ToolResult(false, "The secure connection failed (certificate or TLS problem).",
+            error = ToolError("ssl", ToolRetryability.NEVER, "verify the address")) }
+        val args = """{"path":"/nope"}"""
+        assertFalse(guarded(harness, call("1", "read_file", args), failing).ok)
+        val second = guarded(harness, call("2", "read_file", args), failing)
+        assertEquals(1, harness.executions.get())
+        assertTrue(second.output, second.output.contains("already failed 1 time "))
+        assertEquals("loop_breaker", second.error?.code)
     }
 }

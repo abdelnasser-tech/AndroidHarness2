@@ -297,4 +297,84 @@ class GoalJudgeTest {
         val blocked = GoalVerdict(GoalVerdict.Outcome.BLOCKED, "Needs the user.")
         assertEquals(blocked, GoalJudge.applyFinalGate(blocked, statusOnly, "fix it"))
     }
+
+    @Test fun `met cannot stand when the named check never passed`() {
+        val met = GoalVerdict(GoalVerdict.Outcome.MET, "Evidence shows it works.")
+        val wanted = "./gradlew test"
+        for (checks in listOf(
+            emptyList(),
+            listOf(VerificationCheck("./gradlew test", CheckStatus.FAILED)),
+            listOf(VerificationCheck("./gradlew test", CheckStatus.STALE)),
+            listOf(VerificationCheck("./gradlew test", CheckStatus.UNKNOWN)),
+            // A passing subset or a different task does not bind.
+            listOf(VerificationCheck("./gradlew test --tests FooTest", CheckStatus.PASSED)),
+            listOf(VerificationCheck("./gradlew lint", CheckStatus.PASSED)),
+        )) {
+            val gated = GoalJudge.applyVerificationGate(met, checks, wanted)
+            assertEquals(GoalVerdict.Outcome.CONTINUE, gated.outcome)
+            assertTrue(gated.next.contains(wanted))
+        }
+        val stale = GoalJudge.applyVerificationGate(met,
+            listOf(VerificationCheck("./gradlew test", CheckStatus.STALE)), wanted)
+        assertTrue(stale.reason.contains("stale"))
+        val improve = GoalVerdict(GoalVerdict.Outcome.IMPROVE, "Reached.", "Polish")
+        assertEquals(GoalVerdict.Outcome.CONTINUE,
+            GoalJudge.applyVerificationGate(improve, emptyList(), wanted).outcome)
+        val blocked = GoalVerdict(GoalVerdict.Outcome.BLOCKED, "Needs the user.")
+        assertEquals(blocked, GoalJudge.applyVerificationGate(blocked, emptyList(), wanted))
+        val cont = GoalVerdict(GoalVerdict.Outcome.CONTINUE, "Work remains.", "Next step")
+        assertEquals(cont, GoalJudge.applyVerificationGate(cont, emptyList(), wanted))
+    }
+
+    @Test fun `a bound passing check lets met stand`() {
+        val met = GoalVerdict(GoalVerdict.Outcome.MET, "Evidence shows it works.")
+        for (ran in listOf(
+            "./gradlew test",
+            "gradlew test",
+            "cd app && ./gradlew test",
+            "./gradlew lint && ./gradlew test",
+            "CI=1 timeout 600 ./gradlew test",
+        )) {
+            assertEquals(met, GoalJudge.applyVerificationGate(met,
+                listOf(VerificationCheck(ran, CheckStatus.PASSED)), "./gradlew test"))
+        }
+        // A chain check needs every stage, not just one of them.
+        assertEquals(GoalVerdict.Outcome.CONTINUE, GoalJudge.applyVerificationGate(met,
+            listOf(VerificationCheck("./gradlew test", CheckStatus.PASSED)),
+            "./gradlew test && ./gradlew lint").outcome)
+        assertEquals(met, GoalJudge.applyVerificationGate(met,
+            listOf(VerificationCheck("./gradlew lint && ./gradlew test", CheckStatus.PASSED)),
+            "./gradlew test && ./gradlew lint"))
+    }
+
+    @Test fun `the newest matching check is the bound evidence`() {
+        val met = GoalVerdict(GoalVerdict.Outcome.MET, "Evidence shows it works.")
+        // Failed alone, then passed inside a chain: recovered.
+        assertEquals(met, GoalJudge.applyVerificationGate(met, listOf(
+            VerificationCheck("./gradlew test", CheckStatus.FAILED),
+            VerificationCheck("./gradlew test && ./gradlew lint", CheckStatus.PASSED),
+        ), "./gradlew test"))
+        // Passed, then the same check failed inside a later chain: blocked.
+        assertEquals(GoalVerdict.Outcome.CONTINUE, GoalJudge.applyVerificationGate(met, listOf(
+            VerificationCheck("./gradlew test", CheckStatus.PASSED),
+            VerificationCheck("./gradlew test && ./gradlew lint", CheckStatus.FAILED),
+        ), "./gradlew test").outcome)
+    }
+
+    @Test fun `owed verification blocks met without a named check, a lone failure does not`() {
+        val met = GoalVerdict(GoalVerdict.Outcome.MET, "Evidence shows it works.")
+        val owed = listOf(VerificationCheck(
+            "No verification check ran after failed shell", CheckStatus.NOT_RUN))
+        val gated = GoalJudge.applyVerificationGate(met, owed, null)
+        assertEquals(GoalVerdict.Outcome.CONTINUE, gated.outcome)
+        assertTrue(gated.reason.contains("verification is still owed"))
+        assertEquals(GoalVerdict.Outcome.CONTINUE,
+            GoalJudge.applyVerificationGate(met, owed, "  ").outcome)
+        // No named check: a FAILED entry may have been superseded by a
+        // different check, so the judge's verdict stands.
+        assertEquals(met, GoalJudge.applyVerificationGate(met,
+            listOf(VerificationCheck("./gradlew testFoo", CheckStatus.FAILED),
+                VerificationCheck("./gradlew test", CheckStatus.PASSED)), null))
+        assertEquals(met, GoalJudge.applyVerificationGate(met, emptyList(), null))
+    }
 }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.1-101 (versionCode 141)
+
+- Verifier false recheck fix: a verification recheck is no longer owed when the recorded check evidence already proves the result, closing the false recheck left by the 4.1-100 deterministic verification work. The 4.1-100 semantics otherwise stand: masked checks (`|| true`, trailing echo) and collect-only/dry-run runs do not count, echoed or catted verified fractions do not manufacture a pass, UNKNOWN keeps a prior owed recheck without creating a synthetic one, recovery stays scoped to the same normalized check, and read-only inspection after a pass does not stale it.
+- Gap closers, second pass: exit honesty (logcat per-stage pipeline status and pidof exit, device-owner SIGPIPE parity, bg_list unknown-exit not ok), deterministic verification, structured errors anti-thrash, notification battery/background-restriction diagnostics, forensics discipline in diagnostic export with provenance sanitization, named regression gates with pinned methods. Deferred items in GAP-CLOSERS-4.1-100.md remain deferred unless named here; device proof still owed.
+- Max cache: exact keepalive prefix persists across restart and app update when system/tools/routing are unchanged (cold 0 percent, idle 535m, exactPrefixUnavailable, restart msg99 regression), queued keepalive chats age into coverage by due time, consumed promotion work re-arms, and healthy restart/history appends at 95.87 to 98.79 percent are not labeled problems while real cold/compaction divergence still flags.
+- Docs and release audit: README version badge, FEATURES version line, keepalive coverage and network wording, verification and troubleshooting descriptions, and the continuation summary now name 4.1-101 and the 4.1-100 gap closers instead of stale 4.1-98 to 4.1-100 strings.
+
 ## 4.1-100 (versionCode 140)
 
 - Gap closers, see GAP-CLOSERS-4.1-100.md for the deferred report. Exit honesty: device-owner masked chain failure vetoes ok, logcat partial output on failure/timeout is not ok and is labeled partial, single-job bg_list for a failed, unverified, or missing job is not ok, shell failures carry a structured exit code. Deterministic verification: echoed or catted verified fractions no longer manufacture a pass, masked checks (`|| true`, trailing echo) and collect-only/dry-run do not count, UNKNOWN keeps the owed recheck, recovery is scoped to the same normalized check so lint cannot erase a failed test, duplicate tool-call ids attribute in order, read-only shell classification rejects redirection and find -delete/-exec.

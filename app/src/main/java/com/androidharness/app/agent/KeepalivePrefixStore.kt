@@ -48,8 +48,13 @@ import kotlinx.serialization.json.putJsonObject
  * count with LRU eviction; an oversized prefix simply is not stored
  * and reconstruction remains the fallback. Deleted on keepalive
  * cancel (new user turn, settings off) and overwritten at every
- * schedule; the recorded generation must match, so a prefix from an
- * older idle period can never replay.
+ * schedule. Replay binding is content, not generation or app
+ * version: the caller accepts stored bytes only when the recorded
+ * system/tools hashes and routing identity still match (see
+ * keepaliveStoredPrefixAcceptable), so an app update or a
+ * generation restamp alone never discards a prefix whose system,
+ * tools, and routing are unchanged, while a changed system, tool
+ * list, or route still rejects it before any billed ping.
  */
 internal class KeepalivePrefixStore(
     private val dir: File,
@@ -63,6 +68,18 @@ internal class KeepalivePrefixStore(
         val messages: List<ChatMessage>,
         /** Chat vs code snapshot kind; null in files from older builds. */
         val chat: Boolean? = null,
+        /**
+         * Routing identity captured with the prefix. Null in files
+         * from older builds, which then prove routing through the
+         * schedule record's hashes alone. Additive fields: older
+         * builds ignore them, so FORMAT_VERSION stays 1 and a file
+         * survives upgrade and downgrade alike.
+         */
+        val providerId: String? = null,
+        val model: String? = null,
+        val baseUrl: String? = null,
+        val protocol: String? = null,
+        val cacheRoutingClass: String? = null,
     )
 
     private val lock = Any()
@@ -98,12 +115,22 @@ internal class KeepalivePrefixStore(
     }
 
     /** Stored prefix for [sessionId] when its generation matches, else null. */
-    fun load(sessionId: String, generation: String): Stored? = synchronized(lock) {
+    fun load(sessionId: String, generation: String): Stored? =
+        loadForReplay(sessionId)?.takeIf { it.generation == generation }
+
+    /**
+     * Stored prefix for [sessionId], any generation. Generation is
+     * a schedule stamp, not proof of content: a restamp, a crash
+     * between record and prefix save, or an app update must not
+     * discard bytes whose system, tools, and routing still match
+     * the record. The caller verifies that content binding before
+     * billing (keepaliveStoredPrefixAcceptable); this only reads.
+     */
+    fun loadForReplay(sessionId: String): Stored? = synchronized(lock) {
         runCatching {
             val file = fileFor(sessionId)
             if (!file.isFile || file.length() > maxFileBytes) return null
             val stored = decode(file.readText(Charsets.UTF_8)) ?: return null
-            if (stored.generation != generation) return null
             file.setLastModified(System.currentTimeMillis())
             stored
         }.getOrNull()
@@ -157,6 +184,11 @@ internal class KeepalivePrefixStore(
     private fun encode(stored: Stored): String = buildJsonObject {
         put("version", FORMAT_VERSION)
         stored.chat?.let { put("chat", it) }
+        stored.providerId?.let { put("providerId", it) }
+        stored.model?.let { put("model", it) }
+        stored.baseUrl?.let { put("baseUrl", it) }
+        stored.protocol?.let { put("protocol", it) }
+        stored.cacheRoutingClass?.let { put("cacheRoutingClass", it) }
         put("generation", stored.generation)
         put("system", stored.systemPrompt)
         putJsonArray("tools") {
@@ -232,7 +264,14 @@ internal class KeepalivePrefixStore(
 
     private fun decode(text: String): Stored? {
         val root = Json.parseToJsonElement(text).jsonObject
-        if (root["version"]?.jsonPrimitive?.intOrNull != FORMAT_VERSION) return null
+        // Version is a format hint, not a discard gate: any
+        // positive version whose fields parse strictly below is
+        // read, and the caller's system/tools/routing hash check
+        // decides replay. Rejecting a newer-or-older version here
+        // discarded the exact prefix on every app update that
+        // touched the format, even with identical wire bytes.
+        val version = root["version"]?.jsonPrimitive?.intOrNull ?: return null
+        if (version < 1) return null
         val generation = root["generation"]?.jsonPrimitive?.contentOrNull
             ?.takeIf { it.isNotBlank() } ?: return null
         val system = root["system"]?.jsonPrimitive?.contentOrNull ?: return null
@@ -253,7 +292,16 @@ internal class KeepalivePrefixStore(
             ?: return null
         val chat = root["chat"]?.jsonPrimitive?.contentOrNull
             ?.toBooleanStrictOrNull()
-        return Stored(generation, system, tools, messages, chat)
+        fun field(name: String): String? =
+            root[name]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        return Stored(
+            generation, system, tools, messages, chat,
+            providerId = field("providerId"),
+            model = field("model"),
+            baseUrl = field("baseUrl"),
+            protocol = field("protocol"),
+            cacheRoutingClass = field("cacheRoutingClass"),
+        )
     }
 
     private fun decodeMessage(obj: JsonObject): ChatMessage? {

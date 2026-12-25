@@ -2406,7 +2406,8 @@ class RunManager(
     ): GoalVerdict = kotlinx.coroutines.withContext(Dispatchers.IO) {
         val history = sessions.messages(sid)
         val todos = todoStore.todosFor(sid)
-        val prompt = GoalJudge.prompt(goal.text, VerificationEvidence.collect(history), goal.checkCommand, goal.parts,
+        val checks = VerificationEvidence.collect(history)
+        val prompt = GoalJudge.prompt(goal.text, checks, goal.checkCommand, goal.parts,
             keepImproving = goal.keepImproving && goal.turnsUsed < goal.turnLimit, focus = goal.improveFocus,
             todos = todos)
         val warm = engine.sideContexts[sid]?.takeIf { it.warm && it.turnId == turnId }
@@ -2448,7 +2449,9 @@ class RunManager(
         val finalText = history.filter { it.turnId == turnId }
             .lastOrNull { it.role == Role.ASSISTANT && it.toolCalls.isEmpty() && it.text.isNotBlank() }
             ?.text.orEmpty()
-        GoalJudge.applyFinalGate(GoalJudge.applyTodoGate(verdict, todos), finalText, goal.text)
+        GoalJudge.applyVerificationGate(
+            GoalJudge.applyFinalGate(GoalJudge.applyTodoGate(verdict, todos), finalText, goal.text),
+            checks, goal.checkCommand)
     }
 
     private suspend fun notifyGoal(sessionId: String, ok: Boolean, summary: String) {

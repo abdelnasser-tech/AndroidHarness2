@@ -57,6 +57,24 @@ internal object VerificationEvidence {
                     pythonOk && checkCommand.containsMatchIn(clean) && checkTask.containsMatchIn(clean)
             }
             if (!isCheck) {
+                // Live-state inspection is verification evidence too:
+                // one tool of five failed, then a read-only dumpsys/
+                // getprop/settings chain (or an explicit check/verify
+                // script) confirmed live state with exit 0, yet the
+                // recheck stayed falsely owed. Only an unmasked,
+                // explicit exit 0 clears it and earns PASSED; a failed
+                // or exit-line-less inspection adds no row and clears
+                // nothing, and never stales an earlier pass.
+                if (isLiveCheck(command)) {
+                    val code = exit.find(message.text)?.groupValues?.get(1)?.toIntOrNull()
+                    if (!message.isError && !masked && code == 0) {
+                        pendingFailures.clear()
+                        val key = normalizedKey(command)
+                        checks.entries.removeAll { normalizedKey(it.key) == key && it.value.status != CheckStatus.PASSED }
+                        checks.remove(command); checks[command] = VerificationCheck(command, CheckStatus.PASSED)
+                    }
+                    continue
+                }
                 // Cleanup/verification evidence in output counts even
                 // when the command shape is not a known test runner:
                 // device case failed shell, then cleanup verified
@@ -127,6 +145,158 @@ internal object VerificationEvidence {
         }
         return result
     }
+    // Allowlisted read-only live-state inspection: every stage of an
+    // &&/;/newline chain must be one of these (or an explicit check/
+    // verify script below), and pipe segments after the head may only
+    // filter stdin. echo/printf and generic ls/cat never count, and
+    // redirection, command substitution, backticks, || and background
+    // & disqualify the whole command, so a masked or spoofed success
+    // cannot clear an owed recheck. Pipefail is on in the shell tool,
+    // so a pipeline exit 0 means every stage succeeded.
+    private val liveFilters = setOf("grep", "rg", "head", "tail", "wc", "sort", "uniq", "cut", "tr")
+    private val dumpsysChanges = setOf("set", "reset", "--reset", "unplug", "force-idle", "unforce",
+        "enable", "disable", "whitelist", "tempwhitelist", "kill", "clear", "put", "delete", "add", "remove", "step")
+    private val systemBinPrefixes = listOf("/system/bin/", "/system/xbin/", "/vendor/bin/", "/apex/", "/bin/", "/usr/bin/")
+
+    private fun isLiveCheck(command: String): Boolean {
+        if (command.contains("$(") || command.contains('`') ||
+            command.contains('<') || command.contains('>')) return false
+        val stages = splitLiveStages(command) ?: return false
+        var sawCheck = false
+        for (segments in stages) {
+            val head = liveWords(segments.first())
+            if (head.any { it in setOf("--help", "-h", "--version", "--dry-run", "--collect-only") }) return false
+            when {
+                // A leading cd only scopes the script/inspection after it.
+                head.firstOrNull()?.substringAfterLast('/') == "cd" && head.size == 2 && segments.size == 1 -> {}
+                isLiveInspection(head) || isLiveScript(head) -> sawCheck = true
+                else -> return false
+            }
+            for (segment in segments.drop(1)) {
+                if (!isLiveFilter(liveWords(segment))) return false
+            }
+        }
+        return sawCheck
+    }
+
+    /** Stages of pipeline segments, split quote-aware; null on || or a lone &. */
+    private fun splitLiveStages(command: String): List<List<String>>? {
+        val stages = mutableListOf<List<String>>()
+        var stage = mutableListOf<String>()
+        val segment = StringBuilder()
+        fun endSegment() { stage += segment.toString(); segment.clear() }
+        fun endStage() { endSegment(); stages += stage; stage = mutableListOf() }
+        var inSingle = false
+        var inDouble = false
+        var i = 0
+        while (i < command.length) {
+            val c = command[i]
+            when {
+                inSingle -> { segment.append(c); if (c == '\'') inSingle = false; i++ }
+                inDouble -> {
+                    segment.append(c)
+                    if (c == '\\' && i + 1 < command.length) { segment.append(command[i + 1]); i += 2 }
+                    else { if (c == '"') inDouble = false; i++ }
+                }
+                c == '\'' -> { inSingle = true; segment.append(c); i++ }
+                c == '"' -> { inDouble = true; segment.append(c); i++ }
+                c == '\\' && i + 1 < command.length -> { segment.append(c); segment.append(command[i + 1]); i += 2 }
+                c == '|' -> if (command.getOrNull(i + 1) == '|') return null else { endSegment(); i++ }
+                c == '&' -> if (command.getOrNull(i + 1) == '&') { endStage(); i += 2 } else return null
+                c == ';' || c == '\n' -> { endStage(); i++ }
+                else -> { segment.append(c); i++ }
+            }
+        }
+        if (inSingle || inDouble) return null
+        endStage()
+        // A trailing separator leaves one blank stage; a blank pipe
+        // segment inside a real stage is malformed and disqualifies.
+        val cleaned = stages.filterNot { it.size == 1 && it[0].isBlank() }
+        if (cleaned.isEmpty() || cleaned.any { segments -> segments.any { it.isBlank() } }) return null
+        return cleaned
+    }
+
+    /** Words with quotes stripped, leading env assignments and a timeout prefix dropped. */
+    private fun liveWords(segment: String): List<String> {
+        var words = Regex("""'[^']*'|"[^"]*"|\S+""").findAll(segment)
+            .map { it.value.trim('\'', '"') }.toList()
+        words = words.dropWhile { Regex("[A-Za-z_][A-Za-z0-9_]*=.*").matches(it) }
+        val first = words.firstOrNull().orEmpty()
+        if (first.substringAfterLast('/') == "timeout" && systemOrBare(first) &&
+            words.getOrNull(1)?.matches(Regex("\\d+[smhd]?")) == true) {
+            words = words.drop(2).dropWhile { Regex("[A-Za-z_][A-Za-z0-9_]*=.*").matches(it) }
+        }
+        return words
+    }
+
+    // An inspection/filter program invoked by a non-system path is a
+    // same-named script from storage, not the system tool.
+    private fun systemOrBare(program: String): Boolean =
+        '/' !in program || systemBinPrefixes.any { program.startsWith(it) }
+
+    private fun isLiveInspection(words: List<String>): Boolean {
+        val programPath = words.firstOrNull() ?: return false
+        if (!systemOrBare(programPath)) return false
+        val args = words.drop(1)
+        return when (programPath.substringAfterLast('/')) {
+            "dumpsys" -> args.none { it.lowercase() in dumpsysChanges }
+            "getprop", "pidof", "ps", "status" -> true
+            "service" -> args.firstOrNull() in setOf("check", "list")
+            "settings" -> {
+                val verb = if (args.firstOrNull() == "--user") args.getOrNull(2) else args.firstOrNull()
+                verb in setOf("get", "list")
+            }
+            "pm" -> args.firstOrNull() in setOf("list", "path", "dump")
+            "appops" -> args.firstOrNull() == "get"
+            // cmd <service> <verb>, or the bare cmd <verb> form.
+            "cmd" -> args.getOrNull(0) in setOf("get", "list", "dump", "query", "status") ||
+                args.getOrNull(1) in setOf("get", "list", "dump", "query", "status")
+            else -> false
+        }
+    }
+
+    // Explicit check/verify script: live_check, check_*, *_check.py or
+    // verify*, run directly or through python/bash/sh. Inline code
+    // (-c) and module (-m) forms never count.
+    private fun isLiveScript(words: List<String>): Boolean {
+        val programPath = words.firstOrNull() ?: return false
+        val program = programPath.substringAfterLast('/')
+        if (program !in setOf("python", "python3", "bash", "sh")) {
+            return isCheckScriptName(program)
+        }
+        if (!systemOrBare(programPath)) return false
+        var args = words.drop(1)
+        while (args.firstOrNull()?.let { it.startsWith("-") && it != "-" } == true) {
+            if (args.first().any { it == 'c' || it == 'm' }) return false
+            args = args.drop(1)
+        }
+        val script = args.firstOrNull() ?: return false
+        return isCheckScriptName(script.substringAfterLast('/'))
+    }
+
+    private fun isCheckScriptName(name: String): Boolean {
+        val lower = name.lowercase()
+        return lower == "live_check" || (lower.startsWith("live_check.") && lower.length > "live_check.".length) ||
+            (lower.startsWith("check_") && lower.getOrNull(6)?.isLetterOrDigit() == true) ||
+            (lower.endsWith("_check.py") && lower.length > "_check.py".length) ||
+            lower == "verify" || lower.startsWith("verify.") || lower.startsWith("verify_") ||
+            lower.startsWith("verify-") ||
+            (name.startsWith("verify") && name.getOrNull(6)?.isUpperCase() == true)
+    }
+
+    private fun isLiveFilter(words: List<String>): Boolean {
+        val programPath = words.firstOrNull() ?: return false
+        if (!systemOrBare(programPath)) return false
+        val program = programPath.substringAfterLast('/')
+        if (program !in liveFilters) return false
+        // Filters that can write a file or run a helper program are not
+        // read-only stdin filters.
+        return words.drop(1).none {
+            it.startsWith("--output") || it.startsWith("--compress-program") ||
+                it.startsWith("--pre") || (program == "sort" && it.startsWith("-o"))
+        }
+    }
+
     private fun normalizedKey(command: String): String = command.trim()
         .replace(Regex("^cd\\s+\\S+\\s*&&\\s*"), "")
         .replace(Regex("\\s+"), " ")

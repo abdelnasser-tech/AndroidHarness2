@@ -29,15 +29,61 @@ data class ToolContext(
 
 enum class ToolRetryability { NEVER, AFTER_CHANGE, TRANSIENT, UNKNOWN }
 
+/** Canonical structured-error codes. Producers may still pass a custom
+ * snake_case code; these are the shared ones classification keys off, so
+ * spelling drift between producers cannot split one failure class. */
+object ToolErrorCodes {
+    const val TOOL_ERROR = "tool_error"
+    const val LOOP_BREAKER = "loop_breaker"
+    const val NOT_FOUND = "not_found"
+    const val NOT_A_FILE = "not_a_file"
+    const val NOT_A_DIRECTORY = "not_a_directory"
+    const val MISSING_ARGUMENT = "missing_argument"
+    const val INVALID_ARGUMENTS = "invalid_arguments"
+    const val UNKNOWN_TOOL = "unknown_tool"
+    const val PERMISSION_DENIED = "permission_denied"
+    const val PROTECTED_PATH = "protected_path"
+    const val USER_DENIED = "user_denied"
+    const val TIMEOUT = "timeout"
+    const val DNS = "dns"
+    const val CONNECT = "connect"
+    const val SSL = "ssl"
+    const val IO = "io"
+    const val SHELL_EXIT = "shell_exit"
+}
+
+/** One failure class, however the producer spelled it: case, spaces and
+ * punctuation fold to snake_case, and a blank code is the generic class
+ * rather than an unclassifiable failure that escapes anti-thrash. */
+internal fun normalizedToolErrorCode(code: String?): String =
+    code?.trim()?.lowercase()
+        ?.replace(Regex("[^a-z0-9]+"), "_")
+        ?.trim('_')
+        ?.takeIf { it.isNotEmpty() }
+        ?: ToolErrorCodes.TOOL_ERROR
+
 /** Internal structured error. Never serialized to the wire or history:
  * classification and anti-thrash read this instead of matching English
- * prefixes that other layers may prepend text in front of. */
+ * prefixes that other layers may prepend text in front of. [code] is
+ * read through [normalizedToolErrorCode]; [retryable] NEVER blocks an
+ * identical repeat after one execution, every other value after two,
+ * and a failure class allows at most two retries across varied calls
+ * before the class breaker stops it (see DeterministicToolFailureLoop).
+ * [nextAction] is the concrete recovery step, [targetPath] the path the
+ * failure named when it named one. */
 data class ToolError(
     val code: String,
     val retryable: ToolRetryability = ToolRetryability.UNKNOWN,
     val nextAction: String? = null,
     val targetPath: String? = null,
-)
+) {
+    /** This error with code/nextAction/targetPath in canonical form. */
+    fun normalized(): ToolError = copy(
+        code = normalizedToolErrorCode(code),
+        nextAction = nextAction?.trim()?.takeIf { it.isNotEmpty() },
+        targetPath = targetPath?.trim()?.takeIf { it.isNotEmpty() },
+    )
+}
 
 data class ToolResult(
     val ok: Boolean,

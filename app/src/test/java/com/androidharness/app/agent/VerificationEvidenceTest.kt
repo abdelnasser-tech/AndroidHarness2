@@ -123,4 +123,61 @@ class VerificationEvidenceTest {
             exchange("npm test") + exchange("echo hi", id = "b"))
         assertEquals(CheckStatus.PASSED, harmless.single().status)
     }
+
+    @Test fun `live check after one failed of five tools clears false recheck`() {
+        val liveCheck = "dumpsys package com.example | grep -m 1 versionName" +
+            " && getprop sys.boot_completed && settings get global airplane_mode_on"
+        val checks = VerificationEvidence.collect(
+            toolExchange("edit_file", "ok", false, "a") +
+                toolExchange("write_file", "ok", false, "b") +
+                exchange("pm install -r /sdcard/app.apk", "exit code: 1", true, "c") +
+                toolExchange("edit_file", "ok", false, "d") +
+                toolExchange("read_file", "ok", false, "e") +
+                exchange(liveCheck, "exit code: 0\nstdout:\nversionName=1.0\n1\n0", false, "f"))
+        assertTrue(checks.none { it.status == CheckStatus.NOT_RUN })
+        assertEquals(listOf(CheckStatus.PASSED), checks.map { it.status })
+        assertEquals(liveCheck, checks.single().command)
+        // Explicit check/verify scripts clear the same way.
+        for (script in listOf("python3 scripts/check_live_state.py", "./live_check.sh",
+            "python3 state_check.py", "bash verify_state.sh")) {
+            val scripted = VerificationEvidence.collect(
+                exchange("rm -rf build/tmp", "exit code: 1", true, "a") +
+                    exchange(script, id = "b"))
+            assertEquals(script, listOf(CheckStatus.PASSED), scripted.map { it.status })
+        }
+    }
+
+    @Test fun `masked echoed and no exit live checks do not clear recheck`() {
+        val failed = exchange("rm -rf build/tmp", "exit code: 1", true, "a")
+        val spoofs = listOf(
+            "dumpsys battery || true" to "exit code: 0\nstdout:\nlevel: 90",
+            "dumpsys battery; echo done" to "exit code: 0\nstdout:\nlevel: 90\ndone",
+            "echo dumpsys battery" to "exit code: 0\nstdout:\ndumpsys battery",
+            "printf 'level: 90'" to "exit code: 0\nstdout:\nlevel: 90",
+            // UNKNOWN: no explicit exit line clears nothing.
+            "dumpsys battery" to "level: 90",
+            "dumpsys battery > /sdcard/state.txt" to "exit code: 0",
+            "getprop \$(cat /sdcard/prop)" to "exit code: 0\nstdout:\n1",
+            // Generic inspection is not a live-state check.
+            "ls -la" to "exit code: 0\nstdout:\nstate.txt",
+            "cat state.txt" to "exit code: 0\nstdout:\nok",
+        )
+        for ((command, output) in spoofs) {
+            val checks = VerificationEvidence.collect(failed + exchange(command, output, false, "b"))
+            assertTrue(command, checks.any { it.status == CheckStatus.NOT_RUN })
+            assertTrue(command, checks.none { it.status == CheckStatus.PASSED })
+        }
+        // A failed inspection adds no row and does not stale a pass.
+        assertTrue(VerificationEvidence.collect(
+            exchange("dumpsys battery", "exit code: 1", true)).isEmpty())
+        val inspected = VerificationEvidence.collect(
+            exchange("npm test") + exchange("pidof com.example", "exit code: 1", true, "b"))
+        assertEquals(listOf(CheckStatus.PASSED), inspected.map { it.status })
+        // A mutating command clears only its exact same failure.
+        val other = VerificationEvidence.collect(
+            failed + exchange("rm -rf build/other", id = "b"))
+        assertTrue(other.any { it.status == CheckStatus.NOT_RUN })
+        assertTrue(VerificationEvidence.collect(
+            failed + exchange("rm -rf build/tmp", id = "b")).isEmpty())
+    }
 }

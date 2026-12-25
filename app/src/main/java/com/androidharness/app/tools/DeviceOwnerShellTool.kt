@@ -35,23 +35,49 @@ class DeviceOwnerShellTool(private val manager: DhizukuManager, private val acce
             val guarded = ShellScriptSyntaxGuard.prepare(command, java.io.File("/"))
             val result = manager.run(ShellPipefail.wrap(guarded), timeout * 1000L, ctx.onToolProgress)
             access.recordOwnerExecution()
-            val noMatch = shellExitNoMatchInformational(
-                command, result.exitCode, result.stderr, result.timedOut)
-            val chainNote = if (!result.timedOut && !noMatch)
-                shellChainFailureNote(command, result.exitCode, result.stderr) else null
-            val masked = result.exitCode == 0 && chainNote != null
-            ToolResult((result.exitCode == 0 || noMatch) && !result.timedOut && !masked, buildString {
+            val verdict = deviceOwnerShellVerdict(
+                command, result.exitCode, result.output, result.stderr, result.timedOut)
+            ToolResult(verdict.ok, buildString {
                 appendLine("Dhizuku Device Owner app UID (not ADB/root).")
                 appendLine("exit code: ${result.exitCode}; timeout: ${result.timedOut}")
-                if (!result.timedOut) {
-                    exitCodeExplanation(result.exitCode, command, result.stderr, "/")
-                        ?.let { appendLine(it) }
-                    chainNote?.let { appendLine(it) }
-                }
+                verdict.notes.forEach { appendLine(it) }
                 appendLine("stdout (JSON string): ${JsonPrimitive(result.output)}")
                 append("stderr (JSON string): ${JsonPrimitive(result.stderr)}")
             }, execution = listOf(ExecutionReceipt(DeviceBackend.DHIZUKU)))
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { ToolResult(false, e.message ?: "Dhizuku is unavailable; reconnect in Settings.") }
     }
+}
+
+internal data class DeviceOwnerShellVerdict(val ok: Boolean, val notes: List<String>)
+
+/**
+ * Same exit honesty as the shell tool, including SIGPIPE parity:
+ * exit 141 with captured stdout from a truncating consumer (head,
+ * grep -m) is truncated success with the SIGPIPE note, not a
+ * failure, and suppresses the generic explanation and chain note
+ * exactly as ShellTool does. A bare 141, empty stdout, a
+ * non-truncating pipeline, or a timeout stays failure. Final-grep
+ * no-match stays informational; a masked chain failure still vetoes
+ * exit 0.
+ */
+internal fun deviceOwnerShellVerdict(
+    command: String, exitCode: Int, stdout: String, stderr: String, timedOut: Boolean,
+): DeviceOwnerShellVerdict {
+    val sigpipeTruncated = shellSigpipeTruncated(command, exitCode, stdout, timedOut)
+    val noMatch = shellExitNoMatchInformational(command, exitCode, stderr, timedOut)
+    val chainNote = if (!timedOut && !sigpipeTruncated && !noMatch)
+        shellChainFailureNote(command, exitCode, stderr) else null
+    val masked = exitCode == 0 && chainNote != null
+    val notes = buildList {
+        if (sigpipeTruncated) add(shellSigpipeNote(command))
+        else if (!timedOut) {
+            exitCodeExplanation(exitCode, command, stderr, "/")?.let { add(it) }
+        }
+        chainNote?.let { add(it) }
+    }
+    return DeviceOwnerShellVerdict(
+        ok = !timedOut && (exitCode == 0 || noMatch || sigpipeTruncated) && !masked,
+        notes = notes,
+    )
 }

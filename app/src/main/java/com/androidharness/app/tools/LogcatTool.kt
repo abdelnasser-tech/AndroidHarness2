@@ -164,66 +164,72 @@ class DefaultLogcatRunner(
         if (router?.deviceAccess != null) {
             fun quote(value: String) = "'" + value.replace("'", "'\\''") + "'"
             val cwd = java.io.File("/")
-            val pid = query.packageName?.let { pkg ->
-                router.run("/system/bin/pidof ${quote(pkg)}", cwd, 3_000, 1024).rawOutput.trim()
-                    .split(Regex("\\s+")).firstOrNull { it.isNotEmpty() && it.all(Char::isDigit) }
-            }
-            val result = router.run(buildLogcatArgs(query, pid).joinToString(" ", transform = ::quote), cwd, 15_000, ReadLogcatTool.MAX_OUTPUT_CHARS)
-            val partial = result.exitCode != 0 || result.timedOut
-            return LogcatRunResult(!partial,
-                (if (partial) "[partial: logcat exited ${result.exitCode}${if (result.timedOut) " / timed out" else ""}; output may be incomplete]\n" else "") +
-                    result.rawOutput.ifBlank { result.rawStderr }, pid, result.note)
+            val pidResolution = query.packageName?.let { pkg ->
+                val pidof = router.run("/system/bin/pidof ${quote(pkg)}", cwd, 3_000, 1024)
+                logcatPidofVerdict(pidof.exitCode, pidof.timedOut, pidof.rawOutput, pidof.rawStderr)
+            } ?: LogcatPidResolution(null, null)
+            val cmdArgs = buildLogcatArgs(query, pidResolution.pid)
+            val result = router.run(cmdArgs.joinToString(" ", transform = ::quote), cwd, 15_000, ReadLogcatTool.MAX_OUTPUT_CHARS)
+            return logcatRunResult(
+                exitCode = result.exitCode, timedOut = result.timedOut,
+                stdout = result.rawOutput, stderr = result.rawStderr,
+                pid = pidResolution.pid, pidProblem = pidResolution.problem,
+                tierNote = result.note,
+                expectedPipeline = cmdArgs.firstOrNull() == "/system/bin/sh",
+                captureTruncated = result.stdoutTruncated || result.stderrTruncated,
+            )
         }
         val isPrivileged = shizuku != null &&
             shizuku.state.value == ShizukuState.GRANTED &&
             shizuku.serviceState.value.isReady
 
-        // Resolve PID for package if specified
-        var pid: String? = null
-        if (!query.packageName.isNullOrBlank()) {
-            pid = resolvePid(query.packageName, isPrivileged)
-        }
+        // Resolve PID for package if specified. Only pidof exit 1 with
+        // no pid means "not running"; any other failure leaves the PID
+        // unknown and the result partial, never a false not-running.
+        val pidResolution = if (!query.packageName.isNullOrBlank()) {
+            resolvePid(query.packageName, isPrivileged)
+        } else LogcatPidResolution(null, null)
 
-        val cmdArgs = buildLogcatArgs(query, pid)
+        val cmdArgs = buildLogcatArgs(query, pidResolution.pid)
 
         return if (isPrivileged) {
-            runPrivilegedLogcat(cmdArgs, pid)
+            runPrivilegedLogcat(cmdArgs, pidResolution)
         } else {
-            runLocalLogcat(cmdArgs, pid)
+            runLocalLogcat(cmdArgs, pidResolution)
         }
     }
 
-    private suspend fun resolvePid(packageName: String, isPrivileged: Boolean): String? {
+    private suspend fun resolvePid(packageName: String, isPrivileged: Boolean): LogcatPidResolution {
         val pidCmd = arrayOf("/system/bin/pidof", packageName)
-        val raw = if (isPrivileged) {
-            shizuku?.runPrivileged(pidCmd, env = null, dir = null, timeoutMs = 3_000, maxBytes = 256)?.output
-        } else {
-            runCatching {
-                val p = ProcessBuilder(*pidCmd).start()
-                val out = p.inputStream.bufferedReader().readText()
-                p.waitFor(2, TimeUnit.SECONDS)
-                out
-            }.getOrNull()
+        if (isPrivileged) {
+            val result = shizuku?.runPrivileged(pidCmd, env = null, dir = null, timeoutMs = 3_000, maxBytes = 256)
+                ?: return LogcatPidResolution(null,
+                    "pidof runner unavailable; package PID unknown")
+            return logcatPidofVerdict(result.exitCode, result.timedOut, result.output, result.stderr)
         }
-        val firstPid = raw?.trim()?.split(Regex("\\s+"))?.firstOrNull { it.all { c -> c.isDigit() } }
-        return firstPid?.takeIf { it.isNotEmpty() }
+        return runCatching {
+            val result = runLocalProcessBounded(pidCmd.toList(), timeoutMs = 2_000, maxChars = 256)
+            logcatPidofVerdict(result.exitCode ?: -1, result.timedOut, result.stdout, result.stderr)
+        }.getOrElse {
+            LogcatPidResolution(null, "pidof could not run (${it.message}); package PID unknown")
+        }
     }
 
-    internal fun buildLogcatArgs(query: LogcatQuery, pid: String?): List<String> {
+    internal fun buildLogcatArgs(query: LogcatQuery, pid: String?, binDir: String = "/system/bin"): List<String> {
         val hasFilters = !query.tag.isNullOrBlank() ||
             query.level != "V" ||
             !query.filter.isNullOrBlank() ||
             !query.packageName.isNullOrBlank()
 
         if (!hasFilters) {
-            val args = mutableListOf("/system/bin/logcat", "-d", "-t", query.lines.toString())
+            val args = mutableListOf("$binDir/logcat", "-d", "-t", query.lines.toString())
             if (!query.buffer.isNullOrBlank() && query.buffer != "default") {
                 args.addAll(listOf("-b", query.buffer))
             }
             return args
         }
 
-        val logcatArgs = mutableListOf("/system/bin/logcat", "-d")
+        val logcatArgs = mutableListOf("$binDir/logcat", "-d")
         if (!query.buffer.isNullOrBlank() && query.buffer != "default") {
             logcatArgs.addAll(listOf("-b", query.buffer))
         }
@@ -240,17 +246,34 @@ class DefaultLogcatRunner(
         val f1 = query.filter.orEmpty()
         val f2 = if (pid == null && !query.packageName.isNullOrBlank()) query.packageName else ""
 
+        // Per-stage status, not just logcat's: the old epilogue exited
+        // PIPESTATUS[0], so a grep error (2) or tail failure was masked
+        // by a healthy logcat. PIPESTATUS is captured in one expansion
+        // (mksh and bash both provide it; the inner shell is always
+        // /system/bin/sh), reported on stderr under a marker the Kotlin
+        // side parses, and the script exit is the first bad stage.
+        // A grep exit 1 is no-matches, informational like the shell
+        // tool's final-grep rule. No PIPESTATUS at all is unknown
+        // stage status and fails instead of masking.
         val script = "lines=\$1; f1=\$2; f2=\$3; shift 3; " +
-            "if [ -n \"\$f1\" ] && [ -n \"\$f2\" ]; then " +
-            "/system/bin/logcat \"\$@\" | /system/bin/grep -F -i -- \"\$f1\" | /system/bin/grep -F -i -- \"\$f2\" | /system/bin/tail -n \"\$lines\"; " +
-            "elif [ -n \"\$f1\" ]; then " +
-            "/system/bin/logcat \"\$@\" | /system/bin/grep -F -i -- \"\$f1\" | /system/bin/tail -n \"\$lines\"; " +
-            "elif [ -n \"\$f2\" ]; then " +
-            "/system/bin/logcat \"\$@\" | /system/bin/grep -F -i -- \"\$f2\" | /system/bin/tail -n \"\$lines\"; " +
-            "else " +
-            "/system/bin/logcat \"\$@\" | /system/bin/tail -n \"\$lines\"; " +
+            "if [ -n \"\$f1\" ] && [ -n \"\$f2\" ]; then names='logcat grep grep tail'; " +
+            "\"\$@\" | $binDir/grep -F -i -- \"\$f1\" | $binDir/grep -F -i -- \"\$f2\" | $binDir/tail -n \"\$lines\"; " +
+            "elif [ -n \"\$f1\" ]; then names='logcat grep tail'; " +
+            "\"\$@\" | $binDir/grep -F -i -- \"\$f1\" | $binDir/tail -n \"\$lines\"; " +
+            "elif [ -n \"\$f2\" ]; then names='logcat grep tail'; " +
+            "\"\$@\" | $binDir/grep -F -i -- \"\$f2\" | $binDir/tail -n \"\$lines\"; " +
+            "else names='logcat tail'; " +
+            "\"\$@\" | $binDir/tail -n \"\$lines\"; " +
             "fi; " +
-            "exit \${PIPESTATUS[0]}"
+            "set -- \"\${PIPESTATUS[@]}\"; " +
+            "if [ \$# -eq 0 ]; then printf '%s\\n' '$LOGCAT_STAGE_MARKER unknown' >&2; exit 1; fi; " +
+            "status=''; verdict=0; " +
+            "for name in \$names; do code=\${1:-unknown}; if [ \$# -gt 0 ]; then shift; fi; " +
+            "status=\"\$status \$name:\$code\"; " +
+            "case \"\$name:\$code\" in grep:1) ;; *:0) ;; *) " +
+            "if [ \$verdict -eq 0 ]; then case \"\$code\" in ''|*[!0-9]*) verdict=1;; *) verdict=\$code;; esac; fi;; esac; done; " +
+            "if [ \$# -gt 0 ]; then status=\"\$status extra:\$*\"; if [ \$verdict -eq 0 ]; then verdict=1; fi; fi; " +
+            "printf '$LOGCAT_STAGE_MARKER%s\\n' \"\$status\" >&2; exit \$verdict"
 
         return listOf(
             "/system/bin/sh",
@@ -263,7 +286,9 @@ class DefaultLogcatRunner(
         ) + logcatArgs
     }
 
-    private suspend fun runPrivilegedLogcat(args: List<String>, pid: String?): LogcatRunResult {
+    private suspend fun runPrivilegedLogcat(
+        args: List<String>, pidResolution: LogcatPidResolution,
+    ): LogcatRunResult {
         val result = shizuku?.runPrivileged(
             args.toTypedArray(),
             env = null,
@@ -271,52 +296,27 @@ class DefaultLogcatRunner(
             timeoutMs = 15_000,
             maxBytes = ReadLogcatTool.MAX_OUTPUT_CHARS,
         ) ?: return LogcatRunResult(false, "Shizuku runner returned no result.")
-
-        return if (result.exitCode == 0) {
-            LogcatRunResult(
-                ok = true,
-                output = result.output,
-                pid = pid,
-                tierNote = null,
-            )
-        } else {
-            LogcatRunResult(
-                ok = false,
-                output = "[partial: logcat exited ${result.exitCode}; output may be incomplete]\n" +
-                    result.output.ifBlank { result.stderr },
-            )
-        }
+        return logcatRunResult(
+            exitCode = result.exitCode, timedOut = result.timedOut,
+            stdout = result.output, stderr = result.stderr,
+            pid = pidResolution.pid, pidProblem = pidResolution.problem,
+            tierNote = null,
+            expectedPipeline = args.firstOrNull() == "/system/bin/sh",
+            captureTruncated = result.stdoutTruncated || result.stderrTruncated,
+        )
     }
 
-    private fun runLocalLogcat(args: List<String>, pid: String?): LogcatRunResult {
+    private fun runLocalLogcat(args: List<String>, pidResolution: LogcatPidResolution): LogcatRunResult {
         return try {
-            val process = ProcessBuilder(args).start()
-            val reader = BufferedReader(InputStreamReader(process.inputStream))
-            val sb = StringBuilder()
-            var line: String?
-            while (reader.readLine().also { line = it } != null) {
-                sb.append(line).append('\n')
-                if (sb.length >= ReadLogcatTool.MAX_OUTPUT_CHARS) break
-            }
-            val finished = process.waitFor(15, TimeUnit.SECONDS)
-            val output = sb.toString()
-            val exitCode = if (finished) process.exitValue() else -1
-            if (exitCode != 0) {
-                val stderr = runCatching { process.errorStream.bufferedReader().readText() }.getOrDefault("")
-                return LogcatRunResult(
-                    ok = false,
-                    output = "[partial: logcat exited $exitCode${if (!finished) " / timed out" else ""}; output may be incomplete]\n" +
-                        output.ifBlank { stderr },
-                )
-            }
-
-            val tierNote = "[note: running without Shizuku privileges; modern Android only permits reading this app's own logs. Connect Shizuku in Settings → Terminal for device-wide logcat]"
-
-            LogcatRunResult(
-                ok = true,
-                output = output,
-                pid = pid,
-                tierNote = tierNote,
+            val result = runLocalProcessBounded(
+                args, timeoutMs = 15_000, maxChars = ReadLogcatTool.MAX_OUTPUT_CHARS)
+            logcatRunResult(
+                exitCode = result.exitCode ?: -1, timedOut = result.timedOut,
+                stdout = result.stdout, stderr = result.stderr,
+                pid = pidResolution.pid, pidProblem = pidResolution.problem,
+                tierNote = "[note: running without Shizuku privileges; modern Android only permits reading this app's own logs. Connect Shizuku in Settings → Terminal for device-wide logcat]",
+                expectedPipeline = args.firstOrNull() == "/system/bin/sh",
+                captureTruncated = result.stdoutTruncated || result.stderrTruncated,
             )
         } catch (e: Exception) {
             LogcatRunResult(
@@ -325,4 +325,192 @@ class DefaultLogcatRunner(
             )
         }
     }
+}
+
+internal const val LOGCAT_STAGE_MARKER = "__AH2_LOGCAT_STAGES__"
+
+internal data class LogcatPidResolution(val pid: String?, val problem: String?)
+
+/**
+ * pidof honesty: exit 0 with a pid is running, exit 1 with no pid is
+ * not running, everything else (other codes, timeout, exit 0 with no
+ * pid, a pid printed on a failing exit) is unknown. Unknown must not
+ * be reported as "not currently running".
+ */
+internal fun logcatPidofVerdict(
+    exitCode: Int, timedOut: Boolean, stdout: String, stderr: String,
+): LogcatPidResolution {
+    val pid = stdout.trim().split(Regex("\\s+"))
+        .firstOrNull { it.isNotEmpty() && it.all(Char::isDigit) }
+    return when {
+        !timedOut && exitCode == 0 && pid != null -> LogcatPidResolution(pid, null)
+        !timedOut && exitCode == 1 && pid == null -> LogcatPidResolution(null, null)
+        else -> LogcatPidResolution(null,
+            "pidof ${if (timedOut) "timed out" else "exited $exitCode"}" +
+                (if (pid != null) " after printing pid $pid" else "") +
+                "; package PID unknown, output is text-matched and may be " +
+                "incomplete or misattributed" +
+                stderr.trim().takeIf { it.isNotEmpty() }
+                    ?.let { " (pidof stderr: ${it.take(200)})" }.orEmpty())
+    }
+}
+
+internal data class LogcatStageStatus(val name: String, val code: Int?)
+
+/** Last stage-marker line in stderr, plus stderr with marker lines removed. */
+internal fun parseLogcatStageStatus(stderr: String): Pair<List<LogcatStageStatus>, String> {
+    var stages: List<LogcatStageStatus> = emptyList()
+    val kept = mutableListOf<String>()
+    for (line in stderr.lines()) {
+        val trimmed = line.trim()
+        if (trimmed.startsWith(LOGCAT_STAGE_MARKER)) {
+            stages = trimmed.removePrefix(LOGCAT_STAGE_MARKER).trim()
+                .split(Regex("\\s+")).filter { it.isNotEmpty() }.map { token ->
+                    val name = token.substringBefore(':')
+                    LogcatStageStatus(name, token.substringAfter(':', "").toIntOrNull())
+                }
+        } else {
+            kept += line
+        }
+    }
+    return stages to kept.joinToString("\n").trim()
+}
+
+/** grep exit 1 is no-matches (informational); any other nonzero or unknown stage fails. */
+internal fun logcatStageFailed(stage: LogcatStageStatus): Boolean =
+    !(stage.code == 0 || (stage.name == "grep" && stage.code == 1))
+
+/**
+ * One verdict for every logcat route. Partial (not ok) when the
+ * runner timed out, exited nonzero, a pipeline stage failed, the
+ * expected stage marker is missing, or pidof left the PID unknown.
+ * Partial output keeps stdout and the cleaned stderr: the old code
+ * dropped stderr whenever stdout was non-blank, hiding exactly the
+ * stage error that made the result partial.
+ */
+internal fun logcatRunResult(
+    exitCode: Int,
+    timedOut: Boolean,
+    stdout: String,
+    stderr: String,
+    pid: String?,
+    pidProblem: String?,
+    tierNote: String?,
+    expectedPipeline: Boolean,
+    captureTruncated: Boolean = false,
+): LogcatRunResult {
+    val (stages, cleanStderr) = parseLogcatStageStatus(stderr)
+    val failedStages = stages.filter(::logcatStageFailed)
+    val reasons = mutableListOf<String>()
+    if (timedOut) reasons += "logcat timed out"
+    if (failedStages.isNotEmpty()) {
+        reasons += "pipeline stage failure (" +
+            stages.joinToString(", ") { "${it.name}=${it.code?.toString() ?: "unknown"}" } + ")"
+    } else if (exitCode != 0) {
+        reasons += "logcat exited $exitCode"
+    }
+    if (expectedPipeline && stages.isEmpty() && !timedOut) {
+        reasons += "pipeline stage status unknown (no stage marker)"
+    }
+    pidProblem?.let { reasons += it }
+    val truncatedNote = if (captureTruncated)
+        "[note: logcat capture was capped; some log lines were dropped]" else null
+    if (reasons.isEmpty()) {
+        return LogcatRunResult(
+            ok = true, output = stdout, pid = pid,
+            tierNote = listOfNotNull(tierNote, truncatedNote)
+                .joinToString("\n").ifBlank { null },
+        )
+    }
+    val body = buildString {
+        append(stdout.trimEnd())
+        if (cleanStderr.isNotEmpty()) {
+            if (isNotEmpty()) append("\n")
+            append("[stderr]\n").append(cleanStderr)
+        }
+        truncatedNote?.let {
+            if (isNotEmpty()) append("\n")
+            append(it)
+        }
+    }
+    return LogcatRunResult(
+        ok = false,
+        output = "[partial: ${reasons.joinToString("; ")}; output may be incomplete]" +
+            if (body.isEmpty()) "" else "\n$body",
+        pid = pid,
+        tierNote = tierNote,
+    )
+}
+
+internal data class LocalProcessResult(
+    val exitCode: Int?,
+    val timedOut: Boolean,
+    val stdout: String,
+    val stderr: String,
+    val stdoutTruncated: Boolean,
+    val stderrTruncated: Boolean,
+)
+
+/**
+ * Bounded local process: stdout and stderr drain concurrently on
+ * daemon threads (the old reader left stderr undrained, so a chatty
+ * stderr deadlocked against the pipe buffer, and breaking at the
+ * stdout cap left the child blocked on a full pipe with no destroy).
+ * Storage is capped per stream but draining continues past the cap.
+ * On timeout the child is destroyed, then forcibly, each wait
+ * bounded; drainer joins are bounded too.
+ */
+internal fun runLocalProcessBounded(
+    args: List<String>, timeoutMs: Long, maxChars: Int,
+): LocalProcessResult {
+    val process = ProcessBuilder(args).start()
+    runCatching { process.outputStream.close() }
+    class Drain(val text: StringBuilder = StringBuilder()) {
+        @Volatile var truncated: Boolean = false
+    }
+    fun drainer(stream: java.io.InputStream, drain: Drain): Thread =
+        Thread {
+            runCatching {
+                BufferedReader(InputStreamReader(stream)).use { reader ->
+                    val buffer = CharArray(4096)
+                    while (true) {
+                        val read = reader.read(buffer)
+                        if (read < 0) break
+                        synchronized(drain.text) {
+                            val room = maxChars - drain.text.length
+                            if (room >= read) {
+                                drain.text.append(buffer, 0, read)
+                            } else {
+                                if (room > 0) drain.text.append(buffer, 0, room)
+                                drain.truncated = true
+                            }
+                        }
+                    }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+    val outDrain = Drain()
+    val errDrain = Drain()
+    val outThread = drainer(process.inputStream, outDrain)
+    val errThread = drainer(process.errorStream, errDrain)
+    var finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS)
+    val timedOut = !finished
+    if (!finished) {
+        process.destroy()
+        finished = process.waitFor(500, TimeUnit.MILLISECONDS)
+        if (!finished) {
+            process.destroyForcibly()
+            finished = process.waitFor(500, TimeUnit.MILLISECONDS)
+        }
+    }
+    outThread.join(500)
+    errThread.join(500)
+    return LocalProcessResult(
+        exitCode = if (finished) runCatching { process.exitValue() }.getOrNull() else null,
+        timedOut = timedOut,
+        stdout = synchronized(outDrain.text) { outDrain.text.toString() },
+        stderr = synchronized(errDrain.text) { errDrain.text.toString() },
+        stdoutTruncated = outDrain.truncated,
+        stderrTruncated = errDrain.truncated,
+    )
 }

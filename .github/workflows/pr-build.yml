@@ -15,6 +15,7 @@ on:
       - "**/*.gradle.kts"
       - "gradle.properties"
       - ".github/workflows/pr-build.yml"
+      - "scripts/regression_gates.py"
 
 permissions:
   contents: read

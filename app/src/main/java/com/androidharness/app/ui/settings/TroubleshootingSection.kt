@@ -135,6 +135,8 @@ internal fun TroubleshootingSection(container: AppContainer, onOpen: (SettingsPa
             NotificationDiagnostic.POSTED_NOT_VISIBLE, NotificationDiagnostic.CHANNEL_BLOCKED,
             NotificationDiagnostic.CHANNEL_MISSING -> DiagnosticState.ISSUE
             NotificationDiagnostic.APP_BLOCKED -> DiagnosticState.OFF
+            // A failed read is not "off"; detail says to refresh.
+            NotificationDiagnostic.UNAVAILABLE -> DiagnosticState.NOT_CHECKED
             else -> if (notifications) DiagnosticState.NOT_CHECKED else DiagnosticState.OFF
         })
     val provenance = "Provenance: versionCode=${BuildConfig.VERSION_CODE} head=${BuildConfig.GIT_HEAD} " +
@@ -142,7 +144,7 @@ internal fun TroubleshootingSection(container: AppContainer, onOpen: (SettingsPa
         "device=${Build.MANUFACTURER} ${Build.MODEL} android=${Build.VERSION.RELEASE} " +
         "abi=${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"} package=${context.packageName}"
     val report = diagnosticReport(BuildConfig.VERSION_NAME, Build.VERSION.SDK_INT, states, providers.size,
-        enabledServers.size, provenance, notificationSnap.diagnostic.name)
+        enabledServers.size, provenance, notificationSnap.reportSummary)
     LaunchedEffect(report) { copied = false }
     Text(stringResource(R.string.settings_troubleshooting_intro),
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

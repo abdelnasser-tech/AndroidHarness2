@@ -202,6 +202,54 @@ internal fun upgradeReturn(row: UsageEventEntity): Triple<String, String, Int>? 
     return Triple(version[0], version[1], idle)
 }
 
+/**
+ * Keepalive could not ping because the exact prefix was
+ * unavailable after the restart. The stop that ended the idle
+ * period may sit in keepalivePriorStop (a later new-turn stop
+ * overwrote keepaliveStop) or still be keepaliveStop itself;
+ * both fields carry the same bounded camel token, whose suffix
+ * varies (AfterProcessRestart, ...NoSnapshot, truncated at 48
+ * chars), so match the exactPrefixUnavailable head only.
+ */
+private fun exactPrefixUnavailableStop(identity: String?): Boolean =
+    listOf("keepalivePriorStop", "keepaliveStop").any { field ->
+        identityField(identity, field)
+            ?.startsWith("exactPrefixUnavailable") == true
+    }
+
+/**
+ * Prefix persistence identity across the restart/update: the
+ * frozen system, tool set, and routing key all recorded
+ * unchanged versus the last sent main request. Without all
+ * three proven same, a cold return cannot be attributed to the
+ * keepalive gap over a local prefix or routing change.
+ */
+private fun prefixIdentityUnchanged(identity: String?): Boolean =
+    identityField(identity, "system") == "same" &&
+        identityField(identity, "tools") == "same" &&
+        identityField(identity, "routingKey") == "same"
+
+/**
+ * Bounded history divergence beside a restart: a recorded
+ * message change within 32 messages of the previous tail beside
+ * append growth (msg[99] of 102->105), or count growth alone.
+ * A deep or shrinking divergence is a real local rewrite and
+ * never qualifies, however the keepalive gap is recorded.
+ */
+private fun boundedRestartHistory(components: List<String>): Boolean {
+    val counts = components.firstNotNullOfOrNull {
+        Regex("""msgCount\((\d+)->(\d+)\)""").matchEntire(it)
+    } ?: return false
+    val from = counts.groupValues[1].toInt()
+    val to = counts.groupValues[2].toInt()
+    if (to <= from) return false
+    val index = components.firstNotNullOfOrNull {
+        Regex("""msg\[(\d+)]\([A-Z]+\)""").matchEntire(it)
+            ?.groupValues?.get(1)?.toIntOrNull()
+    } ?: return true
+    return index >= 16 && from - index in 1..32
+}
+
 private val KEEPALIVE_CAP_LABELS = mapOf(
     "cachedSpendBudget" to "the cached-spend budget",
     "durationCap" to "the 30h duration cap",
@@ -245,11 +293,69 @@ internal fun cacheMissReason(row: UsageEventEntity, force: Boolean = false): Str
     // restart/routing/cold phrases for the same event.
     upgradeReturn(row)?.let { (from, to, idle) ->
         if (!force && row.cachedTokens * 100 >= row.inputTokens * 90) return null
+        val identity = row.cacheIdentity
+        val components = CacheDiagnostics.firstDiffComponents(row.firstDiff)
+        // Dec 25 device row: cold 0% after update, 535 idle
+        // minutes, keepalive exactPrefixUnavailable, restart
+        // divergence at msg[99], system/tools/routing recorded
+        // unchanged. The generic upgrade text blamed a changed
+        // cache key the identity disproves and never named the
+        // exact-prefix gap in plain language, masking the cause
+        // behind restart/history. Name the recorded facts only:
+        // unchanged head, bounded history divergence, unpinged
+        // gap; expiry/eviction and cold routing stay candidates.
+        if (exactPrefixUnavailableStop(identity)) {
+            val msg = components.firstOrNull { it.startsWith("msg[") }
+            val counts = components.firstNotNullOfOrNull {
+                Regex("""msgCount\((\d+)->(\d+)\)""").matchEntire(it)
+            }
+            val divergence = when {
+                msg != null && counts != null -> {
+                    val index = Regex("""msg\[(\d+)]""").find(msg)
+                        ?.groupValues?.get(1)?.toIntOrNull()
+                    val prev = counts.groupValues[1].toInt()
+                    val distance = index?.let { prev - it }
+                    "; the recorded history divergence at $msg" +
+                        (if (distance != null) {
+                            ", $distance messages from the previous tail " +
+                                "($prev->${counts.groupValues[2]})"
+                        } else "") +
+                        ", does not explain 0 cached on the unchanged head"
+                }
+                msg != null ->
+                    "; the recorded history divergence at $msg does not " +
+                        "explain 0 cached on the unchanged head"
+                else -> ""
+            }
+            val unchanged = if (prefixIdentityUnchanged(identity)) {
+                " System, tools, and routing key are recorded unchanged" +
+                    divergence + "."
+            } else if (identityField(identity, "routingKey") == "changed") {
+                " The routing key is recorded changed across the update."
+            } else ""
+            return "Cold after update ($from->$to) and $idle idle minutes: " +
+                "expected once. Keepalive could not ping after the restart " +
+                "because the exact prefix was unavailable " +
+                "(exactPrefixUnavailable), so nothing held the prefix warm " +
+                "across the gap and the whole prefix re-billed uncached." +
+                unchanged +
+                " Provider expiry or eviction during the unpinged gap and " +
+                "cold routing are candidates, not a proven cause; this " +
+                "request re-warms it and keepalive re-arms from here. " +
+                "Identity: $identity."
+        }
+        if (identityField(identity, "routingKey") == "same") {
+            return "Cold after update ($from->$to) and $idle idle minutes: " +
+                "expected once. The routing key is recorded unchanged and " +
+                "nothing held the prefix warm across the gap, so the whole " +
+                "prefix re-billed uncached; this request re-warms it and " +
+                "keepalive re-arms from here. Identity: $identity."
+        }
         return "Cold after update ($from->$to) and $idle idle minutes: " +
             "expected once. The new build may route with a changed cache " +
             "key and nothing held the prefix warm across the gap, so the " +
             "whole prefix re-billed uncached; this request re-warms it " +
-            "and keepalive re-arms from here. Identity: ${row.cacheIdentity}."
+            "and keepalive re-arms from here. Identity: $identity."
     }
     val reason = cacheMissReasonCore(row, force) ?: return null
     val identity = row.cacheIdentity?.takeIf { it.isNotBlank() } ?: return reason
@@ -341,18 +447,35 @@ internal fun cacheMissReason(row: UsageEventEntity, force: Boolean = false): Str
     // wire field identity did not hash remain possibilities.
     val versionChange = identityField(identity, "appVersion")
         ?.split("->")?.takeIf { it.size == 2 && it[0] != it[1] }
+    val coldAfterUpdateComponents =
+        CacheDiagnostics.firstDiffComponents(row.firstDiff)
     val coldAfterUpdate = if (versionChange != null &&
         row.cachedTokens <= 0L &&
-        identityField(identity, "divergenceClass") == "appendOnly" &&
-        identityField(identity, "keepalivePriorStop")
-            ?.startsWith("exactPrefixUnavailableAfterProcessRestart") == true) {
+        exactPrefixUnavailableStop(identity) &&
+        (identityField(identity, "divergenceClass") == "appendOnly" ||
+            // Bounded restart history divergence (msg[99] beside
+            // append growth) with system/tools/routing proven
+            // unchanged is the same unpinged-gap event; the
+            // divergence alone does not explain 0 cached on the
+            // unchanged head. Deep/shrinking divergence, or any
+            // system/tools/routing change, keeps its own kinds
+            // and earns no cold-after-update claim here.
+            (prefixIdentityUnchanged(identity) &&
+                boundedRestartHistory(coldAfterUpdateComponents)))) {
         val stoppedAge = identityField(identity, "keepaliveStoppedAgeMin")
             ?.toIntOrNull()?.takeIf { it >= 0 }
         buildString {
             append(" Cold after update (${versionChange[0]}->${versionChange[1]}):")
-            append(" identity same and history append-only, but keepalive could")
+            if (identityField(identity, "divergenceClass") == "appendOnly") {
+                append(" identity same and history append-only, but keepalive could")
+            } else {
+                append(" system, tools, and routing key recorded unchanged,")
+                coldAfterUpdateComponents.firstOrNull { it.startsWith("msg[") }
+                    ?.let { append(" history divergence at $it,") }
+                append(" but keepalive could")
+            }
             append(" not ping after the restart because the exact prefix was")
-            append(" unavailable")
+            append(" unavailable (exactPrefixUnavailable)")
             if (stoppedAge != null) append(" (stopped $stoppedAge min before this request)")
             append(", so nothing held the prefix warm across the update.")
             append(" The update restart and that keepalive gap are candidates,")
@@ -509,11 +632,21 @@ private fun compactionMissReason(
             "Expected cold compaction compression pass over an oversized summary, separate " +
                 "from the main prefix.$downgrade"
         else ->
-            "Compaction request: this row predates warm/cold recording, so whether " +
-                "it replayed the main prefix is unknown.$downgrade"
+            "Compaction request hit " +
+                "${cachePercentage(row.cachedTokens, row.inputTokens)}% cached: " +
+                "this row predates warm/cold recording, so whether " +
+                "it replayed the main prefix is unknown" +
+                (if (highHit) ".$downgrade"
+                else ", and no recorded label makes this an expected " +
+                    "cold summary.$downgrade")
     }
     val underlying = componentPhrases(
-        components.filter { it !in CacheDiagnostics.COMPACTION_LABELS && it != "none" },
+        // Plain "compaction" is the post-fold main-row label; on
+        // this summary row its phrase ("first request after the
+        // fold, expected cold rebuild") would contradict the
+        // headline and excuse the miss it just named.
+        components.filter { it !in CacheDiagnostics.COMPACTION_LABELS &&
+            it != "none" && it != "compaction" },
         suppressStrip = row.downgradeLevel >= 1,
         highHit = highHit,
         row = row,
@@ -662,16 +795,27 @@ private fun msgChangePhrase(
     components: List<String>,
     row: UsageEventEntity?,
 ): String {
-    (tailAdjacentHistory(components, row) ?: boundedAppendTriple(components, row))?.let { (index, from, to) ->
+    val tailAdjacent = tailAdjacentHistory(components, row)
+    (tailAdjacent ?: boundedAppendTriple(components, row))?.let { (index, from, to) ->
         if (component == "msg[$index](TOOL)" || component.startsWith("msg[$index]")) {
             val uncached = row?.let { it.inputTokens - it.cachedTokens }
             val arithmetic = uncached?.let {
                 "; ${cacheTokenCount(it)} uncached is that suffix plus " +
                     "the appended batch, not a deep prefix rewrite"
             }.orEmpty()
+            // Bounded append growth past the strict tail window
+            // (msg[25] of 75->78 at 95.87%, distance 50) is healthy
+            // by its bounded re-bill share, but it is not
+            // tail-adjacent; naming it so misstates the distance
+            // the same sentence just recorded.
+            val shape = if (tailAdjacent != null) {
+                "a tail-adjacent history finalization beside appended messages"
+            } else {
+                "a bounded append-growth history finalization beside " +
+                    "appended messages"
+            }
             return "History changed at $component, ${from - index} messages " +
-                "from the previous tail ($from->$to): a tail-adjacent " +
-                "history finalization beside appended messages, so " +
+                "from the previous tail ($from->$to): $shape, so " +
                 "only the suffix from there re-billed$arithmetic"
         }
     }
@@ -1062,14 +1206,20 @@ private fun healthyAppendHistory(
         Regex("""msg\[(\d+)]\([A-Z]+\)""").matchEntire(it)
             ?.groupValues?.get(1)?.toIntOrNull()
     } ?: return true
+    val uncached = row.inputTokens - row.cachedTokens
     // Early divergence rewrites most of the prefix even at a high
     // hit on a short request; deep history finalization does not.
     // Beyond 32 messages, a 98%+ hit with at most 2% uncached is
     // still bounded re-bill cost (98.79% device row), not a deep
-    // prefix rewrite worth headlining as a problem.
+    // prefix rewrite worth headlining as a problem. That bounded
+    // share is the proof at any recorded distance or index: an
+    // early index at 98.79% re-billed only 1.21% of input, so the
+    // index floor below must not resurrect it as a problem, while
+    // an early index at a merely high hit (97.72%) still flags.
+    if (row.cachedTokens * 100 >= row.inputTokens * 98 &&
+        uncached * 50 <= row.inputTokens) return true
     if (index < 16) return false
     if (from - index <= 32) return true
-    val uncached = row.inputTokens - row.cachedTokens
     // 95.87% history append device row: bounded 4.13% re-bill at a
     // high hit with growing count is healthy append mechanics, not
     // a headline problem. Low hit / shrinking / system still flag.
@@ -1091,12 +1241,28 @@ internal fun cacheProblemKinds(
     // the upgrade's own routing/params change; counting restart
     // + routing + cold triple-counts it. Any other component
     // (system/tools/history/strip) still earns its own kind below.
+    // One bounded exception (Dec 25: cold 0% after update, 535
+    // idle minutes, keepalive exactPrefixUnavailable, restart
+    // divergence at msg[99]): a tail-bounded history divergence
+    // beside append growth, with system/tools/routing recorded
+    // unchanged, is the same unpinged-gap event, not a separate
+    // restart+history problem masking it; 0 cached on the
+    // unchanged head is what the upgrade kind names. Deep or
+    // shrinking divergence, and any system/tools/routing change,
+    // still earn their own kinds below.
+    val boundedUpgradeHistory =
+        exactPrefixUnavailableStop(row.cacheIdentity) &&
+            prefixIdentityUnchanged(row.cacheIdentity) &&
+            boundedRestartHistory(components)
     if (upgradeReturn(row) != null && components.all { component ->
             component == "none" || component == "append" ||
                 component.startsWith("append(+") ||
                 component.contains("(tail)") ||
                 component == "key" || component == "params" ||
-                component in CacheDiagnostics.FIRST_REQUEST_LABELS
+                component in CacheDiagnostics.FIRST_REQUEST_LABELS ||
+                (boundedUpgradeHistory &&
+                    (component.startsWith("msg[") ||
+                        component.startsWith("msgCount(")))
         }) return listOf("upgradeReturn")
     val highHit = row.cachedTokens * 100 >= row.inputTokens * 90
     // Compaction is not a failure by itself. A warm replay that hits, a
@@ -1106,8 +1272,15 @@ internal fun cacheProblemKinds(
     // replay that misses, a warm-failed fallback, or an unlabeled
     // legacy compaction row that misses is a problem. Other problem
     // components beside an expected compaction still add their kinds.
+    // The plain "compaction" component labels the first main
+    // request after a fold, whose cold rebuild is expected. On a
+    // compaction-class row that same plain label is not a warm/cold
+    // truth label at all: a low summary row carrying only it (4%
+    // of 814k, or 34.23% beside shrink) escaped every kind, cold
+    // included, because the post-fold exemption swallowed the
+    // summary miss itself. Only non-compaction rows get it.
     val expectedCompaction = highHit ||
-        "compaction" in components ||
+        ("compaction" in components && row.cacheClass != "compaction") ||
         components.any { it in setOf(
             "compactionColdDifferentModel", "compactionColdNoPrefix",
             "compactionColdTooLarge", "compactionColdCompression") }

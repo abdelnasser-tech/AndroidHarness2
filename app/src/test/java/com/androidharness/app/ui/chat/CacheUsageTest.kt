@@ -1,6 +1,7 @@
 package com.androidharness.app.ui.chat
 
 import com.androidharness.app.data.db.UsageEventEntity
+import com.androidharness.app.llm.CacheDiagnostics
 import com.androidharness.app.llm.ModelsDev
 import org.junit.Assert.*
 import org.junit.Test
@@ -1188,6 +1189,106 @@ class CacheUsageTest {
             .contains("system"))
     }
 
+    @Test fun `exact healthy append shapes omitted and real compaction problems flag`() {
+        // 95.87% history append, msg[25] of 75->78 (distance 50):
+        // bounded 4.13% re-bill beside append growth is healthy,
+        // omitted from problem copy, and its forced detail must
+        // not call distance 50 tail-adjacent.
+        val exact9587 = row(100000, 95870).copy(
+            cacheClass = "main", firstDiff = "msg[25](TOOL)+msgCount(75->78)")
+        assertTrue(cacheProblemKinds(exact9587).isEmpty())
+        assertNull(problemCacheCopyText(listOf(exact9587)))
+        assertNull(cacheProblemSummary(listOf(exact9587)))
+        val exact9587Reason = cacheMissReason(exact9587, force = true)!!
+        assertTrue(exact9587Reason, exact9587Reason.contains(
+            "msg[25](TOOL), 50 messages from the previous tail (75->78)"))
+        assertTrue(exact9587Reason, exact9587Reason.contains(
+            "bounded append-growth history finalization"))
+        assertTrue(exact9587Reason, exact9587Reason.contains("4,130 uncached"))
+        assertFalse(exact9587Reason, exact9587Reason.contains("tail-adjacent"))
+        assertFalse(exact9587Reason,
+            exact9587Reason.contains("History message count changed"))
+        // Same exact shape behind the restart wrapper stays healthy.
+        assertTrue(cacheProblemKinds(exact9587.copy(
+            firstDiff = "firstRequestPrefixChanged+msg[25](TOOL)+msgCount(75->78)"))
+            .isEmpty())
+        // 98.79% restart append at an early index: the 1.21%
+        // re-bill share is the bound at any index, so the early
+        // index floor must not resurrect restart or history.
+        val exact9879Early = row(100000, 98790).copy(
+            cacheClass = "main",
+            firstDiff = "firstRequestPrefixChanged+msg[5](TOOL)+msgCount(75->78)")
+        assertTrue(cacheProblemKinds(exact9879Early).isEmpty())
+        assertNull(problemCacheCopyText(listOf(exact9879Early)))
+        // Negative controls: early index at 95.87%, the exact
+        // msg[25] shape at a low hit, shrinking count, and
+        // system/tools divergence beside it still flag.
+        assertEquals(listOf("history"), cacheProblemKinds(row(100000, 95870).copy(
+            cacheClass = "main", firstDiff = "msg[5](TOOL)+msgCount(75->78)")))
+        assertEquals(listOf("history"), cacheProblemKinds(row(100000, 50000).copy(
+            cacheClass = "main", firstDiff = "msg[25](TOOL)+msgCount(75->78)")))
+        assertEquals(listOf("history"), cacheProblemKinds(row(100000, 95870).copy(
+            cacheClass = "main", firstDiff = "msg[25](TOOL)+msgCount(78->75)")))
+        assertTrue(cacheProblemKinds(row(100000, 95870).copy(
+            cacheClass = "main",
+            firstDiff = "system[1]+msg[25](TOOL)+msgCount(75->78)"))
+            .contains("system"))
+        assertTrue(cacheProblemKinds(row(100000, 95870).copy(
+            cacheClass = "main",
+            firstDiff = "tools[2]+msg[25](TOOL)+msgCount(75->78)"))
+            .contains("tools"))
+
+        // Real compaction problems still flag. 34.23% warm
+        // compaction beside shrink: compaction plus eviction,
+        // named in problem copy, exact-prefix head-only wording.
+        val shrink3423 = row(100000, 34230).copy(
+            cacheClass = "compaction", firstDiff = "compactionWarm+shrink")
+        assertEquals(listOf("compaction", "eviction"),
+            cacheProblemKinds(shrink3423))
+        val shrinkText = problemCacheCopyText(listOf(shrink3423))!!
+        assertTrue(shrinkText, shrinkText.contains("34.23%"))
+        assertTrue(shrinkText, shrinkText.contains("compaction, eviction/hygiene shrink"))
+        val shrinkReason = cacheMissReason(shrink3423, force = true)!!
+        assertTrue(shrinkReason, shrinkReason.contains("only the shared head"))
+        assertTrue(shrinkReason, shrinkReason.contains("shrunk"))
+        // Post-fold main row beside shrink is not swallowed by
+        // the expected-rebuild exemption either.
+        assertEquals(listOf("eviction"), cacheProblemKinds(row(100000, 34230).copy(
+            cacheClass = "main", firstDiff = "compaction+shrink")))
+
+        // 4% compaction on an 814k prefix, warm exact replay:
+        // compaction kind, problem copy carries it.
+        val compaction814k = row(814000, 32560).copy(
+            cacheClass = "compaction", firstDiff = "compactionWarm")
+        assertEquals(listOf("compaction"), cacheProblemKinds(compaction814k))
+        val compaction814kText = problemCacheCopyText(listOf(compaction814k))!!
+        assertTrue(compaction814kText,
+            compaction814kText.contains("32,560 of 814,000"))
+        assertTrue(compaction814kText, compaction814kText.contains("(4%"))
+        assertTrue(cacheMissReason(compaction814k, force = true)!!
+            .contains("Exact prefix, only head hit"))
+        // Plain post-fold label on the summary row itself is not
+        // a warm/cold truth label: the same 814k/4% and 34.23%
+        // shrink shapes must not escape through that exemption,
+        // and the detail must not excuse them as the expected
+        // post-fold rebuild.
+        val plain814k = compaction814k.copy(firstDiff = "compaction")
+        assertEquals(listOf("compaction"), cacheProblemKinds(plain814k))
+        assertNotNull(problemCacheCopyText(listOf(plain814k)))
+        val plainReason = cacheMissReason(plain814k, force = true)!!
+        assertTrue(plainReason, plainReason.contains("hit 4% cached"))
+        assertTrue(plainReason,
+            plainReason.contains("no recorded label makes this an expected"))
+        assertFalse(plainReason, plainReason.contains("expected cold rebuild"))
+        assertEquals(listOf("compaction", "eviction"),
+            cacheProblemKinds(row(100000, 34230).copy(
+                cacheClass = "compaction", firstDiff = "compaction+shrink")))
+        // The plain label on a main post-fold row stays the
+        // expected cold rebuild, not a problem.
+        assertTrue(cacheProblemKinds(row(814000, 32560).copy(
+            cacheClass = "main", firstDiff = "compaction")).isEmpty())
+    }
+
     @Test fun `drop explained by recorded local change is not provider blame`() {
         val prev = 300000L
         // System/tools/routing/provider changes explain the fall; the
@@ -1448,6 +1549,110 @@ class CacheUsageTest {
             firstDiff = "firstRequestRestart+append(+4)+key+system[0]")
         assertTrue(cacheProblemKinds(systemToo).contains("system"))
         assertFalse(cacheProblemKinds(systemToo).contains("upgradeReturn"))
+    }
+
+    @Test fun `cold after update exact prefix unavailable restart msg99 named once`() {
+        // Dec 25 device evidence: cold 0% after update, 535 idle
+        // minutes, keepalive exactPrefixUnavailable, restart
+        // divergence at msg[99], system/tools/routing recorded
+        // unchanged. One upgrade-return kind naming the unpinged
+        // gap, not restart+history+cold masking it, and no
+        // changed-cache-key claim the identity disproves.
+        val identity = "system=same;tools=same;history=changed;tail=changed;" +
+            "images=same;params=same;routingKey=same;strip=same;wire=same;" +
+            "endpoint=same;model=same;headers=same;keyIdentity=same;" +
+            "retention=sent;idleMin=535;lastMainAgeMin=535;processAgeMin=0;" +
+            "appVersionChanged=1;appVersion=140->141;requestClass=main;" +
+            "divergenceClass=localMutation;" +
+            "msgMutation=99:textChanged:chars1200->1300:count102->105;" +
+            "keepaliveState=stopped;keepalivePings=0;keepaliveLastHit=0.0;" +
+            "keepaliveStop=newUserTurn;" +
+            "keepalivePriorStop=exactPrefixUnavailableAfterProcessRestart;" +
+            "keepaliveStopCap=none;keepaliveStoppedAgeMin=530"
+        // Prefix persistence identity regression: every field the
+        // classifier reads survives identity sanitizing verbatim,
+        // so the unchanged proof cannot silently drop in storage.
+        val sanitized = CacheDiagnostics.sanitizeIdentityDetail(identity)!!
+        for (field in listOf("system=same", "tools=same", "routingKey=same",
+            "idleMin=535", "appVersionChanged=1", "appVersion=140->141",
+            "keepalivePriorStop=exactPrefixUnavailableAfterProcessRestart")) {
+            assertTrue(field, field in sanitized.split(";"))
+        }
+        val cold = row(300000, 0, model = "muse-ember-1.1").copy(
+            firstDiff = "firstRequestPrefixChanged+msg[99](TOOL)+msgCount(102->105)",
+            cacheClass = "main", cacheIdentity = sanitized)
+        assertEquals(listOf("upgradeReturn"), cacheProblemKinds(cold))
+        val summary = cacheProblemSummary(listOf(cold))!!
+        assertTrue(summary, summary.contains(
+            "cold after update + long idle (expected once)"))
+        assertFalse(summary, summary.contains("restart/provider switch"))
+        assertFalse(summary, summary.contains("history change"))
+        val reason = cacheMissReason(cold, force = true)!!
+        assertTrue(reason, reason.startsWith(
+            "Cold after update (140->141) and 535 idle minutes: expected once."))
+        assertTrue(reason, reason.contains(
+            "exact prefix was unavailable (exactPrefixUnavailable)"))
+        assertTrue(reason, reason.contains(
+            "System, tools, and routing key are recorded unchanged"))
+        assertTrue(reason, reason.contains(
+            "msg[99](TOOL), 3 messages from the previous tail (102->105)"))
+        assertTrue(reason, reason.contains(
+            "does not explain 0 cached on the unchanged head"))
+        assertTrue(reason, reason.contains("candidates, not a proven cause"))
+        assertFalse(reason, reason.contains("changed cache key"))
+        val text = problemCacheCopyText(listOf(cold))!!
+        assertTrue(text, text.contains("exactPrefixUnavailable"))
+        assertTrue(text, text.contains("535 idle minutes"))
+
+        // The stop may still sit in keepaliveStop itself, with
+        // the shorter exactPrefixUnavailable token.
+        val stopField = cold.copy(cacheIdentity = sanitized
+            .replace("keepaliveStop=newUserTurn",
+                "keepaliveStop=exactPrefixUnavailable")
+            .replace(
+                "keepalivePriorStop=exactPrefixUnavailableAfterProcessRestart;",
+                ""))
+        assertEquals(listOf("upgradeReturn"), cacheProblemKinds(stopField))
+        assertTrue(cacheMissReason(stopField, force = true)!!
+            .contains("(exactPrefixUnavailable)"))
+
+        // Not masked when the divergence is deep or shrinking,
+        // or system/tools/routing actually changed: those earn
+        // their own kinds and no upgrade-return claim.
+        val deep = cold.copy(
+            firstDiff = "firstRequestPrefixChanged+msg[9](TOOL)+msgCount(102->105)")
+        assertFalse(cacheProblemKinds(deep).contains("upgradeReturn"))
+        assertTrue(cacheProblemKinds(deep).contains("history"))
+        val shrinking = cold.copy(
+            firstDiff = "firstRequestPrefixChanged+msg[99](TOOL)+msgCount(105->102)")
+        assertFalse(cacheProblemKinds(shrinking).contains("upgradeReturn"))
+        assertTrue(cacheProblemKinds(shrinking).contains("history"))
+        val systemChanged = cold.copy(cacheIdentity =
+            sanitized.replace("system=same", "system=changed"))
+        assertFalse(cacheProblemKinds(systemChanged).contains("upgradeReturn"))
+        val routingChanged = cold.copy(cacheIdentity =
+            sanitized.replace("routingKey=same", "routingKey=changed"))
+        assertFalse(cacheProblemKinds(routingChanged).contains("upgradeReturn"))
+        // No exact-prefix gap recorded: no bounded-history
+        // upgrade claim invented for the same msg[99] shape.
+        val noGap = cold.copy(cacheIdentity = sanitized.replace(
+            "exactPrefixUnavailableAfterProcessRestart", "newUserTurn"))
+        assertFalse(cacheProblemKinds(noGap).contains("upgradeReturn"))
+        assertTrue(cacheProblemKinds(noGap).contains("history"))
+
+        // Short idle (no upgrade-return kind): the diagnostic
+        // still names the exact-prefix gap beside restart and
+        // history instead of masking it behind them.
+        val shortIdle = cold.copy(cacheIdentity =
+            sanitized.replace("idleMin=535", "idleMin=35"))
+        assertFalse(cacheProblemKinds(shortIdle).contains("upgradeReturn"))
+        val shortReason = cacheMissReason(shortIdle, force = true)!!
+        assertTrue(shortReason, shortReason.contains(
+            "Cold after update (140->141): system, tools, and routing " +
+                "key recorded unchanged, history divergence at msg[99](TOOL),"))
+        assertTrue(shortReason, shortReason.contains(
+            "exact prefix was unavailable (exactPrefixUnavailable)"))
+        assertTrue(shortReason, shortReason.contains("candidates"))
     }
 
     @Test fun `provably zero savings and miss cost are zero not unknown`() {

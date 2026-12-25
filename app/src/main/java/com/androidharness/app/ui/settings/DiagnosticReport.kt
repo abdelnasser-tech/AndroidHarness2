@@ -33,6 +33,32 @@ fun shizukuDiagnostic(granted: Boolean, ready: Boolean, binding: Boolean, failed
     else -> DiagnosticState.NOT_CHECKED
 }
 
+/**
+ * Provenance is caller-built free text, so it must not be able to forge
+ * extra report lines or grow unbounded: one line, conventional
+ * provenance characters only (versionCode, head, timestamp, timezone,
+ * device model, ABI, package), capped.
+ */
+private fun sanitizedProvenance(raw: String): String =
+    raw.filter { it.isLetterOrDigit() || it in " .:=+-/_()" }
+        .replace(Regex(" +"), " ").trim().take(300)
+
+/**
+ * Device-forensics discipline carried by the export itself, so whoever
+ * investigates from a pasted report inherits the rules. This lives in
+ * the user-shared report text only: never in the frozen system prompt
+ * or tool schemas, so it cannot disturb the prompt cache prefix.
+ */
+private val FORENSICS_DISCIPLINE = listOf(
+    "Search incident memory first, bound every grep and log read, and trace the caller chain before patching.",
+    "Authorship and cause are UNPROVEN until evidence ties an actor to the action; label claims VERIFIED, INFERRED, or UNPROVEN.",
+    "Check the mount namespace before claiming a file or process is absent; visibility differs per namespace.",
+    "Never launch apps with monkey; use am start or an explicit intent.",
+    "Do not change accelerometer_rotation or other rotation settings as a diagnostic probe.",
+    "No logcat shell loops or unbounded dumps; use bounded, filtered log reads.",
+    "No service.d writes or installs without explicit approval.",
+)
+
 /** Export a whitelist of states, never configuration, names, paths or raw errors. */
 fun diagnosticReport(version: String, androidApi: Int, states: Map<DiagnosticArea, DiagnosticState>,
     providerCount: Int, enabledToolCount: Int,
@@ -41,12 +67,14 @@ fun diagnosticReport(version: String, androidApi: Int, states: Map<DiagnosticAre
     // Only a build version's conventional characters may enter the export.
     appendLine("App: ${version.filter { it.isLetterOrDigit() || it in ".-+" }.take(40)}")
     appendLine("Android API: $androidApi")
-    provenance?.let { appendLine(it) }
+    provenance?.let { sanitizedProvenance(it).takeIf { line -> line.isNotEmpty() }?.let { line -> appendLine(line) } }
     notificationDiagnostic?.let { appendLine("Running notification: $it") }
     appendLine("Scope: default provider and default workspace")
     states.forEach { (area, state) -> appendLine("${area.label}: ${state.label}") }
     appendLine("Saved providers: $providerCount")
     appendLine("Enabled MCP servers: $enabledToolCount")
     appendLine("Catalog access does not confirm model generation or remaining quota.")
-    append("Credentials, endpoints, names, file paths, chats and raw logs are excluded.")
+    appendLine("Credentials, endpoints, names, file paths, chats and raw logs are excluded.")
+    appendLine("Device forensics discipline for whoever investigates from this report:")
+    FORENSICS_DISCIPLINE.forEach { appendLine("- $it") }
 }

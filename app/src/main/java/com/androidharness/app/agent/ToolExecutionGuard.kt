@@ -8,8 +8,10 @@ import com.androidharness.app.llm.ProviderConfig
 import com.androidharness.app.llm.RequestOptions
 import com.androidharness.app.tools.FuzzyEdit
 import com.androidharness.app.tools.ToolContext
+import com.androidharness.app.tools.ToolError
 import com.androidharness.app.tools.ToolRegistry
 import com.androidharness.app.tools.ToolResult
+import com.androidharness.app.tools.ToolRetryability
 import com.androidharness.app.tools.WorkspaceToolRouting
 import com.androidharness.app.workspace.ChatWorkspaceFs
 import com.androidharness.app.workspace.WorkspaceFs
@@ -49,6 +51,21 @@ internal fun ToolResult.redacted(): ToolResult =
 internal object ToolExecutionGuard {
     private val json = Json { ignoreUnknownKeys = true }
 
+    /**
+     * Guard refusal with its typed error attached. Output bytes are the
+     * producer text verbatim (history/cache unchanged); the internal
+     * code/retryable/nextAction are what let anti-thrash arm on these
+     * refusals instead of only on text shapes it recognizes. Custom
+     * codes are used where the bare text carried no recovery hint, so
+     * withRecoveryHint appends nothing new to the first failure.
+     */
+    private fun structuredFailure(
+        output: String,
+        code: String,
+        nextAction: String,
+        retryable: ToolRetryability = ToolRetryability.AFTER_CHANGE,
+    ): ToolResult = ToolResult(false, output, error = ToolError(code, retryable, nextAction))
+
     suspend fun executeWithFailureGuard(
         call: ToolCallData,
         deterministicFailures: DeterministicToolFailureLoop,
@@ -75,7 +92,8 @@ internal object ToolExecutionGuard {
                 call.name, previous.count,
                 if (previous.blockedAttempts >= 2)
                     "loop breaker ignored ${previous.blockedAttempts} times: escalating"
-                else "blocked third identical deterministic failure", previous.errorClass,
+                else if (previous.classScope) "blocked repeated structured failure class"
+                else "blocked identical deterministic failure", previous.errorClass,
                 suggestedFix = previous.hint, blocked = true))
             emitResult(blocked)
             // Charge ignored breakers to run budget after answering,
@@ -123,7 +141,7 @@ internal object ToolExecutionGuard {
             if (loopState != null) {
                 activitySink()?.invoke(sessionId, AgentEvent.ToolLoopState(
                     call.name, loopState.count,
-                    if (loopState.count >= 2) "armed: next identical deterministic failure blocked"
+                    if (loopState.armed) "armed: next identical deterministic failure blocked"
                     else "tracking repeated deterministic failure",
                     loopState.errorClass, suggestedFix = loopState.hint))
             } else if (result.ok) {
@@ -215,7 +233,7 @@ internal object ToolExecutionGuard {
         val call = before?.updatedInput?.let { call.copy(argumentsJson = it.toString()) } ?: call
         val ledger = kotlin.coroutines.coroutineContext[RecoveryLedger]
         val cached = if (registry.get(call.name)?.isReadOnly == false) ledger?.result(call) else null
-        val rawResult = (if (before?.denied != null) ToolResult(false, "Plugin hook blocked ${call.name}: ${before.denied}") else cached ?: perform(call, before?.ask, before?.allow == true)).let { result -> result.copy(output = runConfig?.redact(result.output) ?: result.output) }.let { result ->
+        val rawResult = (if (before?.denied != null) structuredFailure("Plugin hook blocked ${call.name}: ${before.denied}", "plugin_hook_blocked", "change the arguments or use a different tool") else cached ?: perform(call, before?.ask, before?.allow == true)).let { result -> result.copy(output = runConfig?.redact(result.output) ?: result.output) }.let { result ->
             // Leading with the tool name keeps this out of the unchanged-retry cache.
             val hint = if (result.ok) null else registry.get(call.name)?.let { emptyArgumentsHint(call.name, call.argumentsJson, it.parametersSchema) }
             if (hint == null) result else result.copy(output = "$hint\n${result.output}")
@@ -316,20 +334,22 @@ internal object ToolExecutionGuard {
         hookAllow: Boolean = false,
     ): ToolResult {
         val tool = registry.get(call.name)
-            ?: return ToolResult(false,
-                com.androidharness.app.tools.ToolNameAliases.unknownMessage(call.name, registry.names()))
+            ?: return structuredFailure(
+                com.androidharness.app.tools.ToolNameAliases.unknownMessage(call.name, registry.names()),
+                com.androidharness.app.tools.ToolErrorCodes.UNKNOWN_TOOL,
+                "pick the exact name from the available tools, or call tool_search")
         val runConfig = kotlin.coroutines.coroutineContext[com.androidharness.app.config.ConfigRunContext]
         val hooked = runConfig?.hooks != null && runConfig.config.plugins.isNotEmpty()
-        if (runConfig?.denies(tool) == true) return ToolResult(false, "${call.name} is disabled by this Code agent's tool rules.")
+        if (runConfig?.denies(tool) == true) return structuredFailure("${call.name} is disabled by this Code agent's tool rules.", "tool_disabled", "use an enabled tool")
         val configPermission = runConfig?.config?.let { com.androidharness.app.config.ConfigToolPolicy.permission(it, tool, mode) } ?: "allow"
-        if (configPermission == "deny") return ToolResult(false, "${call.name} is denied by project configuration.")
+        if (configPermission == "deny") return structuredFailure("${call.name} is denied by project configuration.", "tool_denied_config", "use a tool the project configuration allows")
         val checkpointWorkspace = workspace
         val parsedArgs = try { json.parseToJsonElement(call.argumentsJson).jsonObject }
-        catch (e: Exception) { return ToolResult(false, "Invalid tool arguments: ${e.message}") }
+        catch (e: Exception) { return structuredFailure("Invalid tool arguments: ${e.message}", com.androidharness.app.tools.ToolErrorCodes.INVALID_ARGUMENTS, "fix the argument values to match the tool schema") }
         val route = try { WorkspaceToolRouting.route(tool, parsedArgs, workspace, ToolContext(workspace, mode == PermissionMode.FULL_ACCESS && workspace !is ChatWorkspaceFs, sessionId))
             .also { WorkspaceToolRouting.requireStorage(tool, parsedArgs, it) } }
         catch (e: CancellationException) { throw e }
-        catch (e: Exception) { return ToolResult(false, e.message ?: "Workspace access was denied.") }
+        catch (e: Exception) { return structuredFailure(e.message ?: "Workspace access was denied.", "workspace_access", "verify the workspace and path, or use an allowed route") }
         val workspace = route.workspace
         val sandboxOff = mode == PermissionMode.FULL_ACCESS && checkpointWorkspace !is ChatWorkspaceFs
         val toolContext = ToolContext(workspace, sandboxOff, sessionId,
@@ -346,28 +366,27 @@ internal object ToolExecutionGuard {
         // Settings and plugin changes touch no project files, so Plan mode does not block them; their own approvals still apply.
         if (agentMode == AgentMode.PLAN && !tool.isReadOnlyCall(parsedArgs) && tool !is com.androidharness.app.tools.AppSettingsChangeTool &&
             tool !is com.androidharness.app.tools.AppPluginsTool) {
-            return ToolResult(
-                false,
+            return structuredFailure(
                 "Plan mode is active: ${call.name} was rejected. Modifying files is not allowed in Plan mode. Finish your turn and present your plan for user approval.",
-            )
+                "plan_mode", "present the plan and wait for user approval")
         }
 
         // task spawns a nested read-only agent; handled here, never executed.
         if (call.name == "task") {
             // The schema already hides the tool; this covers a call that was in flight when the switch turned off.
-            if (!host.cavemanSettings().subagentsEnabled) return ToolResult(false, host.subagentsOffMessage)
+            if (!host.cavemanSettings().subagentsEnabled) return structuredFailure(host.subagentsOffMessage, "subagent_disabled", "do the work directly or ask the user to enable subagents")
             val args = runCatching {
                 json.parseToJsonElement(call.argumentsJson).jsonObject
             }.getOrNull()
             val prompt = args?.get("prompt")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-                ?: return ToolResult(false, "task requires a prompt.")
+                ?: return structuredFailure("task requires a prompt.", "missing_prompt", "resend task with a prompt")
             val title = (args["name"] ?: args["title"])?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }?.take(40)
             val background = args["background"]?.jsonPrimitive?.booleanOrNull == true
             if (background && (subagentRuns == null || !host.cavemanSettings().backgroundSubagents)) {
-                return ToolResult(false, "Background delegation is disabled. The user can enable Allow background delegation in Sub-Agent settings. Use a foreground task instead.")
+                return structuredFailure("Background delegation is disabled. The user can enable Allow background delegation in Sub-Agent settings. Use a foreground task instead.", "background_delegation_disabled", "use a foreground task instead")
             }
             val childContext = try { args["agent"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)?.let { runConfig?.child(it) } ?: runConfig }
-                catch (e: IllegalArgumentException) { return ToolResult(false, e.message ?: "Unknown agent.") }
+                catch (e: IllegalArgumentException) { return structuredFailure(e.message ?: "Unknown agent.", "unknown_agent", "pick a configured agent or omit the agent argument") }
             val requestedModel = args["model"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
             // A plugin agent's own model (sonnet, opus, a model id) is used when it resolves here; otherwise the usual subagent model runs it.
             val agentModel = childContext?.config?.agents?.get(childContext.agent)?.model?.takeIf { it.isNotBlank() && it != "inherit" }
@@ -379,7 +398,7 @@ internal object ToolExecutionGuard {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                return ToolResult(false, e.message ?: "Could not configure the subagent model.")
+                return structuredFailure(e.message ?: "Could not configure the subagent model.", "subagent_config_error", "check the subagent model configuration or do the work directly")
             }
             val agentType = childContext?.agent ?: "default"
             val execute: suspend (suspend (AgentEvent) -> Unit) -> ToolResult = { events ->
@@ -422,7 +441,7 @@ internal object ToolExecutionGuard {
                     ?: a["text"]?.jsonPrimitive?.contentOrNull
                     ?: a["query"]?.jsonPrimitive?.contentOrNull
             }?.takeIf { it.isNotBlank() }
-                ?: return ToolResult(false, "ask_user requires a question.")
+                ?: return structuredFailure("ask_user requires a question.", "missing_question", "resend ask_user with a question")
 
             if (agentMode == AgentMode.PLAN) {
                 val qLower = rawQuestion.lowercase()
@@ -438,12 +457,11 @@ internal object ToolExecutionGuard {
                     qLower.contains("shall i begin") ||
                     qLower.contains("want me to build")
                 ) {
-                    return ToolResult(
-                        false,
+                    return structuredFailure(
                         "Plan mode is active: do not ask the user for approval to execute. " +
                             "The app UI automatically displays native 'Approve & execute' buttons to the user when your turn ends. " +
                             "Present your complete plan in your final text response and STOP without calling tools.",
-                    )
+                        "plan_mode", "present the plan and stop without calling tools")
                 }
             }
             val multiSelectFlag = (args["multi_select"] as? kotlinx.serialization.json.JsonPrimitive)
@@ -484,7 +502,7 @@ internal object ToolExecutionGuard {
                     if (host.askUserDumpRejections.size > 64) host.askUserDumpRejections.clear()
                     host.askUserDumpRejections[dumpKey] =
                         (host.askUserDumpRejections[dumpKey] ?: 0) + 1
-                    return ToolResult(false, rejection)
+                    return structuredFailure(rejection, "ask_user_rejected", "ask a genuine bounded question or continue without asking")
                 }
                 host.askUserDumpRejections.remove(dumpKey)
             }
@@ -521,7 +539,7 @@ internal object ToolExecutionGuard {
         if (mode != PermissionMode.FULL_ACCESS) {
             com.androidharness.app.tools.ShellPolicy.denyReason(command.orEmpty(), root, root, runConfig?.skills?.folders().orEmpty())?.let { reason ->
                 if (com.androidharness.app.tools.ShellPolicy.isShellTool(call.name)) {
-                    return ToolResult(false, reason)
+                    return structuredFailure(reason, "shell_denied", "change the command to an allowed form or use a file tool")
                 }
             }
         }
@@ -641,7 +659,7 @@ internal object ToolExecutionGuard {
         val args = try {
             json.parseToJsonElement(call.argumentsJson).jsonObject
         } catch (e: Exception) {
-            return ToolResult(false, "Invalid tool arguments: ${e.message}")
+            return structuredFailure("Invalid tool arguments: ${e.message}", com.androidharness.app.tools.ToolErrorCodes.INVALID_ARGUMENTS, "fix the argument values to match the tool schema")
         }
 
         // Snapshot everything this tool might touch before it runs, and keep
@@ -652,7 +670,7 @@ internal object ToolExecutionGuard {
         checkpointTargets(call.name, args).forEach { path ->
             try { host.checkpointer.snapshot(sessionId, turnId, checkpointWorkspace, route.path(path)) }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { return ToolResult(false, "Could not save undo for ${route.label ?: "workspace"}/$path: ${e.message}. No edit was made.") }
+            catch (e: Exception) { return structuredFailure("Could not save undo for ${route.label ?: "workspace"}/$path: ${e.message}. No edit was made.", "checkpoint_failed", "check workspace storage, or use a tool that needs no undo snapshot") }
             runCatching {
                 val node = workspace.resolve(path)
                 beforeTexts[path] =
@@ -705,10 +723,13 @@ internal object ToolExecutionGuard {
                             tool.execute(args, toolContext)
                         } ?: tool.execute(args, toolContext)
                         }
-                    } ?: ToolResult(false,
+                    } ?: structuredFailure(
                         "[hang guard: ${call.name} produced no result within ${toolTimeoutMs / 1000}s " +
                         "and was cancelled. Do not retry unchanged; shrink the request, " +
-                        "check whether it partially ran, or use a background alternative.]")
+                        "check whether it partially ran, or use a background alternative.]",
+                        com.androidharness.app.tools.ToolErrorCodes.TIMEOUT,
+                        "shrink the request, check whether it partially ran, or use a background alternative",
+                        ToolRetryability.TRANSIENT)
                     outcome = completed
                     completed
                 } finally {

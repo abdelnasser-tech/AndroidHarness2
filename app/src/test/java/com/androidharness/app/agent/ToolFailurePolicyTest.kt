@@ -246,4 +246,143 @@ class ToolFailurePolicyTest {
         loop.record("shell:boom", generic); loop.record("shell:boom", generic)
         assertNotNull(loop.blocked("shell:boom"))
     }
+
+    @Test fun `never retryable blocks second identical attempt and refusal does not reset`() {
+        val loop = DeterministicToolFailureLoop()
+        val sig = "web_fetch:{\"url\":\"https://bad.example\"}"
+        val ssl = ToolResult(false, "The secure connection failed (certificate or TLS problem).",
+            error = ToolError("ssl", ToolRetryability.NEVER, "verify the address is the real service"))
+        assertEquals(1, loop.record(sig, ssl)?.count)
+        val blockedState = loop.blockedAttempt(sig)!!
+        assertEquals(1, blockedState.threshold)
+        val blocked = DeterministicToolFailureLoop.blockedResult("web_fetch", blockedState)
+        assertTrue(blocked.output, blocked.output.contains("already failed 1 time "))
+        assertEquals("loop_breaker", blocked.error?.code)
+        assertEquals(ToolRetryability.NEVER, blocked.error?.retryable)
+        assertEquals("verify the address is the real service", blocked.error?.nextAction)
+        // Recording the refusal itself neither clears nor increments.
+        assertNull(loop.record(sig, blocked))
+        assertNotNull(loop.blocked(sig))
+        assertEquals(1, loop.count(sig))
+        // A user denial is NEVER even without a structured error: the
+        // identical call must not prompt the user a second time.
+        val deniedSig = "shell:{\"command\":\"rm x\"}"
+        loop.record(deniedSig, ToolResult(false, "The user denied permission to run shell."))
+        assertNotNull(loop.blocked(deniedSig))
+    }
+
+    @Test fun `custom and prepended structured failures arm without changing first bytes`() {
+        // Custom code: previously hint == null, record cleared the
+        // streak, identical repeats executed forever.
+        val loop = DeterministicToolFailureLoop()
+        val sig = "shell:{\"command\":\"frobnicate\"}"
+        val custom = ToolResult(false, "Plan mode is active: shell was rejected.",
+            error = ToolError("plan_mode", ToolRetryability.AFTER_CHANGE, "present the plan"))
+        assertEquals(custom.output, withRecoveryHint(custom).output)
+        loop.record(sig, custom)
+        assertNull(loop.blocked(sig))
+        loop.record(sig, custom)
+        val blocked = DeterministicToolFailureLoop.blockedResult("shell", loop.blocked(sig)!!)
+        assertTrue(blocked.output, blocked.output.contains("next step: present the plan"))
+        assertFalse(blocked.output, "plan_mode" in blocked.output)
+        // Known code behind a prepended label: text anchor broken, but
+        // the structured code still arms; first bytes stay producer's.
+        val prepended = ToolResult(false, "Could not click that element. Permission denied: /x",
+            error = ToolError("permission_denied", ToolRetryability.AFTER_CHANGE, "use an allowed route"))
+        assertEquals(prepended.output, withRecoveryHint(prepended).output)
+        val clickSig = "browser_click:{\"selector\":\"#x\"}"
+        loop.record(clickSig, prepended); loop.record(clickSig, prepended)
+        assertNotNull(loop.blocked(clickSig))
+        // Custom code over recognized text keeps the bare-text hint.
+        val routed = ToolResult(false, "Path does not exist: a/b.txt",
+            error = ToolError("workspace_access", ToolRetryability.AFTER_CHANGE))
+        assertEquals("workspace_access", toolErrorClass(routed))
+        assertTrue(deterministicToolFailureHint(routed)!!.contains("file_restore"))
+        // Producer spelling drift is one class; blank code is generic.
+        assertEquals("shell_exit", toolErrorClass(ToolResult(false, "boom",
+            error = ToolError(" Shell-Exit "))))
+        assertEquals("tool_error", toolErrorClass(ToolResult(false, "boom",
+            error = ToolError("  "))))
+    }
+
+    @Test fun `class breaker allows two retries across varied calls then stops`() {
+        val loop = DeterministicToolFailureLoop()
+        fun shellExit(cmd: String) = ToolResult(false, "exit code: 1\nstderr: boom $cmd",
+            error = ToolError("shell_exit", ToolRetryability.AFTER_CHANGE, "change the command"))
+        // Initial attempt plus two retries, each a different signature.
+        for (cmd in listOf("make a", "make b", "make c")) {
+            val sig = "shell:{\"command\":\"$cmd\"}"
+            assertNull(cmd, loop.blocked(sig))
+            loop.record(sig, shellExit(cmd))
+        }
+        // Fourth varied call to the same tool is blocked pre-execution.
+        val fourth = "shell:{\"command\":\"make d\"}"
+        val state = loop.blockedAttempt(fourth)!!
+        assertTrue(state.classScope)
+        assertEquals(3, state.count)
+        val blocked = DeterministicToolFailureLoop.blockedResult("shell", state)
+        assertTrue(blocked.output, blocked.output.contains("shell calls already failed 3 times"))
+        assertTrue(blocked.output, blocked.output.contains("re-arms it"))
+        assertEquals("loop_breaker", blocked.error?.code)
+        // Frozen refusal bytes: parallel records past the threshold
+        // do not change the count wording.
+        assertEquals(blocked.output,
+            DeterministicToolFailureLoop.blockedResult("shell", state.copy(count = 7)).output)
+        // A different tool with the same class is not class-blocked.
+        assertNull(loop.blocked("git_push:{}"))
+        // Progress resets the class streak: a successful recovery step
+        // re-arms the tool, exact states are a separate scope.
+        loop.record("list_dir:{\"path\":\".\"}", ToolResult(true, "entries"))
+        assertNull(loop.blocked(fourth))
+        // State change also re-arms a non-path class streak.
+        for (cmd in listOf("make e", "make f", "make g"))
+            loop.record("shell:{\"command\":\"$cmd\"}", shellExit(cmd))
+        assertNotNull(loop.blocked(fourth))
+        loop.noteStateChange("write_file {\"path\":\"Makefile\"}")
+        assertNull(loop.blocked(fourth))
+    }
+
+    @Test fun `path class breaker matches target across tools not other paths`() {
+        val loop = DeterministicToolFailureLoop()
+        fun missing(path: String) = ToolResult(false, "Path does not exist: $path",
+            error = ToolError("not_found", ToolRetryability.AFTER_CHANGE,
+                "verify the path", targetPath = path))
+        // Same missing target through three different tools/signatures.
+        loop.record("read_file:{\"path\":\"a/b.txt\"}", missing("a/b.txt"))
+        loop.record("file_info:{\"path\":\"./a/b.txt\"}", missing("./a/b.txt"))
+        loop.record("grep:{\"pattern\":\"x\",\"path\":\"a//b.txt\"}", missing("a//b.txt"))
+        // Next call naming that target, any tool/spelling, is blocked.
+        val state = loop.blockedAttempt("list_dir:{\"path\":\"a/b.txt/\"}")!!
+        assertTrue(state.classScope)
+        val blocked = DeterministicToolFailureLoop.blockedResult("list_dir", state)
+        assertTrue(blocked.output, blocked.output.contains("calls for a/b.txt already failed 3 times"))
+        // A corrected call to a different path stays allowed.
+        assertNull(loop.blocked("read_file:{\"path\":\"a/c.txt\"}"))
+        // Unrelated mutation does not reset the path streak; touching
+        // the target does.
+        loop.noteStateChange("shell {\"command\":\"ls database.zip\"}")
+        assertNotNull(loop.blocked("read_file:{\"path\":\"a/b.txt\"}"))
+        loop.noteStateChange("file_restore {\"path\":\"a/b.txt\"}")
+        assertNull(loop.blocked("read_file:{\"path\":\"a/b.txt\"}"))
+    }
+
+    @Test fun `unknown tool variants are exact only and plain text never class blocks`() {
+        val loop = DeterministicToolFailureLoop()
+        // Invented names: a new name may be valid, so no class block;
+        // the identical invented name still blocks exactly.
+        for (name in listOf("frobnicate", "fileinfo", "readfile"))
+            loop.record("$name:{}", ToolResult(false, "Unknown tool: $name",
+                error = ToolError("unknown_tool", ToolRetryability.AFTER_CHANGE)))
+        assertNull(loop.blocked("grep:{}"))
+        loop.record("frobnicate:{}", ToolResult(false, "Unknown tool: frobnicate",
+            error = ToolError("unknown_tool", ToolRetryability.AFTER_CHANGE)))
+        assertNotNull(loop.blocked("frobnicate:{}"))
+        // Plain-text failures (shell stderr can say anything) do not
+        // accumulate a class streak across varied calls.
+        val plain = DeterministicToolFailureLoop()
+        for (cmd in listOf("a", "b", "c"))
+            plain.record("shell:{\"command\":\"$cmd\"}",
+                ToolResult(false, "exit code: 1\nstderr: request timed out"))
+        assertNull(plain.blocked("shell:{\"command\":\"d\"}"))
+    }
 }

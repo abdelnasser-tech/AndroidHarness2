@@ -14,6 +14,7 @@ on:
     paths:
       - "app/**"
       - ".github/workflows/nightly.yml"
+      - "scripts/regression_gates.py"
 
 # GPU publishing uses the AH2_GPU_PUBLISH_TOKEN secret (write on
 # AH2-GPU-Runtime), never GITHUB_TOKEN; nothing here pushes to this

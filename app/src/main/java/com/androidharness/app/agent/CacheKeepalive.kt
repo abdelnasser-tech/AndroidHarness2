@@ -682,12 +682,17 @@ internal fun selectKeepaliveSessions(
         compareBy<KeepaliveCandidate> { it.lastMainAt }.thenBy { it.contextTokens })
         ?: return emptyList()
     val rest = candidates.filter { it.sessionId != mostRecent.sessionId }
-    // Fairness aging: a queued chat that is due and has never pinged
-    // outranks larger covered chats. Without this, update/foreground
-    // re-arm stamped the version, promoteQueued demoted it behind the
-    // same 3 chats, and it stayed at 0 pings for the whole idle period.
+    // Fairness aging: a queued chat whose ping is due outranks
+    // larger covered chats whose next ping is not yet due, however
+    // many pings it already sent. Zero-ping-only aging starved a
+    // chat demoted after its first ping: selection is deterministic,
+    // so the same larger chats won every promoteQueued pass and the
+    // demoted chat sat overdue-queued for the whole idle period
+    // while its prefix went cold. A due ping executed now beats
+    // holding a slot for a not-yet-due chat; after it pings, its
+    // nextPingAt moves out and the larger chat re-wins the slot.
     val overdueQueued = rest
-        .filter { it.queued && it.pingsSent == 0 && it.nextPingAt in 1..now }
+        .filter { it.queued && it.nextPingAt in 1..now }
         .sortedWith(compareBy<KeepaliveCandidate> {
             it.queuedSince.takeIf { q -> q > 0 } ?: it.nextPingAt
         }.thenBy { it.nextPingAt })
@@ -777,12 +782,13 @@ internal fun keepaliveGlobalCapRetryAt(
 /**
  * Whether a stopped record may re-arm on foreground without a
  * new main turn. Only transient stops, only with the exact
- * prefix identity still recorded (the ping re-verifies it by
- * hash before billing, falling back to reconstruction since a
- * stop purges the stored bytes), only inside the idle period's
- * duration/budget/ping caps, and only while the user has
- * keepalive and retention on. Anything else stays stopped until
- * the next main turn arms it fresh.
+ * prefix identity still recorded (the ping re-verifies stored
+ * bytes or reconstruction by hash before billing; exactOptions
+ * only bounds reconstruction, so it no longer blocks re-arm
+ * when stored bytes survive the stop), only inside the idle
+ * period's duration/budget/ping caps, and only while the user
+ * has keepalive and retention on. Anything else stays stopped
+ * until the next main turn arms it fresh.
  */
 internal fun keepaliveShouldRearmTransient(
     record: KeepaliveRecord,
@@ -794,7 +800,7 @@ internal fun keepaliveShouldRearmTransient(
     if (!enabled || !retentionOn) return false
     if (record.state != "stopped") return false
     if (!keepaliveTransientStop(record.detail)) return false
-    if (!record.exactOptions || record.systemHash.isNullOrBlank()) return false
+    if (record.systemHash.isNullOrBlank()) return false
     val economics = CacheKeepalivePolicy.economics(
         record.model.orEmpty(), record.contextTokens, record.maxOutputTokens)
         ?: return false
@@ -1194,6 +1200,106 @@ internal fun keepalivePrefixMismatch(
     }
 }
 
+/**
+ * Whether stored exact bytes may replay for [record] after process
+ * restart or app update. Binding is content plus routing, never
+ * generation or app version: generation equality used to be the
+ * only key, and the exactOptions gate ran before the store was
+ * even read, so a restamp, a crash between record and prefix
+ * save, a hash-format change, or a capture with custom reasoning
+ * discarded a persisted prefix whose system, tools, and routing
+ * were unchanged (device: idle 535m across an update, keepalive
+ * stopped exactPrefixUnavailable, return request 0% cached
+ * despite the 8-chat/24MB store). Acceptance requires every
+ * proof that can still be checked:
+ * - kind and routing identity, when the file carries them, equal
+ *   the record's (legacy files prove routing via hashes below);
+ * - system hash equals the recorded system hash (or its SHA-256);
+ * - tools hash matches in either hash format;
+ * - messages are the recorded prefix by hash, or, when hashes
+ *   cannot prove it (format change, truncated/empty hash list,
+ *   exactOptions=false capture), the stored message ids are an
+ *   exact prefix of the persisted DB ids, proving the stored
+ *   head is still this chat's head.
+ * Any changed system, tool list, route, or history head rejects.
+ */
+internal fun keepaliveStoredPrefixAcceptable(
+    record: KeepaliveRecord,
+    stored: KeepalivePrefixStore.Stored,
+    identity: String,
+    persistedMessageIds: List<String?>,
+): Boolean {
+    if (stored.chat != null && stored.chat != record.chat) return false
+    fun routeMatches(storedValue: String?, recordValue: String?): Boolean =
+        storedValue == null || storedValue == recordValue
+    if (!routeMatches(stored.providerId, record.providerId) ||
+        !routeMatches(stored.model, record.model) ||
+        !routeMatches(stored.baseUrl, record.baseUrl) ||
+        !routeMatches(stored.protocol, record.protocol) ||
+        !routeMatches(stored.cacheRoutingClass, record.cacheRoutingClass)
+    ) return false
+    val snapshot = CachePrefixLogger.snapshot(
+        stored.systemPrompt, stored.tools, stored.messages, identity)
+    val systemMatches =
+        (!record.systemHash.isNullOrBlank() &&
+            snapshot.systemHash == record.systemHash) ||
+            (!record.systemSha256.isNullOrBlank() &&
+                FrozenSystemCache.sha256(stored.systemPrompt) ==
+                record.systemSha256)
+    if (!systemMatches) return false
+    if (!CachePrefixLogger.toolsHashMatches(
+            record.toolsHash.orEmpty(), snapshot)) return false
+    val prefixRecord = KeepalivePrefixRecord(
+        systemHash = record.systemHash.orEmpty(),
+        toolsHash = record.toolsHash.orEmpty(),
+        messageHashes = record.messageHashes.split(",")
+            .filter { it.isNotBlank() },
+        chat = record.chat,
+        wireMessageHashes = record.wireMessageHashes.split(",")
+            .filter { it.isNotBlank() },
+    )
+    if (prefixRecord.messageHashes.isNotEmpty() &&
+        keepalivePrefixMatches(
+            prefixRecord, stored.systemPrompt, stored.tools,
+            stored.messages, identity)) return true
+    val storedIds = stored.messages.map { it.id }
+    return storedIds.isNotEmpty() &&
+        storedIds.all { !it.isNullOrBlank() } &&
+        persistedMessageIds.size >= storedIds.size &&
+        persistedMessageIds.subList(0, storedIds.size) == storedIds
+}
+
+/**
+ * Stop reasons that keep the stored exact prefix for a later
+ * re-arm: transient stops re-arm on foreground, and an
+ * exact-prefix-unavailable stop retries once after an app update
+ * (new code may accept bytes the old build discarded). Deleting
+ * the bytes at stop made both re-arms reconstruction-only, which
+ * is the path that had just failed. Cancel, new user turn,
+ * deletion, truncation, provider change, and cap stops still
+ * purge immediately.
+ */
+internal fun keepaliveStopKeepsStoredPrefix(reason: String): Boolean =
+    keepaliveTransientStop(reason) ||
+        reason.startsWith("exact prefix unavailable")
+
+/**
+ * A chat stopped exact-prefix-unavailable before an app update
+ * gets one re-arm under the new build: the update may have fixed
+ * acceptance (generation/version binding, hash format), and the
+ * ping still verifies system/tools/routing before billing, so a
+ * still-unavailable prefix stops again without a cold call.
+ * Stamping the current version at re-arm makes it once per
+ * upgrade, never a foreground loop.
+ */
+internal fun keepaliveShouldRearmExactUnavailableAfterUpdate(
+    record: KeepaliveRecord,
+    appVersionChanged: Boolean,
+): Boolean = appVersionChanged &&
+    record.state == "stopped" &&
+    record.detail.startsWith("exact prefix unavailable") &&
+    !record.systemHash.isNullOrBlank()
+
 /** Captured generation options rebuilt from the schedule-time record. */
 internal fun reconstructedKeepaliveOptions(
     sessionId: String,
@@ -1537,6 +1643,21 @@ internal fun keepalivePrimaryNetworkType(nextPingAt: Long, now: Long): NetworkTy
 
 internal fun keepaliveMeteredFallbackDelayMs(nextPingAt: Long, now: Long): Long? =
     if (nextPingAt > now) (nextPingAt - now) + 30L * 60L * 1_000L else null
+
+/**
+ * Delay for a queued chat's promotion work. Future due time: fire
+ * then. Already due: promoteQueued has just run selection and this
+ * chat lost, so an immediate worker would only re-run the same
+ * selection in a busy loop; recheck after a bounded interval
+ * instead (a covered chat stopping or finishing a ping re-runs
+ * promotion sooner). Without the recheck, the consumed promotion
+ * worker left a losing queued chat with no work at all, and the
+ * enqueue signature dedupe blocked re-arming it.
+ */
+internal const val KEEPALIVE_PROMOTION_RECHECK_MS = 30L * 60L * 1_000L
+
+internal fun keepalivePromotionDelayMs(nextPingAt: Long, now: Long): Long =
+    if (nextPingAt > now) nextPingAt - now else KEEPALIVE_PROMOTION_RECHECK_MS
 
 class CacheKeepaliveManager(
     private val context: Context,
@@ -1972,6 +2093,23 @@ class CacheKeepaliveManager(
                         appVersionCode = CachePrefixLogger.currentAppVersionCode(),
                     )
                 }
+                // Stopped exact-prefix-unavailable under the old
+                // build: one re-arm under the new build, whose
+                // acceptance may now take the stored bytes. The
+                // version stamp makes it once per upgrade; the
+                // ping re-verifies before billing.
+                keepaliveShouldRearmExactUnavailableAfterUpdate(
+                    record, appVersionChanged(record)) -> {
+                    changed = true
+                    record.copy(
+                        state = "scheduled",
+                        nextPingAt = now,
+                        pingStartedAt = 0L,
+                        detail = "rearmed after app update: " +
+                            record.detail.take(80),
+                        appVersionCode = CachePrefixLogger.currentAppVersionCode(),
+                    )
+                }
                 keepalivePingingStale(record, now) -> {
                     changed = true
                     record.copy(
@@ -2154,8 +2292,14 @@ class CacheKeepaliveManager(
     ) = synchronized(recordsLock) {
         cancelWork(sessionId)
         // Same purge as stop(): an ineligible/gated chat keeps no
-        // stored exact prefix on disk.
-        prefixStore.delete(sessionId)
+        // stored exact prefix on disk. Arming failure is the one
+        // exception: it is transient, foreground recovery re-arms
+        // it, and the prior stored head (system/tools/routing
+        // re-verified, ids still a DB prefix) can still warm most
+        // of the prefix instead of reconstruction-or-nothing.
+        if (!reason.startsWith("arming failed")) {
+            prefixStore.delete(sessionId)
+        }
         val records = loadRecords()
         val now = System.currentTimeMillis()
         val prior = records[sessionId]
@@ -2378,6 +2522,11 @@ class CacheKeepaliveManager(
                     tools = side.tools,
                     messages = side.messages.filterNot { it.ephemeral },
                     chat = chat,
+                    providerId = config.id,
+                    model = config.model,
+                    baseUrl = config.baseUrl,
+                    protocol = config.type.name,
+                    cacheRoutingClass = record.cacheRoutingClass,
                 ),
             )
         }
@@ -2390,8 +2539,8 @@ class CacheKeepaliveManager(
             if (enqueuedSignatures[record.sessionId + "-promote"] == signature) return
             enqueuedSignatures[record.sessionId + "-promote"] = signature
         }
-        val delay = (record.nextPingAt - System.currentTimeMillis())
-            .coerceAtLeast(0L)
+        val delay = keepalivePromotionDelayMs(
+            record.nextPingAt, System.currentTimeMillis())
         val request = OneTimeWorkRequestBuilder<CacheKeepaliveWorker>()
             .setInitialDelay(delay, TimeUnit.MILLISECONDS)
             .setConstraints(
@@ -2450,12 +2599,27 @@ class CacheKeepaliveManager(
         pingMutex.withLock { pingInternal(sessionId, generation) }
 
     private suspend fun pingInternal(sessionId: String, generation: String) {
+        // This worker consumed one of the session's enqueued works
+        // (primary, metered fallback, or promotion). Clear the
+        // enqueue signatures so promoteQueued can re-arm whatever
+        // is still owed: a queued chat that loses promotion, or a
+        // scheduled chat whose worker returned early, otherwise
+        // kept a stale signature that dedupe-blocked every later
+        // enqueue and left it with no work until foreground
+        // recovery happened to change nextPingAt. Re-enqueue is
+        // REPLACE with delays recomputed from the absolute
+        // nextPingAt, and the duplicate guard below stops a
+        // second worker pinging early, so this cannot double-bill.
+        synchronized(enqueuedSignatures) {
+            enqueuedSignatures.remove(sessionId)
+            enqueuedSignatures.remove(sessionId + "-promote")
+        }
         var record = loadRecords()[sessionId] ?: return
         if (record.generation != generation) return
         if (record.state == "queued") {
             // Due-time promotion: re-run coverage selection now.
-            // Overdue zero-ping queued chats outrank larger covered
-            // chats, so this can win a slot and ping in this worker.
+            // Overdue queued chats outrank larger covered chats,
+            // so this can win a slot and ping in this worker.
             promoteQueued()
             record = loadRecords()[sessionId] ?: return
             if (record.generation != generation) return
@@ -2556,31 +2720,33 @@ class CacheKeepaliveManager(
                 afterCapture.filter { it.role == Role.ASSISTANT || it.role == Role.TOOL },
             )
         } else {
+            val catalogs = container.providers.catalogs.first()
+            val identity = current.type.name + "|" + current.baseUrl + "|" + current.model
+            // Exact captured bytes first, bound by content and
+            // routing, not generation, app version, or exactOptions:
+            // those gates used to run before the store was read and
+            // discarded a persisted prefix across restart/update
+            // even with system, tools, and routing unchanged.
+            // exactOptions only bounds reconstruction below.
+            val stored = prefixStore.loadForReplay(sessionId)
+                ?.takeIf {
+                    keepaliveStoredPrefixAcceptable(
+                        record, it, identity, persisted.map { m -> m.id })
+                }
             val prefixRecord = KeepalivePrefixRecord(
-                systemHash = record.systemHash
-                    ?: return stop("exact prefix unavailable after process restart", sessionId, record.generation),
-                toolsHash = record.toolsHash
-                    ?: return stop("exact prefix unavailable after process restart", sessionId, record.generation),
+                systemHash = record.systemHash.orEmpty(),
+                toolsHash = record.toolsHash.orEmpty(),
                 messageHashes = record.messageHashes
-                    .split(",")?.filter { it.isNotBlank() }
-                    ?: return stop("exact prefix unavailable after process restart", sessionId, record.generation),
+                    .split(",").filter { it.isNotBlank() },
                 chat = record.chat,
                 wireMessageHashes = record.wireMessageHashes.split(",").filter { it.isNotBlank() },
             )
-            if (!record.exactOptions) {
+            if (stored == null &&
+                (prefixRecord.systemHash.isBlank() ||
+                    prefixRecord.toolsHash.isBlank() ||
+                    !record.exactOptions)) {
                 return stop("exact prefix unavailable after process restart", sessionId, record.generation)
             }
-            val catalogs = container.providers.catalogs.first()
-            val identity = current.type.name + "|" + current.baseUrl + "|" + current.model
-            // Exact captured bytes first: persisted at schedule time,
-            // generation-bound, and still hash-verified below. Only a
-            // missing/oversized/mismatched store falls back to
-            // re-deriving the prefix from snapshots plus DB history.
-            val stored = prefixStore.load(sessionId, record.generation)
-                ?.takeIf {
-                    keepalivePrefixMatches(
-                        prefixRecord, it.systemPrompt, it.tools, it.messages, identity)
-                }
             val candidate = if (stored != null) {
                 AgentEngine.PersistedPrefix(
                     stored.systemPrompt, stored.tools,
@@ -2609,7 +2775,11 @@ class CacheKeepaliveManager(
                     "exact prefix unavailable after process restart (no snapshot)",
                     sessionId, record.generation)
             }
-            if (!keepalivePrefixMatches(
+            // Stored bytes were already content/routing-verified
+            // above; re-checking them against recorded message
+            // hashes would reintroduce the hash-format discard.
+            // Reconstruction must still match hash for hash.
+            if (stored == null && !keepalivePrefixMatches(
                     prefixRecord, candidate.systemPrompt, candidate.tools,
                     candidate.messages, identity)) {
                 return stop(
@@ -3081,14 +3251,17 @@ class CacheKeepaliveManager(
             return
         }
         cancelWork(sessionId)
-        // A stop ends this idle period's coverage, so the stored
-        // exact prefix goes with it: exact-prefix bytes must not
-        // linger on disk after any stop (gate, provider change, new
-        // turn, truncation). The next main turn re-stores a fresh
-        // prefix when it re-arms keepalive; a rearmed stale stop
-        // falls back to hash-verified reconstruction and stops
-        // safely on mismatch instead of billing a cold call.
-        prefixStore.delete(sessionId)
+        // Terminal stops purge the stored exact prefix: bytes must
+        // not linger after provider change, new turn, truncation,
+        // or a cap. Transient and exact-prefix-unavailable stops
+        // keep them for the foreground/app-update re-arm, which
+        // re-verifies system, tools, and routing before billing;
+        // deleting them here forced that re-arm back onto the
+        // reconstruction path that had just failed, and the
+        // prefix went cold across the update.
+        if (!keepaliveStopKeepsStoredPrefix(reason)) {
+            prefixStore.delete(sessionId)
+        }
         existing?.let { record ->
             val now = System.currentTimeMillis()
             records[sessionId] = record.copy(

@@ -1,6 +1,10 @@
 package com.androidharness.app.agent
 
+import com.androidharness.app.tools.ToolError
+import com.androidharness.app.tools.ToolErrorCodes
 import com.androidharness.app.tools.ToolResult
+import com.androidharness.app.tools.ToolRetryability
+import com.androidharness.app.tools.normalizedToolErrorCode
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -29,7 +33,9 @@ internal fun emptyArgumentsHint(toolName: String, argumentsJson: String, schema:
 internal fun toolErrorClass(result: ToolResult): String? {
     if (result.ok) return null
     // Structured code wins: prepended hints/labels cannot break it.
-    result.error?.code?.takeIf { it.isNotBlank() }?.let { return it }
+    // Normalized, so producer spelling drift cannot split one class,
+    // and a blank code is the generic class, not an escape hatch.
+    result.error?.let { return normalizedToolErrorCode(it.code) }
     val text = result.output.trimStart()
     return when {
         text.startsWith("Image file, not text:", true) -> "image_text_read"
@@ -73,6 +79,10 @@ internal fun toolErrorClass(result: ToolResult): String? {
 
 /** Path named by a "… does not exist: <path>" / "Not a file: <path>" first line. */
 private fun namedPath(result: ToolResult): String? {
+    // Structured target wins: a prepended hint/label moves the path off
+    // the first line, which used to un-scope state-change invalidation.
+    result.error?.targetPath?.trim()?.takeIf { it.isNotEmpty() && it.length <= 300 }
+        ?.let { return it }
     val first = result.output.trimStart().lineSequence().firstOrNull()?.trim().orEmpty()
     val path = first.substringAfter(": ", "").trim().trim('"')
     return path.takeIf { it.isNotEmpty() && it.length <= 300 && !it.contains(' ') }
@@ -102,7 +112,8 @@ internal fun deterministicToolFailureHint(result: ToolResult): String? {
     val text = result.output.trimStart()
     val path = namedPath(result)
     val shown = path?.let { " ($it)" }.orEmpty()
-    return when (toolErrorClass(result)) {
+    val errorClass = toolErrorClass(result)
+    return when (errorClass) {
         "image_text_read" ->
             "Recovery, now in this turn: use the attached image already in context, or call read_image for vision. " +
                 "Do not retry the text reader and do not defer this to a later turn."
@@ -179,8 +190,36 @@ internal fun deterministicToolFailureHint(result: ToolResult): String? {
         "tool_error" -> if (result.error == null) null else
             "Recovery, now in this turn: change the arguments, target, or state, or use a " +
                 "different tool; do not retry unchanged and do not defer this to a later turn."
-        else -> null
+        // Custom structured code over recognized producer text (a
+        // workspace-route refusal saying "Path does not exist: x"):
+        // keep the hint the bare text always carried, so attaching a
+        // typed code never removes guidance or changes first-failure
+        // bytes. The class streak still keys off the structured code.
+        else -> if (result.error == null) null
+            else deterministicToolFailureHint(result.copy(error = null))
     }
+}
+
+/**
+ * Hint the breaker stores and repeats when it blocks. Wider than
+ * [deterministicToolFailureHint]: any structured failure arms the
+ * breaker, including custom codes and known codes whose text anchor a
+ * prepended label broke (permission_denied behind "Could not click…"
+ * used to record nothing and retry forever). Deliberately NOT what
+ * [withRecoveryHint] appends, so first-failure history bytes for those
+ * results stay exactly as the producer wrote them; the generic step
+ * only surfaces in the blocked refusal, which is new bytes either way.
+ * Plain-text failures keep the old rule: no deterministic hint, no arm,
+ * so shell stderr mentioning anything cannot impersonate a class.
+ */
+internal fun breakerHint(result: ToolResult): String? {
+    deterministicToolFailureHint(result)?.let { return it }
+    val error = result.error ?: return null
+    val next = error.nextAction?.trim()?.takeIf { it.isNotEmpty() }
+    return "Recovery, now in this turn: " +
+        (next?.let { "next step: $it. " } ?: "") +
+        "Change the arguments, target, or state, or use a different tool; " +
+        "do not retry unchanged and do not defer this to a later turn."
 }
 
 /**
@@ -203,11 +242,62 @@ private val PATH_ERROR_CLASSES = setOf(
     "image_text_read", "binary_text_read", "unsupported_image",
 )
 
+/** Classes that never class-block: the next call cannot be judged
+ * before it runs (a new tool name may be valid, a different command
+ * may be approved), so only the identical call is breaker-bound. */
+private val NO_CLASS_BLOCK = setOf(
+    ToolErrorCodes.UNKNOWN_TOOL, "subagent_unavailable",
+    ToolErrorCodes.USER_DENIED, ToolErrorCodes.LOOP_BREAKER,
+)
+
+private val PATH_ARG_KEYS = listOf(
+    "path", "file_path", "filePath", "dir", "directory", "cwd", "source", "destination",
+)
+
+/** Same target however spelled: ./a//b/ and a/b are one failure. */
+private fun normalizedTarget(path: String): String {
+    var normalized = path.trim().replace('\\', '/').replace(Regex("/+"), "/")
+    while (normalized.startsWith("./")) normalized = normalized.removePrefix("./")
+    if (normalized.length > 1) normalized = normalized.trimEnd('/')
+    return normalized
+}
+
+private fun toolOfSignature(signature: String): String =
+    signature.substringBefore(':').takeIf { it.isNotBlank() } ?: signature
+
+/** Path-like argument values in a canonical signature, normalized. */
+private fun signatureTargets(signature: String): Set<String> {
+    val args = signature.substringAfter(':', "")
+    val obj = runCatching { Json.parseToJsonElement(args) as? JsonObject }.getOrNull()
+        ?: return emptySet()
+    return PATH_ARG_KEYS.mapNotNull { key ->
+        (obj[key] as? JsonPrimitive)?.takeIf { it.isString }?.content
+    }.map(::normalizedTarget).filter { it.isNotEmpty() }.toSet()
+}
+
 /**
- * Same tool, same canonical args, same deterministic error: two real
- * executions maximum, third blocked. A different error resets that call's
- * count. Any state-changing call clears the tracker, because a retry after
- * state changes is legitimate. Signatures stay in memory only.
+ * Anti-thrash for repeated failures, two scopes:
+ *
+ * Exact: same tool, same canonical args, same error. Two real
+ * executions maximum, third blocked; a typed NEVER (or a user denial)
+ * blocks the second attempt, because one execution already proved the
+ * identical call cannot succeed and re-asking/re-running is pure cost.
+ * A different error resets that call's count.
+ *
+ * Class: structured failures only, varied arguments. At most two
+ * retries per failure class (three failures total) with no intervening
+ * success, then the next matching call is blocked before it runs.
+ * Matching is tool+class, except path failures, which match on
+ * class+normalized target across tools (read_file/file_info/grep on
+ * the same missing path is one thrash; a different path is a corrected
+ * call and stays allowed). Any successful tool result resets class
+ * streaks: the recovery step (list_dir, tool_search, a state change)
+ * succeeding is exactly the progress that re-arms the tool, while the
+ * exact-call state survives it, so interleaving a trivial success
+ * cannot launder an identical repeat. A successful state change also
+ * clears exact states it could plausibly fix (see [noteStateChange]).
+ * Signatures and streaks stay in memory only; nothing here is written
+ * into model-visible history except the blocked refusal itself.
  */
 internal class DeterministicToolFailureLoop {
     data class State(
@@ -218,14 +308,44 @@ internal class DeterministicToolFailureLoop {
         /** Path the failure named, when it named one. Scopes state-change
          *  invalidation to failures the change could actually fix. */
         val targetPath: String? = null,
+        /** Executions allowed before blocking: 1 for NEVER, 2 exact,
+         *  3 class (initial attempt plus at most two retries). */
+        val threshold: Int = 2,
+        /** True when this state is a varied-arguments class streak. */
+        val classScope: Boolean = false,
+        val retryable: ToolRetryability = ToolRetryability.UNKNOWN,
+        val nextAction: String? = null,
+        /** Record order, to pick the freshest matching class streak. */
+        val sequence: Long = 0,
     ) {
         val blockedCount: Int get() = blockedAttempts
+        val armed: Boolean get() = count >= threshold
     }
     private val lock = Any()
     private val states = mutableMapOf<String, State>()
+    private val classStates = mutableMapOf<String, State>()
+    private var sequence = 0L
+
+    /** Exact state if armed, else an armed class streak this call matches. */
+    private fun matchingLocked(signature: String): Pair<String, State>? {
+        states[signature]?.takeIf { it.armed }?.let { return signature to it }
+        val tool = toolOfSignature(signature)
+        val targets = signatureTargets(signature)
+        return classStates.entries
+            .filter { (key, state) ->
+                state.armed && when {
+                    key.startsWith("tool:") -> key == "tool:$tool:${state.errorClass}"
+                    key.startsWith("path:") -> state.targetPath != null &&
+                        normalizedTarget(state.targetPath) in targets
+                    else -> false
+                }
+            }
+            .maxByOrNull { it.value.sequence }
+            ?.let { it.key to it.value }
+    }
 
     fun blocked(signature: String): State? = synchronized(lock) {
-        states[signature]?.takeIf { it.count >= 2 }
+        matchingLocked(signature)?.second
     }
 
     /**
@@ -235,9 +355,9 @@ internal class DeterministicToolFailureLoop {
      * unchanged retry.
      */
     fun blockedAttempt(signature: String): State? = synchronized(lock) {
-        val state = states[signature]?.takeIf { it.count >= 2 } ?: return null
+        val (key, state) = matchingLocked(signature) ?: return null
         val next = state.copy(blockedAttempts = state.blockedAttempts + 1)
-        states[signature] = next
+        if (state.classScope) classStates[key] = next else states[key] = next
         next
     }
 
@@ -245,11 +365,24 @@ internal class DeterministicToolFailureLoop {
     fun noteBlocked(signature: String): State? = blockedAttempt(signature)
 
     fun record(signature: String, result: ToolResult): State? {
-        val hint = deterministicToolFailureHint(result)
-        val errorClass = toolErrorClass(result)
-        if (hint == null || errorClass == null) {
-            // Transient/different outcome resets the consecutive streak
-            // instead of resuming an old count.
+        if (result.ok) {
+            // Progress: class streaks reset (see class doc). The exact
+            // state for a different signature is untouched; this
+            // signature succeeding clears its own failure count.
+            synchronized(lock) { states.remove(signature); classStates.clear() }
+            return null
+        }
+        val errorClass = toolErrorClass(result) ?: return null
+        if (errorClass == ToolErrorCodes.LOOP_BREAKER) {
+            // A refusal fed back through record must not reset the
+            // streak it is enforcing, nor count as a fresh failure.
+            return null
+        }
+        val hint = breakerHint(result)
+        if (hint == null) {
+            // Plain-text transient/unknown outcome resets the exact
+            // consecutive streak instead of resuming an old count.
+            // Class streaks survive: it was not progress.
             clear(signature)
             return null
         }
@@ -257,19 +390,48 @@ internal class DeterministicToolFailureLoop {
         // read "Unknown tool: frobnicate" as a path and scope its
         // invalidation to changes mentioning the tool name.
         val target = if (errorClass in PATH_ERROR_CLASSES) namedPath(result) else null
+        val retryable = result.error?.retryable
+            ?: if (errorClass == ToolErrorCodes.USER_DENIED) ToolRetryability.NEVER
+                else ToolRetryability.AFTER_CHANGE
+        val nextAction = result.error?.nextAction?.trim()?.takeIf { it.isNotEmpty() }
+        val threshold = if (retryable == ToolRetryability.NEVER) 1 else 2
         return synchronized(lock) {
+            val order = ++sequence
             val previous = states[signature]
             val next = if (previous?.errorClass == errorClass)
                 previous.copy(count = previous.count + 1, hint = hint,
-                    targetPath = target ?: previous.targetPath)
-            else State(1, errorClass, hint, targetPath = target)
+                    targetPath = target ?: previous.targetPath,
+                    threshold = threshold, retryable = retryable,
+                    nextAction = nextAction ?: previous.nextAction, sequence = order)
+            else State(1, errorClass, hint, targetPath = target,
+                threshold = threshold, retryable = retryable,
+                nextAction = nextAction, sequence = order)
             states[signature] = next
+            // Class streak: structured failures only. Plain text can
+            // be shell stderr impersonating a class; a typed code is
+            // the producer asserting the class.
+            if (result.error != null && errorClass !in NO_CLASS_BLOCK) {
+                val key = if (errorClass in PATH_ERROR_CLASSES && target != null)
+                    "path:$errorClass:${normalizedTarget(target)}"
+                else "tool:${toolOfSignature(signature)}:$errorClass"
+                val priorClass = classStates[key]
+                val classTarget = target?.let(::normalizedTarget)
+                classStates[key] = if (priorClass != null)
+                    priorClass.copy(count = priorClass.count + 1, hint = hint,
+                        targetPath = classTarget ?: priorClass.targetPath,
+                        retryable = retryable,
+                        nextAction = nextAction ?: priorClass.nextAction,
+                        sequence = order)
+                else State(1, errorClass, hint, targetPath = classTarget,
+                    threshold = 3, classScope = true, retryable = retryable,
+                    nextAction = nextAction, sequence = order)
+            }
             next
         }
     }
 
     fun clear(signature: String) = synchronized(lock) { states.remove(signature) }
-    fun invalidate() = synchronized(lock) { states.clear() }
+    fun invalidate() = synchronized(lock) { states.clear(); classStates.clear() }
 
     /**
      * A successful state-changing call ran. Clear only failures it could
@@ -280,15 +442,24 @@ internal class DeterministicToolFailureLoop {
      * on device a root shell inspecting an unrelated backup between
      * file_info(pass-diag/counts.py) repeats wiped the count, so the
      * identical missing-file call executed a third time before blocking.
+     * Class streaks follow the same scoping.
      */
     fun noteStateChange(changedText: String) = synchronized(lock) {
         val changed = changedText.replace('\\', '/')
-        states.entries.removeIf { (_, state) ->
-            val target = state.targetPath?.replace('\\', '/') ?: return@removeIf true
+        // Path-segment match, not substring: a one-letter parent ("a")
+        // is a substring of almost any command text, which used to
+        // wipe the breaker on unrelated mutations.
+        fun mentions(needle: String): Boolean =
+            Regex("(?<![A-Za-z0-9_.-])" + Regex.escape(needle) + "(?![A-Za-z0-9_.-])")
+                .containsMatchIn(changed)
+        fun fixable(state: State): Boolean {
+            val target = state.targetPath?.replace('\\', '/') ?: return true
             val parent = parentOf(target)
-            target in changed || baseOf(target) in changed ||
-                (parent != "." && parent in changed)
+            return mentions(target) || mentions(baseOf(target)) ||
+                (parent != "." && mentions(parent))
         }
+        states.entries.removeIf { (_, state) -> fixable(state) }
+        classStates.entries.removeIf { (_, state) -> fixable(state) }
     }
     fun count(signature: String): Int = synchronized(lock) { states[signature]?.count ?: 0 }
 
@@ -296,12 +467,25 @@ internal class DeterministicToolFailureLoop {
         fun blockedResult(toolName: String, state: State): ToolResult = ToolResult(
             false,
             // Count clamped at the blocking threshold: parallel
-            // identical calls can record past 2 before the block
+            // identical calls can record past it before the block
             // lands, and a rising count would make each refusal in
-            // history different bytes. Frozen text stays identical.
-            "Loop breaker: this exact $toolName call already failed ${minOf(state.count, 2)} times " +
-                "(${plainErrorClass(state.errorClass)}), so it was not run again. ${state.hint} " +
-                "Change the tool, arguments, or state before retrying. " +
+            // history different bytes. Frozen text stays identical
+            // across repeat refusals (escalation suffix aside, which
+            // is the pre-existing ignored-breaker signal).
+            (if (state.classScope) {
+                val subject = state.targetPath?.let { "calls for $it" } ?: "$toolName calls"
+                "Loop breaker: $subject already failed ${minOf(state.count, 3)} times " +
+                    "with the same failure (${plainErrorClass(state.errorClass)}), " +
+                    "so this $toolName call was not run. ${state.hint} " +
+                    "A successful recovery step with a different tool, or a state change, " +
+                    "re-arms it; changing only the arguments does not. "
+            } else {
+                val times = minOf(state.count, state.threshold)
+                "Loop breaker: this exact $toolName call already failed $times " +
+                    "${if (times == 1) "time" else "times"} " +
+                    "(${plainErrorClass(state.errorClass)}), so it was not run again. ${state.hint} " +
+                    "Change the tool, arguments, or state before retrying. "
+            }) +
                 "Act on the recovery step now, in this turn: do not defer it to the next turn, " +
                 "do not end the turn reporting this failure, and do not ask the user to fix what a tool call can fix." +
                 when {
@@ -315,6 +499,11 @@ internal class DeterministicToolFailureLoop {
                             "arguments, or a state change) — not this call again."
                     else -> ""
                 },
+            error = ToolError(
+                ToolErrorCodes.LOOP_BREAKER, ToolRetryability.NEVER,
+                state.nextAction ?: "change the tool, arguments, or state before retrying",
+                state.targetPath,
+            ),
         )
 
         /** Human label for an internal error class; raw codes never surface. */

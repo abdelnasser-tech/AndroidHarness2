@@ -132,6 +132,10 @@ class BgListTool(
                 val remote = com.androidharness.app.workspace.SshJobs.list(it, id, waitSeconds, logTailChars)
                 val warning = bgRemoteStillRunningWarning(remote.output)
                 return@withContext remote.copy(
+                    // The remote list script exits 0 for a failed,
+                    // unknown, or missing single job; downgrade from
+                    // its anchored status line, like the local path.
+                    ok = remote.ok && (id == null || !bgRemoteSingleJobFailed(remote.output, id)),
                     output = clampNotes + remote.output +
                         (warning?.let { "\n" + it } ?: ""),
                 )
@@ -270,10 +274,10 @@ class BgListTool(
                 }
             }
             // Listing many jobs is a successful list even when some failed;
-            // asking for one job that failed or is unverified is not success.
-            val singleFailed = id != null && entries.any { (e, _) ->
-                e.termination == "unverified" || e.termination == "daemonized-unverified" ||
-                    (e.finishedAt != null && (e.exitCode ?: 0) != 0)
+            // asking for one job that failed, is unverified, or ended
+            // with an unknown exit is not success.
+            val singleFailed = id != null && entries.any { (e, alive) ->
+                bgSingleJobFailed(e, alive)
             }
             ToolResult(!singleFailed, sb.toString().trimEnd())
         }
@@ -317,6 +321,47 @@ internal fun backgroundJobMatches(entry: com.androidharness.app.data.BgProcessEn
         java.io.File(entry.cwd).canonicalFile.toPath().startsWith(root.canonicalFile.toPath())
     } == true
     else -> ctx.sessionId != null && entry.ownerSessionId == ctx.sessionId
+}
+
+/**
+ * Single-job bg_list honesty. Unknown is not success: a finished job
+ * with no recorded exit code, a daemon that ended after daemonizing
+ * (launcher code is not the daemon's), and unverified states are
+ * not ok. The old check coerced a missing exit code to 0. A verified
+ * running or freshly daemonized job stays ok, like a running job:
+ * its exit is pending, not unknown. Listing many jobs never uses
+ * this; only an explicit id does.
+ */
+internal fun bgSingleJobFailed(
+    entry: com.androidharness.app.data.BgProcessEntry, alive: Boolean,
+): Boolean = when {
+    entry.termination == "unverified" ||
+        entry.termination == "daemonized-unverified" -> true
+    entry.termination == "exited-after-daemon" -> true
+    entry.finishedAt != null -> entry.exitCode == null || entry.exitCode != 0
+    entry.termination == "daemonized" -> !alive
+    !alive -> true
+    else -> false
+}
+
+/**
+ * Same verdict for the SSH listing, whose script exits 0 even for a
+ * failed or missing single job. Anchored to that job's status line
+ * so log-tail text cannot spoof it; no status line is unknown.
+ * Running and freshly daemonized stay ok (exit pending).
+ */
+internal fun bgRemoteSingleJobFailed(output: String, id: Int): Boolean {
+    if (output.contains("No remote job with id $id.")) return true
+    val status = Regex("""(?m)^\[$id] (.*)$""").find(output)?.groupValues?.get(1)
+        ?: return true
+    return when {
+        status.startsWith("running") -> false
+        status.startsWith("daemonized:") -> false
+        status.startsWith("daemonized?:") -> true
+        status.startsWith("exited") ->
+            status.removePrefix("exited").trim().toIntOrNull() != 0
+        else -> true
+    }
 }
 
 /** An explicit id inspects that one job regardless of scope or owner. */
