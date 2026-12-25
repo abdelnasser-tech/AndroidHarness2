@@ -117,9 +117,10 @@ class MemoryToolsTest {
     }
 
     @Test
-    fun `memory_search reports a miss without crashing on empty memory`() = runBlocking {
+    fun `memory_search empty result is success not error`() = runBlocking {
         val r = run(MemorySearchTool(), "query" to "anything")
-        assertTrue(!r.ok)
+        assertTrue(r.ok)
+        assertTrue(r.output.contains("0 match(es)"))
         assertTrue(r.output.contains("No memory matches"))
     }
 

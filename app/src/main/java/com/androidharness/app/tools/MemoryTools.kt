@@ -141,9 +141,11 @@ class MemorySearchTool : Tool {
             }
 
             if (matchCount == 0) {
+                // An empty search result is a successful answer, not a tool
+                // error: marking it failed pollutes verification and retries.
                 ToolResult(
-                    false,
-                    "No memory matches '${query.take(80)}'. Topics on disk: " +
+                    true,
+                    "0 match(es). No memory matches '${query.take(80)}'. Topics on disk: " +
                         (listMemoryTopics(ctx.workspace, ctx.configuration?.memory?.topics ?: MemoryTopics.DIR).joinToString(", ").ifEmpty { "none" }) + ". " +
                         "This only searched the workspace's project notes; use recall for the user's saved memories.",
                 )
