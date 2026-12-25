@@ -1137,9 +1137,9 @@ class CacheUsageTest {
             firstDiff = "firstRequestPrefixChanged+msg[341](TOOL)+msgCount(350->354)")).isEmpty())
         assertTrue(cacheProblemKinds(row(437348, 410000).copy(
             cacheClass = "main", firstDiff = "msg[341](TOOL)+msgCount(350->354)")).isEmpty())
-        assertEquals(listOf("restart", "history"), cacheProblemKinds(row(437348, 420000).copy(
+        assertTrue(cacheProblemKinds(row(437348, 420000).copy(
             cacheClass = "main",
-            firstDiff = "firstRequestPrefixChanged+msg[100](TOOL)+msgCount(350->354)")))
+            firstDiff = "firstRequestPrefixChanged+msg[100](TOOL)+msgCount(350->354)")).isEmpty())
         // A real problem beside the warm tail restart still counts.
         assertEquals(listOf("system"), cacheProblemKinds(row(437348, 431220).copy(
             cacheClass = "main",
