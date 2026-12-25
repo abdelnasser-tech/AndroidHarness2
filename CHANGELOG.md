@@ -1,6 +1,8 @@
 # Changelog
 
-## 4.1-97 (versionCode 137)
+## 4.1-98 (versionCode 138)
+
+- Supersedes the v4.1-97 release published before the final compaction diagnostic landed; same contents plus 814k/4% exact-prefix head-only root-cause wording.
 
 - Cold cache: the "This turn may go out cold" dialog is gone. A projected-cold send is auto-decided by expected cost over a 8-turn horizon, pricing sending now plus warm carry against compaction honestly: summary request replaying the prefix at the same cold probability, summary output, cold post-fold prefix, and warm carry of the shrunken prefix. Idle cold probability is a rising hazard, identity changes are certain cold, and a fold must win by at least $0.01 and 10% before context is destroyed. Ember 288,521 tokens after 560 idle minutes auto-sends because compacting costs more; expensive large histories auto-compact and automatically resend the exact run with attachments preserved. Meta reasoning summary Detailed is unchanged.
 - Shell/verification/keyboard: gh bad-interpreter/permission and relative-path failures name cwd and interpreter invocation, chain exit masking notes bad-interpreter/NPE/U+FFFC, cleanup verified 33/33 clears false verification recheck, one IME inset owner (adjustPan plus chat imePadding, anchor preserved unless pinned), composer strips U+FFFC object-replacement chars.
