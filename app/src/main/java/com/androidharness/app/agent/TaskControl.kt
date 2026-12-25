@@ -19,6 +19,8 @@ data class QueuedPrompt(
     val id: String = UUID.randomUUID().toString(),
     val text: String,
     val steering: com.androidharness.app.data.SteeringMode? = null,
+    /** Image attachments queued with the steer; file attachments ride in [text] blocks. */
+    val images: List<com.androidharness.app.core.ImageRef> = emptyList(),
 )
 
 @Serializable

@@ -452,6 +452,7 @@ class AgentEngine(
                 appendPendingTailNotes = { pendingTailNotes += it },
                 invalidateDeterministicFailures = { deterministicFailures.invalidate() },
                 invalidateToolCallCache = { toolCallCache.invalidate() },
+                withImagesResolved = { it.withImagesResolved() },
             ))
 
         resumePendingQuestion(working) { emit(it) }

@@ -1,6 +1,7 @@
 package com.androidharness.app.ui.chat
 
 import com.androidharness.app.agent.QueuedPrompt
+import com.androidharness.app.core.ImageRef
 import com.androidharness.app.data.SteeringMode
 import com.androidharness.app.ui.chat.components.queueBadgeHitGeometry
 import java.io.File
@@ -36,6 +37,15 @@ class MessageQueueCardTest {
                 SteeringMode.AH_AUTO))
         assertEquals(QueueTimingSummary.MIXED,
             queueTimingSummary(listOf(item(null), item(SteeringMode.AFTER_TASK)), SteeringMode.AH_AUTO))
+    }
+
+    @Test fun `queued steer display keeps attached image names`() {
+        val queued = QueuedPrompt(text = "look", images = listOf(
+            ImageRef("shot.png", "image/png", caption = "screenshot")))
+        assertEquals("look\n[Attached image: screenshot]", queuedDisplayText(queued))
+        val imageOnly = QueuedPrompt(text = "", images = listOf(
+            ImageRef("shot.png", "image/png")))
+        assertEquals("[Attached image: shot.png]", queuedDisplayText(imageOnly))
     }
 
     @Test fun `send now confirms only while a run would be stopped`() {

@@ -1311,14 +1311,20 @@ class ChatViewModel(
                 _state.update { it.copy(showPolicyAppendGate = true) }
                 return false
             }
-            if (_state.value.conversation.isChat && (_state.value.attachments.isNotEmpty() || _state.value.fileAttachments.isNotEmpty())) {
-                _state.update { it.copy(error = c.appContext.getString(R.string.chat_attachment_wait_for_reply)) }
-                return false
-            }
-            // Queue the expanded text for this chat's successful Run finished event.
-            // Local slash commands never reach here, so /cost /skills /clear keep working mid-run.
+            // Queue text plus attachments: file blocks ride in the
+            // queued text, images ride as refs on the queued prompt.
+            // Dropping either here lost the user's attached file.
             val target = SlashCommands.dispatchTarget(isRunning = true, agentText = agentText)
-            c.runManager.inject(sid, target.text, steering)
+            val suffix = FileAttachments.buildMessageSuffix(pendingFileAttachments.toList())
+            val queuedText = when {
+                suffix.isEmpty() -> target.text
+                target.text.isBlank() -> suffix
+                else -> "${target.text}\n\n$suffix"
+            }
+            c.runManager.inject(sid, queuedText, steering, pendingAttachments.toList())
+            pendingAttachments.clear()
+            pendingFileAttachments.clear()
+            _state.update { it.copy(attachments = emptyList(), fileAttachments = emptyList(), error = null) }
             return true
         }
         return startRun(agentText)
@@ -1362,7 +1368,7 @@ class ChatViewModel(
                 }
                 val record = c.runManager.controls.flow(sid).value
                 val queued = record.queue.firstOrNull() ?: return@launch
-                startRun(queued.text, queuedPromptId = queued.id)
+                startRun(queued.text, queuedPromptId = queued.id, queuedImages = queued.images)
             } catch (e: Exception) { _state.update { it.copy(error = e.message) } }
             finally { steering = false }
         }
@@ -2128,6 +2134,7 @@ class ChatViewModel(
         replacement: ChatMessage? = null,
         retryModel: com.androidharness.app.data.ModelShortcut? = null,
         searchDepth: com.androidharness.app.data.SearchDepth? = null,
+        queuedImages: List<ImageRef>? = null,
     ): Boolean {
         if (selectingAnswerVersion || startingRun || compactionJob?.isActive == true || !_state.value.conversationReady || _state.value.conversationSaving) return false
         if (replacement == null) attachmentBlockReason()?.let { reason -> _state.update { it.copy(error = reason) }; return false }
@@ -2243,13 +2250,14 @@ class ChatViewModel(
             return false
         }
 
-        val imageRefs = replacement?.images ?: pendingAttachments.toList()
-        val fileItems = if (replacement == null) pendingFileAttachments.toList() else emptyList()
-        if (replacement == null) {
+        val imageRefs = replacement?.images ?: queuedImages ?: pendingAttachments.toList()
+        val fileItems = if (replacement == null && queuedImages == null) pendingFileAttachments.toList() else emptyList()
+        if (replacement == null && queuedImages == null) {
             pendingAttachments.clear()
             pendingFileAttachments.clear()
         }
-        _state.update { if (replacement == null) it.copy(attachments = emptyList(), fileAttachments = emptyList(), error = null)
+        _state.update { if (replacement == null && queuedImages == null)
+            it.copy(attachments = emptyList(), fileAttachments = emptyList(), error = null)
             else it.copy(error = null) }
         // File attachments ride after the user's text as model-readable blocks.
         val payload = FileAttachments.buildMessageSuffix(fileItems)

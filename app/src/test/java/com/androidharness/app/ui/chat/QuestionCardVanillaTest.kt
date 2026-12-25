@@ -7,12 +7,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Pins the vanilla (fork-base 9dcaa8bc) QuestionCard structure. The user
- * explicitly rejected redesigning the question UI or adding a one-line
- * summary; only functional additions (option descriptions from rich
- * ask_user, keyboard autocorrect) may sit on top of the vanilla layout.
- * If a pin here fails, either restore the vanilla value or justify the
- * drift as load-bearing in the change description.
+ * Pins the exact upstream vanilla QuestionCard structure. The user
+ * explicitly rejected redesigning the question UI, compacting it, or
+ * adding extra chrome. Restore upstream values; do not drift.
  */
 class QuestionCardVanillaTest {
     private val card: String by lazy {
@@ -79,12 +76,13 @@ class QuestionCardVanillaTest {
         assertContains("Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(20.dp)")
     }
 
-    @Test fun `functional additions retained and no summary or redesign`() {
-        // Rich ask_user descriptions are model-supplied content, not chrome:
-        // dropping them would lose information the user is choosing between.
-        assertContains("question.descriptions.getOrNull(index)?.takeIf { it.isNotBlank() }")
-        assertContains("Text(description, style = MaterialTheme.typography.bodyMedium")
-        assertContains("autoCorrectEnabled = true, keyboardType = KeyboardType.Text")
+    @Test fun `exact upstream render and no summary or redesign`() {
+        // Upstream schema options are plain strings and upstream render
+        // shows no description block, high-risk pill, or autocorrect drift.
+        assertFalse(card.contains("question.descriptions"))
+        assertFalse(card.contains("question_no_auto_continue"))
+        assertFalse(card.contains("autoCorrectEnabled"))
+        assertContains("keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences)")
         // Explicitly rejected: a one-line summary / redesigned question UI.
         assertFalse(card.contains("summary", ignoreCase = true))
         assertFalse(card.contains("Summary"))

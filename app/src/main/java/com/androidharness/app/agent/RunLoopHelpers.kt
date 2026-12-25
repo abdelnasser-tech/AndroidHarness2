@@ -141,6 +141,7 @@ internal object RunLoopHelpers {
         val appendPendingTailNotes: (String) -> Unit,
         val invalidateDeterministicFailures: () -> Unit,
         val invalidateToolCallCache: () -> Unit,
+        val withImagesResolved: (ChatMessage) -> ChatMessage = { it },
     )
 
     /**
@@ -153,7 +154,7 @@ internal object RunLoopHelpers {
         val messages = host.steering?.take().orEmpty()
         if (messages.isNotEmpty()) host.clearPriorSubstantiveReport()
         for (message in messages) {
-            host.working += Steering.forModel(message)
+            host.working += host.withImagesResolved(Steering.forModel(message))
             host.emit(AgentEvent.UserMessageInjected(message))
         }
         if (messages.isNotEmpty()) {

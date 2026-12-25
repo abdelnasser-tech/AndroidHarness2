@@ -223,6 +223,16 @@ internal fun queueSendNowNeedsStopConfirm(busy: Boolean): Boolean = busy
 internal fun queueItemActionLabel(base: String, index: Int, count: Int): String =
     if (count > 1) "$base, ${index + 1} / $count" else base
 
+internal fun queuedDisplayText(item: QueuedPrompt): String {
+    val visible = com.androidharness.app.core.response.UserMessageContent.visibleText(item.text)
+    val images = item.images.joinToString { it.caption ?: it.name }
+    return when {
+        images.isEmpty() -> visible
+        visible.isBlank() -> "[Attached image: $images]"
+        else -> "$visible\n[Attached image: $images]"
+    }
+}
+
 @Composable
 fun MessageQueueCard(
     queue: List<QueuedPrompt>, onEdit: (String, String) -> Unit,
@@ -266,7 +276,7 @@ fun MessageQueueCard(
                         else -> R.string.steering_send_after
                     }), style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary)
-                    if (!expanded) Text(com.androidharness.app.core.response.UserMessageContent.visibleText(queue.first().text), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    if (!expanded) Text(queuedDisplayText(queue.first()), maxLines = 1, overflow = TextOverflow.Ellipsis,
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null)
@@ -282,7 +292,7 @@ fun MessageQueueCard(
                 queue.forEachIndexed { index, item ->
                     HorizontalDivider()
                     Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
-                        Text(com.androidharness.app.core.response.UserMessageContent.visibleText(item.text), maxLines = 3, overflow = TextOverflow.Ellipsis,
+                        Text(queuedDisplayText(item), maxLines = 3, overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.fillMaxWidth()
                                 .clickable(
                                     role = androidx.compose.ui.semantics.Role.Button,

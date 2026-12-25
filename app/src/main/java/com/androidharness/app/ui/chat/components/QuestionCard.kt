@@ -39,7 +39,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.androidharness.app.agent.QuestionAutoContinue
@@ -52,11 +51,6 @@ import com.androidharness.app.ui.common.IconButton
 /**
  * A pending question stays in the conversation; selecting an option never submits it.
  * [autoContinueAt] is when the app answers with the recommended option, or null while it will not.
- *
- * Layout, typography, spacing and colors are the vanilla fork-base design
- * (9dcaa8bc) and stay that way: no redesign, no extra chrome. The only
- * post-base additions are functional — rich ask_user option descriptions
- * and keyboard autocorrect. QuestionCardVanillaTest pins the structure.
  */
 @Composable
 internal fun QuestionCard(question: QuestionRequest, onAnswer: (String) -> Unit, autoContinueAt: Long? = null) {
@@ -194,10 +188,6 @@ private fun QuestionCardBody(question: QuestionRequest, onAnswer: (String) -> Un
                                 Text(option, style = MaterialTheme.typography.bodyLarge,
                                     fontWeight = if (checked) FontWeight.Medium else FontWeight.Normal,
                                     color = if (checked) scheme.onSecondaryContainer else scheme.onSurface)
-                                question.descriptions.getOrNull(index)?.takeIf { it.isNotBlank() }?.let { description ->
-                                    Text(description, style = MaterialTheme.typography.bodyMedium,
-                                        color = scheme.onSurfaceVariant)
-                                }
                                 if (index in question.recommended) RecommendedBadge()
                             }
                         }
@@ -225,7 +215,7 @@ private fun QuestionCardBody(question: QuestionRequest, onAnswer: (String) -> Un
                         shape = RoundedCornerShape(20.dp),
                         minLines = 1,
                         maxLines = 4,
-                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, autoCorrectEnabled = true, keyboardType = KeyboardType.Text),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                     )
                 }
             } else {
@@ -234,22 +224,6 @@ private fun QuestionCardBody(question: QuestionRequest, onAnswer: (String) -> Un
                     Icon(Icons.Outlined.Edit, null, Modifier.size(17.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(if (question.multiSelect && selected.isNotEmpty()) uiContext.getString(R.string.ui_add_a_note) else uiContext.getString(R.string.ui_write_your_own_answer))
-                }
-            }
-
-            // High-risk questions never auto-continue: silence must not
-            // approve them, so the card says it is waiting instead of
-            // counting down.
-            if (autoContinueAt == null && !submitted &&
-                QuestionAutoContinue.risk(question) == QuestionAutoContinue.Risk.HIGH) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.background(scheme.surfaceContainerHighest, CircleShape).padding(horizontal = 12.dp, vertical = 6.dp)) {
-                    Icon(Icons.Outlined.Schedule, null, Modifier.size(16.dp), tint = scheme.onSurfaceVariant)
-                    Text(
-                        stringResource(R.string.question_no_auto_continue),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = scheme.onSurfaceVariant,
-                    )
                 }
             }
 
