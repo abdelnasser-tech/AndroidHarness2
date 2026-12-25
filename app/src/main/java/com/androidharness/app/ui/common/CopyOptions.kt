@@ -10,11 +10,13 @@ import java.io.File
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -36,6 +38,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.androidharness.app.R
 import com.androidharness.app.core.CopyText
@@ -85,6 +89,13 @@ internal fun shareText(context: Context, title: String, text: String) {
     runCatching {
         context.startActivity(Intent.createChooser(intent, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
+}
+
+internal fun copyPreviewViewport(cap: Dp, line: Dp): Dp {
+    val limit = minOf(cap, 520.dp)
+    if (limit <= 4.dp + line) return limit
+    val lines = ((limit - 4.dp) / line).toInt()
+    return 4.dp + line * lines
 }
 
 internal data class CopyOption(val labelRes: Int, val share: Boolean = false, val text: () -> String)
@@ -147,19 +158,23 @@ internal fun CopyMessageSheet(
                 .heightIn(max = maxSheetHeight)
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(
                 context.getString(R.string.copy_message),
                 style = MaterialTheme.typography.titleLarge,
             )
+            Text("Scope", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                listOf(
+                listOfNotNull(
                     CopyText.Scope.WHOLE_TURN to R.string.copy_whole_turn,
                     CopyText.Scope.ALL_ASSISTANT to R.string.copy_all_assistant,
-                    CopyText.Scope.THOUGHTS_ACTIVITY_TOOLS to R.string.copy_thoughts_activity_tools,
+                    if (format == CopyText.Format.XML)
+                        CopyText.Scope.THOUGHTS_ACTIVITY_TOOLS to R.string.copy_thoughts_activity_tools else null,
                     CopyText.Scope.USER_ASSISTANT to R.string.copy_user_assistant,
                     CopyText.Scope.MESSAGE to R.string.copy_this_message,
                     CopyText.Scope.ONLY_FAILS to R.string.copy_only_fails,
@@ -180,9 +195,11 @@ internal fun CopyMessageSheet(
                     )
                 }
             }
+            Text("Format", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 listOf(
                     CopyText.Format.PLAIN to R.string.copy_format_plain,
@@ -191,7 +208,13 @@ internal fun CopyMessageSheet(
                 ).forEach { (value, label) ->
                     FilterChip(
                         selected = format == value,
-                        onClick = { format = value },
+                        onClick = {
+                            format = value
+                            if (value != CopyText.Format.XML &&
+                                scope == CopyText.Scope.THOUGHTS_ACTIVITY_TOOLS) {
+                                scope = CopyText.Scope.WHOLE_TURN
+                            }
+                        },
                         label = { Text(context.getString(label)) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = MaterialTheme.colorScheme.primary,
@@ -206,19 +229,25 @@ internal fun CopyMessageSheet(
                 }
             }
             SelectionContainer(modifier = Modifier.weight(1f, fill = false)) {
-                Text(
-                    exact.ifBlank {
-                        context.getString(
-                            if (scope == CopyText.Scope.ONLY_FAILS) R.string.copy_no_fails
-                            else R.string.copy_nothing)
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 120.dp, max = 360.dp)
-                        .verticalScroll(rememberScrollState())
-                        .padding(top = 4.dp, bottom = 16.dp),
-                )
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val lineDp = with(LocalDensity.current) {
+                        MaterialTheme.typography.bodyMedium.lineHeight.toDp()
+                    }
+                    val viewport = copyPreviewViewport(maxHeight, lineDp)
+                    Text(
+                        exact.ifBlank {
+                            context.getString(
+                                if (scope == CopyText.Scope.ONLY_FAILS) R.string.copy_no_fails
+                                else R.string.copy_nothing)
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = minOf(120.dp, viewport), max = viewport)
+                            .verticalScroll(remember(scope, format) { ScrollState(0) })
+                            .padding(top = 4.dp, bottom = 16.dp),
+                    )
+                }
             }
             Text(
                 context.getString(R.string.copy_char_count, full.length.toString()),

@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1-93 (versionCode 133)
+
+- Running notification regression fixed: foreground service starts regardless of keep-alive toggle, new high-importance silent channel, Samsung Now Bar automation extra.
+- Copy sheet organized with Scope and Format groups, larger line-snapped preview, Plain and Markdown exclude thoughts and tools, XML keeps full thoughts and tools.
+
 ## 4.1-92 (versionCode 132)
 
 - Running notification: fix persistent foreground service never starting when first policy emission lands before activity visible; re-assert foreground notification on status, active, prompt and every service start; promote before stopping when background running is off; silence agent_runs_v2 channel and delete legacy agent_runs channel.

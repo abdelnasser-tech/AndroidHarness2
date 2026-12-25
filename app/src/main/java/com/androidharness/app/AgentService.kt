@@ -14,6 +14,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.Bundle
 import android.os.Process
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -128,7 +129,7 @@ internal fun liveUpdateShortLabel(status: AgentRunStatus): Int? = when (status) 
 }
 
 internal fun liveUpdateFallbackText(status: String): String =
-    status.lineSequence().firstOrNull()?.trim().orEmpty().take(24)
+    status.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty().take(10).ifBlank { "Working" }
 
 /**
  * One blocking prompt (tool approval, ask_user question, environment install)
@@ -451,7 +452,7 @@ class AgentService : Service() {
             return START_NOT_STICKY
         }
         when (intent?.action) {
-            ACTION_ACQUIRE_WAKELOCK -> acquireWakeLock()
+            ACTION_ACQUIRE_WAKELOCK -> if ((applicationContext as HarnessApp).container.runtimePolicy.state.value.canHoldWakeLock) acquireWakeLock()
             ACTION_RELEASE_WAKELOCK -> releaseWakeLock()
             ACTION_STOP -> {
                 stopFromNotification()
@@ -504,10 +505,11 @@ class AgentService : Service() {
             NotificationChannel(
                 CHANNEL_ID,
                 getString(R.string.ui_agent_runs),
-                NotificationManager.IMPORTANCE_DEFAULT,
-            ).apply { description = getString(R.string.ui_live_progress_while_the_coding_agent_is); setShowBadge(false); setSound(null, null); enableVibration(false) },
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply { description = getString(R.string.ui_live_progress_while_the_coding_agent_is); setShowBadge(false); setSound(null, null); enableVibration(false); lockscreenVisibility = Notification.VISIBILITY_PUBLIC },
         )
         nm.deleteNotificationChannel("agent_runs")
+        nm.deleteNotificationChannel("agent_runs_v2")
         RunResultNotifications.createChannels(this, nm)
         nm.createNotificationChannel(
             NotificationChannel(
@@ -544,7 +546,8 @@ class AgentService : Service() {
             .setOngoing(true)
             .setAutoCancel(false)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setShowWhen(false)
             .addAction(
@@ -579,6 +582,11 @@ class AgentService : Service() {
                 .setRequestPromotedOngoing(true)
                 .setShortCriticalText(liveUpdateShortText(status))
                 .setStyle(NotificationCompat.ProgressStyle().setProgressIndeterminate(true))
+            if (android.os.Build.MANUFACTURER.equals("samsung", true)) {
+                builder.addExtras(Bundle().apply {
+                    putBoolean("android.ongoingActivityNoti.automation", true)
+                })
+            }
         }
         return builder.build()
     }
@@ -742,7 +750,7 @@ class AgentService : Service() {
     }
 
     companion object {
-        const val CHANNEL_ID = "agent_runs_v2"
+        const val CHANNEL_ID = "agent_runs_v3"
         const val RESULTS_CHANNEL_ID = "run_results"
         const val ERRORS_CHANNEL_ID = "run_errors"
         const val ALERT_CHANNEL_ID = "action_needed"
@@ -785,7 +793,7 @@ class AgentService : Service() {
         }
 
         fun acquireKeepalive(context: Context) {
-            if ((context.applicationContext as? HarnessApp)?.container?.runtimePolicy?.state?.value?.canHoldWakeLock != true) return
+            if ((context.applicationContext as? HarnessApp)?.container?.runtimePolicy?.state?.value?.runInBackground != true) return
             ContextCompat.startForegroundService(
                 context,
                 Intent(context, AgentService::class.java).setAction(ACTION_ACQUIRE_WAKELOCK),

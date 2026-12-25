@@ -40,8 +40,8 @@ class LiveUpdateShortTextTest {
         assertNull(liveUpdateShortLabel(AgentRunStatus.FreeForm("Reading build.gradle.kts")))
         // Free-form text that merely starts like a known state is not a state.
         assertNull(liveUpdateShortLabel(AgentRunStatus.FreeForm("Thinking about the design doc")))
-        assertEquals("Reading build.gradle.kts", liveUpdateFallbackText("Reading build.gradle.kts\nsecond line"))
-        assertEquals("123456789012345678901234", liveUpdateFallbackText("123456789012345678901234567890"))
+        assertEquals("Reading bu", liveUpdateFallbackText("Reading build.gradle.kts\nsecond line"))
+        assertEquals("1234567890", liveUpdateFallbackText("123456789012345678901234567890"))
     }
 }
 

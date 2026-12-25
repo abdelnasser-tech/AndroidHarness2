@@ -54,14 +54,14 @@ class CopyTextTest {
         val results = mapOf("1" to messages[2])
         val md = CopyText.turn(messages, results, CopyText.Scope.WHOLE_TURN, CopyText.Format.MARKDOWN)
         assertTrue(md.contains("## User")); assertTrue(md.contains("Question"))
-        assertTrue(md.contains("Plan <deep>")); assertTrue(md.contains("Working"))
-        assertTrue(md.contains("Tool call: search")); assertTrue(md.contains("Found & kept"))
+        assertTrue(!md.contains("Plan <deep>")); assertTrue(md.contains("Working"))
+        assertTrue(!md.contains("Tool call: search")); assertTrue(!md.contains("Found & kept"))
         assertTrue(md.contains("Final answer"))
         val xml = CopyText.turn(messages, results, CopyText.Scope.WHOLE_TURN, CopyText.Format.XML)
         assertTrue(xml.contains("<think>")); assertTrue(xml.contains("Plan &lt;deep&gt;"))
         assertTrue(xml.contains("<tool_call name=\"search\">")); assertTrue(xml.contains("Found &amp; kept"))
         val plain = CopyText.turn(messages, results, CopyText.Scope.WHOLE_TURN, CopyText.Format.PLAIN)
-        assertTrue(plain.contains("Thoughts")); assertTrue(plain.contains("Final answer"))
+        assertTrue(!plain.contains("Thoughts")); assertTrue(!plain.contains("Tool call")); assertTrue(plain.contains("Final answer"))
     }
 
     @Test fun wholeTurnXmlLongTurnOverClipboardCapKeepsEverything() {
@@ -99,7 +99,7 @@ class CopyTextTest {
         val all = CopyText.turn(messages, results, CopyText.Scope.ALL_ASSISTANT, CopyText.Format.MARKDOWN)
         assertTrue(all.contains("Working")); assertTrue(all.contains("Final"))
         assertTrue(!all.contains("Question")); assertTrue(!all.contains("Plan")); assertTrue(!all.contains("Found"))
-        val activity = CopyText.turn(messages, results, CopyText.Scope.THOUGHTS_ACTIVITY_TOOLS, CopyText.Format.MARKDOWN)
+        val activity = CopyText.turn(messages, results, CopyText.Scope.THOUGHTS_ACTIVITY_TOOLS, CopyText.Format.XML)
         assertTrue(activity.contains("Plan")); assertTrue(activity.contains("Working")); assertTrue(activity.contains("Found"))
         assertTrue(!activity.contains("Final")); assertTrue(!activity.contains("Question"))
         val pair = CopyText.turn(messages, results, CopyText.Scope.USER_ASSISTANT, CopyText.Format.MARKDOWN)
@@ -261,18 +261,18 @@ class CopyTextTest {
             CopyText.Format.MARKDOWN, zone = utc)
         assertTrue(md.startsWith(
             "Turn: 2026-12-24 14:00:00Z → 2026-12-24 14:02:13Z (took 2m 13s)\n\n## User · 2026-12-24 14:00:00Z"))
-        assertTrue(md.contains("## Thoughts · 2026-12-24 14:00:20Z · thought 12s"))
+        assertTrue(!md.contains("## Thoughts"))
         assertTrue(md.contains("## Assistant · 2026-12-24 14:00:20Z · model 20s"))
-        assertTrue(md.contains("### Tool call: search · 2026-12-24 14:00:20Z"))
-        assertTrue(md.contains("### Tool result: search · 2026-12-24 14:01:05Z · took 45s"))
+        assertTrue(!md.contains("### Tool call"))
+        assertTrue(!md.contains("### Tool result"))
         assertTrue(md.contains("## Assistant · 2026-12-24 14:02:13Z · model 8s"))
 
         val plain = CopyText.turn(messages, results, CopyText.Scope.WHOLE_TURN,
             CopyText.Format.PLAIN, zone = utc)
         assertTrue(plain.startsWith("Turn: 2026-12-24 14:00:00Z → 2026-12-24 14:02:13Z (took 2m 13s)"))
         assertTrue(plain.contains("User · 2026-12-24 14:00:00Z\nQuestion"))
-        assertTrue(plain.contains("Thoughts · 2026-12-24 14:00:20Z · thought 12s\nPlan"))
-        assertTrue(plain.contains("Tool result: search · 2026-12-24 14:01:05Z · took 45s"))
+        assertTrue(!plain.contains("Thoughts"))
+        assertTrue(!plain.contains("Tool result"))
 
         val xml = CopyText.turn(messages, results, CopyText.Scope.WHOLE_TURN,
             CopyText.Format.XML, zone = utc)
@@ -306,11 +306,10 @@ class CopyTextTest {
         assertTrue(!all.contains("took 45s"))
 
         val activity = CopyText.turn(messages, results, CopyText.Scope.THOUGHTS_ACTIVITY_TOOLS,
-            CopyText.Format.PLAIN, zone = utc)
-        assertTrue(activity.startsWith(header))
-        assertTrue(activity.contains("Thoughts · 2026-12-24 14:00:20Z · thought 12s"))
-        assertTrue(activity.contains("Activity · 2026-12-24 14:00:20Z · model 20s"))
-        assertTrue(activity.contains("Tool result: search · 2026-12-24 14:01:05Z · took 45s"))
+            CopyText.Format.XML, zone = utc)
+        assertTrue(activity.contains("<think timestamp=\"2026-12-24 14:00:20Z\" duration_ms=\"12000\">"))
+        assertTrue(activity.contains("<activity timestamp=\"2026-12-24 14:00:20Z\" duration_ms=\"20000\">"))
+        assertTrue(activity.contains("<tool_result name=\"search\" timestamp=\"2026-12-24 14:01:05Z\" duration_ms=\"45000\">"))
         assertTrue(!activity.contains("Final answer"))
 
         val pair = CopyText.turn(messages, results, CopyText.Scope.USER_ASSISTANT,
@@ -325,8 +324,8 @@ class CopyTextTest {
         val one = CopyText.turn(messages, results, CopyText.Scope.MESSAGE,
             CopyText.Format.MARKDOWN, messages[1], zone = utc)
         assertTrue(!one.contains("Turn:"))
-        assertTrue(one.contains("## Thoughts · 2026-12-24 14:00:20Z · thought 12s"))
-        assertTrue(one.contains("### Tool result: search · 2026-12-24 14:01:05Z · took 45s"))
+        assertTrue(!one.contains("Thoughts"))
+        assertTrue(!one.contains("Tool result"))
         assertTrue(!one.contains("Final answer"))
     }
 

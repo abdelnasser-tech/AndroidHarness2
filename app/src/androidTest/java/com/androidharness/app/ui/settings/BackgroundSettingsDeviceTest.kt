@@ -73,7 +73,7 @@ class BackgroundSettingsDeviceTest {
                 AppNotifications.post(c.appContext, 19002, Notification.Builder(c.appContext, "background-fixture")
                     .setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Must stay hidden").build(), "approval-fixture")
                 delay(250)
-                assertTrue(manager.activeNotifications.none { it.id == 19002 || it.id == RunResultNotifications.notificationId("blocked-fixture") })
+                assertTrue(manager.activeNotifications.none { it.id == 19002 || it.id == SessionNotificationIds.notificationId(c.appContext, "blocked-fixture") })
                 val portable = SettingsBackupPolicy.exportSettings(c.settings.settings.first(), emptySet())
                 c.settings.setNotificationsEnabled(true)
                 c.settings.restorePortable(portable)

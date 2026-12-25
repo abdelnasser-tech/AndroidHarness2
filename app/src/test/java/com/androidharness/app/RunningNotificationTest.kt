@@ -19,13 +19,13 @@ import org.junit.Test
  * The fix has three load-bearing parts, and each one is easy to undo
  * by accident in a cleanup:
  *
- * 1. A NEW channel id (`agent_runs_v2`) at IMPORTANCE_DEFAULT.
+ * 1. A NEW channel id (`agent_runs_v3`) at IMPORTANCE_HIGH.
  *    Channel importance is immutable once the channel exists on a
- *    device: editing IMPORTANCE_LOW to IMPORTANCE_DEFAULT on the old
+ *    device: editing IMPORTANCE_LOW to IMPORTANCE_HIGH on the old
  *    id is a no-op on every existing install, which is exactly the
  *    population that hit the bug. The id bump is the fix, not a
  *    rename for tidiness.
- * 2. PRIORITY_DEFAULT + FOREGROUND_SERVICE_IMMEDIATE on the builder,
+ * 2. PRIORITY_HIGH + FOREGROUND_SERVICE_IMMEDIATE on the builder,
  *    so pre-O ranking and the Android 12+ FGS-notification deferral
  *    (up to 10 s) cannot bury or delay it either.
  * 3. setOnlyAlertOnce(true) stays paired with the higher importance,
@@ -64,7 +64,7 @@ class RunningNotificationTest {
 
     @Test
     fun `running channel is the v2 id, not the immutable low-importance legacy id`() {
-        assertEquals("agent_runs_v2", AgentService.CHANNEL_ID)
+        assertEquals("agent_runs_v3", AgentService.CHANNEL_ID)
         assertNotEquals("agent_runs", AgentService.CHANNEL_ID)
         // The running channel must not collapse into a sibling channel:
         // results/errors/alerts have different importance and user
@@ -84,7 +84,7 @@ class RunningNotificationTest {
             channels.indexOf("CHANNEL_ID,"),
             channels.indexOf("RunResultNotifications.createChannels"),
         )
-        assertTrue(running.contains("NotificationManager.IMPORTANCE_DEFAULT"))
+        assertTrue(running.contains("NotificationManager.IMPORTANCE_HIGH"))
         assertFalse(running.contains("IMPORTANCE_LOW"))
         assertFalse(running.contains("IMPORTANCE_MIN"))
         assertFalse(running.contains("IMPORTANCE_NONE"))
@@ -96,7 +96,7 @@ class RunningNotificationTest {
     fun `running notification is immediate, default priority, and alerts only once`() {
         val build = slice("private fun buildNotification", "private fun appPendingIntent")
         assertTrue(build.contains("NotificationCompat.Builder(this, CHANNEL_ID)"))
-        assertTrue(build.contains(".setPriority(NotificationCompat.PRIORITY_DEFAULT)"))
+        assertTrue(build.contains(".setPriority(NotificationCompat.PRIORITY_HIGH)"))
         assertTrue(
             build.contains(
                 ".setForegroundServiceBehavior(" +

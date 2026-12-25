@@ -264,12 +264,15 @@ object CopyText {
                 Role.SYSTEM -> Unit
             }
         }
-        if (blocks.isEmpty()) return ""
+        val visibleBlocks = if (format == Format.XML) blocks else blocks.filter {
+            it.kind == "user" || it.kind == "assistant"
+        }
+        if (visibleBlocks.isEmpty()) return ""
         // MESSAGE is one message, so a turn total would mislabel its scope;
         // every wider scope gets the turn span when it is honestly known.
         val span = if (scope == Scope.MESSAGE) null else turnSpan(messages, results)
         val body = when (format) {
-            Format.PLAIN -> blocks.joinToString("\n\n") { block ->
+            Format.PLAIN -> visibleBlocks.joinToString("\n\n") { block ->
                 val (kind, text) = block.kind to block.text
                 val label = when {
                     kind == "user" -> "User"
@@ -282,7 +285,7 @@ object CopyText {
                 }
                 "$label${metaSuffix(block, zone)}\n${if (kind == "assistant" || kind == "user" || kind == "activity") plainMarkdown(text) else text}"
             }
-            Format.MARKDOWN -> blocks.joinToString("\n\n") { block ->
+            Format.MARKDOWN -> visibleBlocks.joinToString("\n\n") { block ->
                 val (kind, text) = block.kind to block.text
                 val meta = metaSuffix(block, zone)
                 when {
@@ -406,12 +409,13 @@ object CopyText {
                 Role.USER -> Unit
             }
         }
-        if (blocks.isEmpty()) return ""
+        val visibleBlocks = blocks
+        if (visibleBlocks.isEmpty()) return ""
         // The header is the whole turn's span, labelled as such, even though
         // only its failures follow.
         val span = turnSpan(messages, results)
         val body = when (format) {
-            Format.PLAIN -> blocks.joinToString("\n\n") { block ->
+            Format.PLAIN -> visibleBlocks.joinToString("\n\n") { block ->
                 val (kind, text) = block.kind to block.text
                 val meta = metaSuffix(block, zone)
                 when {
@@ -420,7 +424,7 @@ object CopyText {
                     else -> "Error$meta\n$text"
                 }
             }
-            Format.MARKDOWN -> blocks.joinToString("\n\n") { block ->
+            Format.MARKDOWN -> visibleBlocks.joinToString("\n\n") { block ->
                 val (kind, text) = block.kind to block.text
                 val meta = metaSuffix(block, zone)
                 when {
