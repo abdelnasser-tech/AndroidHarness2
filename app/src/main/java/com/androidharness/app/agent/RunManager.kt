@@ -449,6 +449,7 @@ class RunManager(
             }
             st.copy(activity = deviceState(sessionId, next, now))
         }
+        stateOf(sessionId).value.activity?.let { RuntimeNotifier.updateActivity(it) }
     }
 
     /** Thread-safe diagnostics events from OkHttp/tool runner threads. */

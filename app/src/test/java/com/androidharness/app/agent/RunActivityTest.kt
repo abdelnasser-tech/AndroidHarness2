@@ -43,6 +43,19 @@ class RunActivityTest {
         assertTrue(line, line.contains("queued 1 waiting on model"))
     }
 
+    @Test fun notificationLineShowsHealthyPhaseProgressWatchdog() {
+        val activity = requestActivity()
+            .stream(2_000, "text delta", outputChars = 400, thinkingChars = 0)
+        val line = activity.notificationLine(12_000)
+        assertTrue(line, line.contains("Healthy"))
+        assertTrue(line, line.contains("Writing response"))
+        assertTrue(line, line.contains("phase "))
+        assertTrue(line, line.contains("progress 10s ago"))
+        assertTrue(line, line.contains("400 chars"))
+        assertTrue(line, line.contains("watchdog "))
+        assertTrue(line, line.contains(" left"))
+    }
+
     @Test fun timelineCapsAtTwentyAndCopyRedacts() {
         var activity = requestActivity()
             .toolStarted(2_000, ToolCallData("1", "shell", """{"command":"cat /secret/path token=abc"}"""),

@@ -15,7 +15,8 @@ import org.junit.Test
  * builder, channel, and style again: agent_runs at
  * IMPORTANCE_LOW, id 9101, ongoing service card with Stop, and
  * promoted indeterminate ProgressStyle only while active on
- * Android 16+. No group, no companion, no canPost gate, no
+ * Android 16+, plus extra subtext/big-text health, phase,
+ * progress, and watchdog info with red accent. No group, no companion, no canPost gate, no
  * Samsung automation extra, no priority or visibility overrides.
  */
 class RunningNotificationTest {
@@ -83,7 +84,10 @@ class RunningNotificationTest {
         assertFalse(build.contains("setPriority("))
         assertFalse(build.contains("setVisibility("))
         assertFalse(build.contains("setForegroundServiceBehavior("))
-        assertFalse(build.contains("setColor("))
+        assertTrue(build.contains(".setSubText(extra)"))
+        assertTrue(build.contains("BigTextStyle"))
+        assertTrue(build.contains("notificationLine(System.currentTimeMillis())"))
+        assertTrue(build.contains(".setColor(0xFFFF0000.toInt())"))
         assertFalse(source.contains("SHADE_NOTIFICATION_ID"))
         assertFalse(source.contains("shouldPostShadeCompanion"))
         assertFalse(source.contains("RUNNING_GROUP"))

@@ -765,6 +765,26 @@ data class RunActivity(
         return parts.joinToString(" · ")
     }
 
+    /**
+     * Extra line for the OG-form running notification: health
+     * verdict, phase, progress age, and watchdog remaining.
+     * Diagnostics only, never prompt or history.
+     */
+    fun notificationLine(now: Long): String {
+        val parts = mutableListOf<String>()
+        parts += verdict(now).label
+        parts += phase.label
+        parts += "phase ${formatDuration(elapsedMs(now, phaseStartedAt))}"
+        parts += "progress ${formatDuration(now - lastProgressAt)} ago"
+        val chars = outputChars + thinkingChars
+        if (chars > 0) parts += "$chars chars"
+        toolName?.takeIf { it.isNotBlank() }?.let { parts += it }
+        val watchdog = watchdogRemainingMs(now)
+        parts += if (watchdog != null) "watchdog ${formatDuration(watchdog)} left"
+            else "watchdog n/a"
+        return parts.joinToString(" · ")
+    }
+
     fun detailLines(now: Long): List<Pair<String, String>> {
         val lines = mutableListOf<Pair<String, String>>()
         fun add(name: String, value: Any?) {

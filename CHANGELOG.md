@@ -3,7 +3,7 @@
 ## 4.1-96 (versionCode 136)
 
 - Cache: healthy restart append rows at 96.95% and 98.79% are no longer labeled restart/provider switch problems. Restart suppression now uses the same bounded append-growth proof as the history kind (within 32 messages of the tail at a 90%+ hit, or 98%+ with at most 2% uncached), instead of the stricter 16-message tail bound alone. Low hit, shrinking count, deep material divergence, and system/tools/routing changes beside it still flag.
-- Running notification: restored the original upstream AndroidHarness notification exactly, agent_runs channel at IMPORTANCE_LOW, id 9101, ongoing service card with Stop, promoted indeterminate ProgressStyle while active on Android 16+. The 91 to 95 channel rotations, group, priority, visibility, Samsung automation extra, canPost gate, companion, and diagnostic experiments are removed. Whole-turn device evidence also showed the old 9101 key had been snoozed until 2027-01-23 with every category on, which explained the empty shade.
+- Running notification: restored the original upstream AndroidHarness notification exactly, agent_runs channel at IMPORTANCE_LOW, id 9101, ongoing service card with Stop, promoted indeterminate ProgressStyle while active on Android 16+, plus extra subtext/big-text Healthy, phase, progress age, and watchdog remaining with red accent. The 91 to 95 channel rotations, group, priority, visibility, Samsung automation extra, canPost gate, companion, and diagnostic experiments are removed. Whole-turn device evidence also showed the old 9101 key had been snoozed until 2027-01-23 with every category on, which explained the empty shade.
 
 ## 4.1-95 (versionCode 135)
 

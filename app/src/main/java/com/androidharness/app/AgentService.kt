@@ -72,6 +72,16 @@ object RuntimeNotifier {
 
     fun setActive(active: Boolean) {
         _active.value = active
+        if (!active) _activity.value = null
+    }
+
+    /** Latest run heartbeat for the notification extra line. */
+    private val _activity =
+        MutableStateFlow<com.androidharness.app.agent.RunActivity?>(null)
+    val activity: StateFlow<com.androidharness.app.agent.RunActivity?> = _activity
+
+    fun updateActivity(activity: com.androidharness.app.agent.RunActivity?) {
+        _activity.value = activity
     }
 
     /** Heads-up events posted when a run ends while the app may be backgrounded. */
@@ -389,6 +399,18 @@ class AgentService : Service() {
             }
         }
         scope.launch {
+            var lastActivityPostAt = 0L
+            RuntimeNotifier.activity.collect {
+                val now = System.currentTimeMillis()
+                if (RuntimeNotifier.active.value && now - lastActivityPostAt >= 5_000) {
+                    lastActivityPostAt = now
+                    runCatching {
+                        startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
+                    }.onFailure { logCollectorFailure("activity notification", it) }
+                }
+            }
+        }
+        scope.launch {
             RuntimeNotifier.results.collect { result ->
                 runCatching {
                     RunResultNotifications.post(this@AgentService, result)
@@ -534,9 +556,23 @@ class AgentService : Service() {
     private fun buildNotification(status: AgentRunStatus): Notification {
         val text = status.displayText
         val alertsEnabled = AppNotifications.enabled(this)
+        val extra = if (alertsEnabled && RuntimeNotifier.active.value) {
+            RuntimeNotifier.activity.value?.notificationLine(System.currentTimeMillis())
+        } else null
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("AndroidHarness")
             .setContentText(if (alertsEnabled) localizedOptionLabel(text) else getString(R.string.background_service_notice))
+            .setSubText(extra)
+            .setStyle(
+                NotificationCompat.BigTextStyle().bigText(
+                    listOfNotNull(
+                        if (alertsEnabled) localizedOptionLabel(text)
+                        else getString(R.string.background_service_notice),
+                        extra,
+                    ).joinToString("\n"),
+                ),
+            )
+            .setColor(0xFFFF0000.toInt())
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentIntent(appPendingIntent())
             .setOnlyAlertOnce(true)
