@@ -90,11 +90,11 @@ internal class AppRuntimePolicy(private val context: Context, private val settin
                     withContext(Dispatchers.IO) { onBackgroundDisabled() }
                 } else {
                     if (!previous.canRun || next.visible && !previous.visible) onAvailable()
-                    if (next.runInBackground && (!previous.runInBackground || !previous.ready)) {
+                    if (next.runInBackground && (!previous.runInBackground || !previous.ready || (next.visible && !previous.visible))) {
                         runCatching {
                             if (RuntimeNotifier.active.value) AgentService.acquireKeepalive(context)
                             else if (next.visible) AgentService.startPersistent(context)
-                        }
+                        }.onFailure { android.util.Log.e("AgentService", "foreground start failed", it) }
                     } else if (!next.runInBackground) AgentService.stop(context)
                     // The keep-alive switch governs the wake lock alone:
                     // off releases it mid-run, on re-acquires for an active run.

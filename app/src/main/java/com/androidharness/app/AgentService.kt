@@ -367,23 +367,24 @@ class AgentService : Service() {
         // promptly, and the policy collector below stops the service
         // as soon as it learns background running is off.
         val policy = (applicationContext as HarnessApp).container.runtimePolicy.state.value
+        startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
         if (policy.ready && !policy.runInBackground) {
-            android.util.Log.i("AgentService", "runInBackground off, not starting foreground")
+            android.util.Log.i("AgentService", "runInBackground off, stopping after foreground promotion")
+            stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
         }
-        startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
         scope.launch {
             RuntimeNotifier.status.collect { status ->
                 runCatching {
-                    AppNotifications.post(this@AgentService, NOTIFICATION_ID, buildNotification(status))
+                    startForegroundWithType(buildNotification(status))
                 }.onFailure { logCollectorFailure("status notification", it) }
             }
         }
         scope.launch {
             RuntimeNotifier.active.collect {
                 runCatching {
-                    AppNotifications.post(this@AgentService, NOTIFICATION_ID, buildNotification(RuntimeNotifier.status.value))
+                    startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
                 }.onFailure { logCollectorFailure("active notification", it) }
             }
         }
@@ -399,7 +400,7 @@ class AgentService : Service() {
                 runCatching { refreshPromptAlerts(prompts) }
                     .onFailure { logCollectorFailure("prompt alerts", it) }
                 runCatching {
-                    AppNotifications.post(this@AgentService, NOTIFICATION_ID, buildNotification(RuntimeNotifier.status.value))
+                    startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
                 }.onFailure { logCollectorFailure("prompt notification", it) }
             }
         }
@@ -457,6 +458,7 @@ class AgentService : Service() {
                 return START_NOT_STICKY
             }
         }
+        startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
         return START_STICKY
     }
 
@@ -503,8 +505,9 @@ class AgentService : Service() {
                 CHANNEL_ID,
                 getString(R.string.ui_agent_runs),
                 NotificationManager.IMPORTANCE_DEFAULT,
-            ).apply { description = getString(R.string.ui_live_progress_while_the_coding_agent_is); setShowBadge(false) },
+            ).apply { description = getString(R.string.ui_live_progress_while_the_coding_agent_is); setShowBadge(false); setSound(null, null); enableVibration(false) },
         )
+        nm.deleteNotificationChannel("agent_runs")
         RunResultNotifications.createChannels(this, nm)
         nm.createNotificationChannel(
             NotificationChannel(

@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.1-92 (versionCode 132)
+
+- Running notification: fix persistent foreground service never starting when first policy emission lands before activity visible; re-assert foreground notification on status, active, prompt and every service start; promote before stopping when background running is off; silence agent_runs_v2 channel and delete legacy agent_runs channel.
+
 ## 4.1-91 (versionCode 131)
 
 Consolidated release: rounds 8 to 14 below ship together as 4.1-91, the first APK after 4.1-90.
