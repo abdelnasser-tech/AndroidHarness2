@@ -394,20 +394,20 @@ class CopyTextTest {
             val result = ChatMessage(Role.TOOL, text = resultText, toolCallId = "1",
                 createdAt = base + 65_000)
             return CopyText.turn(messages, mapOf("1" to result), CopyText.Scope.WHOLE_TURN,
-                CopyText.Format.MARKDOWN, zone = java.time.ZoneOffset.UTC)
+                CopyText.Format.XML, zone = java.time.ZoneOffset.UTC)
         }
         // The result's stored timestamp can be the turn end.
         assertTrue(turnWith("Found").startsWith(
-            "Turn: 2026-12-24 14:00:00Z → 2026-12-24 14:01:05Z (took 1m 5s)"))
+            "<turn started_at=\"2026-12-24 14:00:00Z\" ended_at=\"2026-12-24 14:01:05Z\" duration_ms=\"65000\">"))
         // No recorded measurement: no duration on the header, even though the
         // timestamps differ — that gap is not claimed as the tool's runtime.
-        assertTrue(turnWith("Found").contains("### Tool result: search · 2026-12-24 14:01:05Z\n"))
+        assertTrue(turnWith("Found").contains("<tool_result name=\"search\" timestamp=\"2026-12-24 14:01:05Z\">"))
         // A quoted note mid-output is not a measurement.
         assertTrue(turnWith("see [took 9.9s] here\nmore")
-            .contains("### Tool result: search · 2026-12-24 14:01:05Z\n"))
+            .contains("<tool_result name=\"search\" timestamp=\"2026-12-24 14:01:05Z\">"))
         // Image envelope elapsed_ms is.
         assertTrue(turnWith("{\"image_attached\":true,\"elapsed_ms\":850}")
-            .contains("### Tool result: search · 2026-12-24 14:01:05Z · took 850ms"))
+            .contains("<tool_result name=\"search\" timestamp=\"2026-12-24 14:01:05Z\" duration_ms=\"850\">"))
     }
 
     @Test fun turnSpanIgnoresOtherTurnsResultsInMap() {
