@@ -265,6 +265,8 @@ class WebFetchTool(
      * sent to Tavily without a key.
      */
     private val keylessExtractEnabled: () -> Boolean = { true },
+    /** Search seam for 404 recovery; null uses the configured/keyless backend. Tests inject. */
+    internal val notFoundSearch: (suspend (String) -> List<WebSearchResult>)? = null,
 ) : Tool {
     private val dnsResolver: okhttp3.Dns = dnsResolver ?: client.dns
     override val name = "web_fetch"
@@ -287,7 +289,7 @@ class WebFetchTool(
     override fun grantKeyFor(args: JsonObject): String = NetCallPolicy.exactCallGrantKey(name, args)
 
     internal fun forBudget(budget: SearchSourceBudget?): WebFetchTool =
-        WebFetchTool(client, budget, searchApi, refreshApi, renderedReader, dnsResolver, keylessExtractEnabled)
+        WebFetchTool(client, budget, searchApi, refreshApi, renderedReader, dnsResolver, keylessExtractEnabled, notFoundSearch)
 
     /**
      * A page's full readable text for web_search's parallel reads, or null when
@@ -332,6 +334,13 @@ class WebFetchTool(
             ResearchHttp.page(url) { readPage(url, args) }
         } catch (ce: kotlinx.coroutines.CancellationException) { throw ce }
         catch (e: Exception) {
+            // A gone page is a completed lookup, not a tool failure:
+            // try canonical variants, the sitemap, and search, then
+            // return structured not-found. No failed call, no owed
+            // verifier recheck, no unchanged retry.
+            if (e is ResearchHttpFailure && e.status in setOf(404, 410)) {
+                return@withContext recoverNotFound(url, args, e.status)
+            }
             if (e is RenderedPageRequired && renderedReader != null) {
                 // The direct-page lock has been released before the browser acquires its own lock.
                 val rendered = renderedReader.invoke(readBudget).execute(args, ctx)
@@ -350,7 +359,7 @@ class WebFetchTool(
         }
     }
 
-    private suspend fun readPage(url: String, args: JsonObject, allowKeylessExtract: Boolean = true): ToolResult {
+    private suspend fun readPage(url: String, args: JsonObject, allowKeylessExtract: Boolean = true, allowExtraction: Boolean = true): ToolResult {
         val offset = (args["offset"]?.jsonPrimitive?.content?.toIntOrNull() ?: 0).coerceAtLeast(0)
         val maxChars = (args["max_chars"]?.jsonPrimitive?.content?.toIntOrNull() ?: 20000).coerceIn(1000, 60000)
         val find = args["find"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
@@ -376,7 +385,7 @@ class WebFetchTool(
             .dns(PublicHttpAddresses.pinnedDns(dnsResolver, host, pinned))
             .build()
         var extractionNote = ""
-        val api = refreshApi()?.takeIf { it.provider == "tavily" && it.keys.isNotEmpty() }
+        val api = if (allowExtraction) refreshApi()?.takeIf { it.provider == "tavily" && it.keys.isNotEmpty() } else null
         if (api != null && TavilyPageReader.publicUrl(url)) {
             try {
                 val page = TavilyPageReader.extract(fetchClient, api, url,
@@ -444,7 +453,7 @@ class WebFetchTool(
             // preferred and exclusive: keyed extraction already ran above,
             // and its failure must not silently switch to the anonymous
             // budget (the same rule as exhausted search credits).
-            if (api != null || !allowKeylessExtract || !keylessExtractEnabled() ||
+            if (api != null || !allowExtraction || !allowKeylessExtract || !keylessExtractEnabled() ||
                 !TavilyPageReader.publicUrl(url) || !keylessExtractEligible(e)) throw e
             try {
                 val extracted = TavilyPageReader.extractKeyless(fetchClient, url, includeImages)
@@ -468,6 +477,107 @@ class WebFetchTool(
         WebResultCache.putPageImages(url, page.images)
         return success(url, page.text, page.images, "direct page", offset, maxChars, find, includeImages)
             .let { it.copy(output = it.output + extractionNote) }
+    }
+
+
+    /**
+     * 404/410 recovery: canonical variants first, then sitemap
+     * candidates, then search. Any readable candidate returns as the
+     * page read with a note naming the substitution; otherwise a
+     * structured not-found success. Recovery reads never spend
+     * extraction budget and never recurse into recovery themselves.
+     */
+    private suspend fun recoverNotFound(url: String, args: JsonObject, status: Int): ToolResult {
+        val tried = mutableListOf<String>()
+        suspend fun tryCandidate(candidate: String, via: String): ToolResult? {
+            if (candidate == url || candidate in tried) return null
+            tried += candidate
+            val host = candidate.toHttpUrlOrNull()?.host ?: return null
+            if (NetCallPolicy.isLocalOrPrivateHost(host)) return null
+            val result = try {
+                ResearchHttp.page(candidate) {
+                    readPage(candidate, args, allowKeylessExtract = false, allowExtraction = false)
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) { throw ce }
+            catch (_: Exception) { return null }
+            if (!result.ok || result.research?.pageRead != true) return null
+            return result.copy(output = "[web_fetch recovered: $url returned HTTP $status; " +
+                "read $via $candidate instead]\n" + result.output)
+        }
+        for (variant in NotFoundRecovery.variants(url)) {
+            tryCandidate(variant, "canonical variant")?.let { return it }
+        }
+        val sitemapCandidates = sitemapCandidates(url)
+        for (candidate in sitemapCandidates) {
+            tryCandidate(candidate, "sitemap candidate")?.let { return it }
+        }
+        val searchCandidates = try {
+            kotlinx.coroutines.withTimeoutOrNull(15_000) {
+                val query = NotFoundRecovery.searchQuery(url)
+                notFoundSearch?.invoke(query) ?: run {
+                    val backend = searchBackendFor(refreshApi()) ?: KeylessSearchBackend()
+                    backend.fetch(client, query, 5, SearchOptions()).results
+                }
+            }.orEmpty()
+        } catch (ce: kotlinx.coroutines.CancellationException) { throw ce }
+        catch (_: Exception) { emptyList() }
+        val host = url.toHttpUrlOrNull()?.host
+        for (candidate in searchCandidates.filter {
+            val candidateHost = it.url.toHttpUrlOrNull()?.host
+            candidateHost == host || candidateHost == "www." + host || "www." + candidateHost == host
+        }.take(2)) {
+            tryCandidate(candidate.url, "search candidate")?.let { return it }
+        }
+        return ToolResult(
+            true,
+            SecretRedactor.redact(NotFoundRecovery.structuredNotFound(
+                url, status, tried, sitemapCandidates, searchCandidates)),
+            research = com.androidharness.app.core.ResearchReceipt(
+                pageUrl = url, pageRead = false, backend = "not-found recovery"),
+        )
+    }
+
+    /** Closest sitemap entries for the missing path; empty on any failure. */
+    private suspend fun sitemapCandidates(url: String): List<String> {
+        val parsed = url.toHttpUrlOrNull() ?: return emptyList()
+        suspend fun fetchXml(target: String): String? {
+            val host = target.toHttpUrlOrNull()?.host ?: return null
+            if (NetCallPolicy.isLocalOrPrivateHost(host)) return null
+            return try {
+                val pinned = PublicHttpAddresses.resolvePublic(dnsResolver, host)
+                val sitemapClient = client.newBuilder().readTimeout(15, TimeUnit.SECONDS)
+                    .proxy(java.net.Proxy.NO_PROXY)
+                    .dns(PublicHttpAddresses.pinnedDns(dnsResolver, host, pinned))
+                    .build()
+                ResearchHttp.read(sitemapClient, Request.Builder().url(target)
+                    .header("User-Agent", BROWSER_USER_AGENT + " AndroidHarness/research")
+                    .header("Accept", "application/xml,text/xml,*/*;q=0.8").build()) { response ->
+                    val bytes = response.body?.byteStream()?.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(8192)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            if (out.size() + count > 2 * 1024 * 1024) break
+                            out.write(buffer, 0, count)
+                        }
+                        out.toByteArray()
+                    } ?: ByteArray(0)
+                    bytes.toString(Charsets.UTF_8)
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) { throw ce }
+            catch (_: Exception) { null }
+        }
+        val origin = parsed.newBuilder().encodedPath("/sitemap.xml").query(null).fragment(null).build().toString()
+        val xml = fetchXml(origin) ?: return emptyList()
+        val direct = NotFoundRecovery.sitemapCandidates(xml, url)
+        if (direct.isNotEmpty()) return direct
+        for (child in NotFoundRecovery.childSitemaps(xml, url)) {
+            val childXml = fetchXml(child) ?: continue
+            val candidates = NotFoundRecovery.sitemapCandidates(childXml, url)
+            if (candidates.isNotEmpty()) return candidates
+        }
+        return emptyList()
     }
 
     /**

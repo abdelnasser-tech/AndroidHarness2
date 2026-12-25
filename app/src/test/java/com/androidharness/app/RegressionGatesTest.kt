@@ -45,7 +45,7 @@ class RegressionGatesTest {
             "chain recheck recovers and read only shell does not stale",
             "keepalive 400 cold return exact fixture names cause pending and stop",
             "keepalive stop reason token is not truncated at 48 chars",
-            "nine pending names and long keepalive stop survive identity sanitizing")) {
+            "long stop reason and pending names survive verbatim, secret drops")) {
             assertTrue(method, script.contains(method))
         }
         for (workflow in listOf(".github/workflows/androidharness2-build.yml",
