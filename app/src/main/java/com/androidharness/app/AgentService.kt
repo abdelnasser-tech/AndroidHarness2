@@ -357,6 +357,7 @@ class AgentService : Service() {
     private val wakeLockGuard = Any()
     @Volatile private var wakeLock: PowerManager.WakeLock? = null
     private var liveUpdatesEnabled = true
+    private var lastPromotionLog: String? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -591,13 +592,14 @@ class AgentService : Service() {
         val notification = builder.build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
             val nm = getSystemService(NotificationManager::class.java)
-            android.util.Log.i(
-                "AgentService",
-                "promoted canPost=${runCatching { nm?.canPostPromotedNotifications() }.getOrNull()} " +
-                    "promotable=${runCatching { notification.hasPromotableCharacteristics() }.getOrNull()} " +
-                    "channelImportance=${nm?.getNotificationChannel(CHANNEL_ID)?.importance} " +
-                    "active=${RuntimeNotifier.active.value} status=$status",
-            )
+            val logLine = "promoted canPost=${runCatching { nm?.canPostPromotedNotifications() }.getOrNull()} " +
+                "promotable=${runCatching { notification.hasPromotableCharacteristics() }.getOrNull()} " +
+                "channelImportance=${nm?.getNotificationChannel(CHANNEL_ID)?.importance} " +
+                "active=${RuntimeNotifier.active.value} status=${status::class.simpleName}"
+            if (logLine != lastPromotionLog) {
+                lastPromotionLog = logLine
+                android.util.Log.i("AgentService", logLine)
+            }
         }
         return notification
     }
