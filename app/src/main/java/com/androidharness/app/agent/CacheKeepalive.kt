@@ -1556,6 +1556,7 @@ class CacheKeepaliveManager(
     // network or suspend call; synchronized monitors are reentrant,
     // so nested load/save/promote calls under the lock are fine.
     private val recordsLock = Any()
+    private val enqueuedSignatures = mutableMapOf<String, String>()
     // One ping at a time across chats: the global ceiling check
     // reads the spend ledger, then the network call bills, then
     // the ledger records it. Three workers racing that sequence
@@ -1798,6 +1799,10 @@ class CacheKeepaliveManager(
      * and the bounded stop token only — no session id or free text.
      */
     private fun cancelWork(sessionId: String) {
+        synchronized(enqueuedSignatures) {
+            enqueuedSignatures.remove(sessionId)
+            enqueuedSignatures.remove(sessionId + "-promote")
+        }
         val wm = WorkManager.getInstance(context)
         wm.cancelUniqueWork(workName(sessionId))
         wm.cancelUniqueWork(workName(sessionId) + "-metered")
@@ -2380,6 +2385,11 @@ class CacheKeepaliveManager(
     }
 
     private fun enqueuePromotion(record: KeepaliveRecord) {
+        val signature = "promote|" + record.generation + "|" + record.nextPingAt
+        synchronized(enqueuedSignatures) {
+            if (enqueuedSignatures[record.sessionId + "-promote"] == signature) return
+            enqueuedSignatures[record.sessionId + "-promote"] = signature
+        }
         val delay = (record.nextPingAt - System.currentTimeMillis())
             .coerceAtLeast(0L)
         val request = OneTimeWorkRequestBuilder<CacheKeepaliveWorker>()
@@ -2401,6 +2411,11 @@ class CacheKeepaliveManager(
     }
 
     private fun enqueue(record: KeepaliveRecord, delayMs: Long) {
+        val signature = record.generation + "|" + record.nextPingAt + "|" + record.state
+        synchronized(enqueuedSignatures) {
+            if (enqueuedSignatures[record.sessionId] == signature) return
+            enqueuedSignatures[record.sessionId] = signature
+        }
         val now = System.currentTimeMillis()
         fun request(network: NetworkType, delay: Long) =
             OneTimeWorkRequestBuilder<CacheKeepaliveWorker>()
@@ -3148,6 +3163,9 @@ class CacheKeepaliveWorker(
                 app.container.cacheKeepalive.pingLegacy(generation)
             }
         }.onFailure { failure ->
+            // Cancellation (REPLACE churn, mutex wait) is not a
+            // ping failure and must not terminally stop the chat.
+            if (failure is kotlinx.coroutines.CancellationException) throw failure
             // Never silent: a worker that died before recording a stop
             // left the chat scheduled-and-overdue with no reason.
             runCatching {

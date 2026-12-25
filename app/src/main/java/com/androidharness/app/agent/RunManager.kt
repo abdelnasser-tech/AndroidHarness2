@@ -1902,7 +1902,7 @@ class RunManager(
     fun editQueued(sessionId: String, id: String, text: String) {
         appScope.launch { controls.update(sessionId) { it.copy(queue = it.queue.map { q ->
             if (q.id == id) q.copy(text = text.trim()) else q
-        }.filter { q -> q.text.isNotBlank() }) } }
+        }.filter { q -> q.id != id || q.text.isNotBlank() || q.images.isNotEmpty() }) } }
     }
 
     fun moveQueued(sessionId: String, id: String, offset: Int) {

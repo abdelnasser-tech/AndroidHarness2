@@ -2231,8 +2231,14 @@ class ChatViewModel(
                 ackedCostGuardKeys += warning.ackKey
                 if (warning.action == TurnCostGuard.Action.COMPACT &&
                     targetSession != null) {
-                    compactionJob = viewModelScope.launch {
+                    lateinit var job: kotlinx.coroutines.Job
+                    job = viewModelScope.launch {
                         forceCompact()
+                        // Clear before resend: startRun refuses while
+                        // compactionJob is active, and this coroutine
+                        // is that job. Without this the auto-resend
+                        // silently no-ops and the draft is lost.
+                        if (compactionJob === job) compactionJob = null
                         if (sessionId == targetSession) {
                             startRun(
                                 text, workspaceMcpGate,
@@ -2244,6 +2250,7 @@ class ChatViewModel(
                             )
                         }
                     }
+                    compactionJob = job
                     return true
                 }
             }

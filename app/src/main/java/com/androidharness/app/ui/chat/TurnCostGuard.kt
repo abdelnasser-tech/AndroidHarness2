@@ -52,11 +52,11 @@ object TurnCostGuard {
     enum class Action { SEND, COMPACT }
 
     /** Turns priced, current included, when comparing send vs compact. */
-    const val HORIZON_TURNS = 12
+    const val HORIZON_TURNS = 8
 
     /** Minimum expected saving before a destructive fold is chosen. */
-    const val MIN_COMPACT_SAVING_USD = 0.005
-    const val MIN_COMPACT_SAVING_FRACTION = 0.05
+    const val MIN_COMPACT_SAVING_USD = 0.01
+    const val MIN_COMPACT_SAVING_FRACTION = 0.10
 
     data class Warning(
         val projectedTokens: Long,
@@ -214,8 +214,16 @@ object TurnCostGuard {
     ): Decision {
         val pCold = coldProbability(reason, idleMinutes)
         val futureTurns = (HORIZON_TURNS - 1).coerceAtLeast(0)
+        // Future carry at 99% cached: real warm hits run 99%+,
+        // pricing carry at 95% inflates compaction savings.
+        val carryWarm = ModelPrices.estimate(
+            model, projectedTokens, 0L,
+            cachedTokens = (projectedTokens * 0.99).toLong(),
+            providerKey = providerKey,
+            perRequestInputTokens = projectedTokens,
+        ) ?: warmCostUsd
         val expectedSend = pCold * coldCostUsd + (1.0 - pCold) * warmCostUsd +
-            futureTurns * warmCostUsd
+            futureTurns * carryWarm
         val history = (historyTokens ?: projectedTokens).coerceIn(0L, projectedTokens)
         val fixed = (fixedTokens ?: (projectedTokens - history))
             .coerceIn(0L, projectedTokens)
@@ -236,13 +244,15 @@ object TurnCostGuard {
                 perRequestInputTokens = tokens,
             )
         val summaryInputCold = price(projectedTokens, 0.0)
-        val summaryInputWarm = price(projectedTokens, 0.95)
+        val summaryInputWarm = price(projectedTokens, 0.99)
         val summaryOutput = price(0L, 0.0, summaryTokens)
         val postCold = price(postTokens, 0.0)
-        val postWarm = price(postTokens, 0.95)
+        val postWarm = price(postTokens, 0.99)
         if (summaryInputCold == null || summaryInputWarm == null ||
             summaryOutput == null || postCold == null || postWarm == null ||
-            postTokens >= projectedTokens) {
+            postTokens >= projectedTokens ||
+            postTokens > projectedTokens * 7 / 10 ||
+            history < MIN_FIRST_SEND_HISTORY_TOKENS) {
             return Decision(Action.SEND, pCold, expectedSend,
                 Double.POSITIVE_INFINITY, postTokens)
         }
