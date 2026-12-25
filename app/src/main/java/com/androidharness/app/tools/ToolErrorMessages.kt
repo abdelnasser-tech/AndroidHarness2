@@ -100,3 +100,36 @@ internal fun sanitizedDetail(e: Throwable): String? {
     if (text.length > 240) text = text.take(240).trimEnd() + "…"
     return text.takeIf { it.isNotBlank() && it.any { c -> c.isLetter() } }
 }
+
+/** Structured twin of [plainToolError]: same model-facing text, plus a
+ * machine-readable code so classification survives prepended hints,
+ * route labels, and producer wording drift. */
+internal fun structuredToolError(e: Throwable): ToolError = when (e) {
+    is ToolFailure -> ToolError(
+        e.code ?: when {
+            e.message?.startsWith("Missing required argument:", true) == true -> "missing_argument"
+            e.message?.contains("does not exist", true) == true -> "not_found"
+            e.message?.startsWith("Unknown tool:", true) == true -> "unknown_tool"
+            else -> "tool_error"
+        }, e.retryable, e.nextAction, e.targetPath)
+    is FileNotFoundException -> ToolError("not_found", ToolRetryability.AFTER_CHANGE,
+        "verify the path or create the missing item first")
+    is UnknownHostException -> ToolError("dns", ToolRetryability.AFTER_CHANGE,
+        "check the address and that the device is online")
+    is SocketTimeoutException, is InterruptedIOException ->
+        ToolError("timeout", ToolRetryability.TRANSIENT, "retry once smaller or check the service")
+    is ConnectException -> ToolError("connect", ToolRetryability.AFTER_CHANGE,
+        "check the address/port and that the service is running")
+    is SSLException -> ToolError("ssl", ToolRetryability.NEVER,
+        "verify the address is the real service; do not bypass certificate checks")
+    is SecurityException -> ToolError("permission_denied", ToolRetryability.AFTER_CHANGE,
+        "use an allowed path or route, or ask the user to grant access")
+    is NumberFormatException, is IllegalArgumentException ->
+        ToolError("invalid_arguments", ToolRetryability.AFTER_CHANGE, "fix the argument values")
+    is IOException -> ToolError("io", ToolRetryability.AFTER_CHANGE,
+        "check the path, free space, and that nothing else is using the file")
+    else -> ToolError("tool_error", ToolRetryability.UNKNOWN, "change arguments or use a different tool")
+}
+
+internal fun plainToolErrorResult(toolName: String, e: Throwable): ToolResult =
+    ToolResult(false, plainToolError(toolName, e), error = structuredToolError(e))

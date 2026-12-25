@@ -177,9 +177,15 @@ class ShellTool(
             if (out.isNotEmpty()) sb.append("stdout (JSON string): ").append(kotlinx.serialization.json.JsonPrimitive(out.truncated(outCaptured))).append('\n')
             if (err.isNotEmpty()) sb.append("stderr (JSON string): ").append(kotlinx.serialization.json.JsonPrimitive(err.truncated(errCaptured))).append('\n')
             if (out.isEmpty() && err.isEmpty()) sb.append("(no output)")
+            val shellOk = !res.timedOut && (res.exitCode == 0 || sigpipeTruncated || noMatch) &&
+                !hasSymlinkError && !maskedChainFailure
             ToolResult(
-                ok = !res.timedOut && (res.exitCode == 0 || sigpipeTruncated || noMatch) && !hasSymlinkError && !maskedChainFailure,
+                ok = shellOk,
                 output = sb.toString().trimEnd(),
+                error = if (shellOk) null else ToolError(
+                    if (res.timedOut) "timeout" else "shell_exit",
+                    ToolRetryability.AFTER_CHANGE,
+                    "change the command, arguments, or state before retrying"),
             )
         }
 

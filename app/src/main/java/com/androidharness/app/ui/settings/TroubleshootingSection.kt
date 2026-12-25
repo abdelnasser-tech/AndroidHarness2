@@ -67,11 +67,12 @@ internal fun TroubleshootingSection(container: AppContainer, onOpen: (SettingsPa
     var folder by remember(project) { mutableStateOf(DiagnosticState.NOT_CHECKED) }
     var revision by remember { mutableIntStateOf(0) }
     var copied by remember { mutableStateOf(false) }
-    var notifications by remember { mutableStateOf((SystemGrants.isPostNotificationsGranted(context) && androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled())) }
+    var notificationSnap by remember { mutableStateOf(notificationSnapshot(context)) }
+    val notifications = notificationSnap.appAllowed
     val owner = LocalLifecycleOwner.current
     fun refresh() {
         storage.refresh(); container.shizuku.refresh()
-        notifications = (SystemGrants.isPostNotificationsGranted(context) && androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled())
+        notificationSnap = notificationSnapshot(context)
         revision++
     }
     DisposableEffect(owner) {
@@ -129,8 +130,19 @@ internal fun TroubleshootingSection(container: AppContainer, onOpen: (SettingsPa
         if (storage.granted) DiagnosticState.READY else DiagnosticState.ISSUE,
         DiagnosticArea.WORKSPACE to folder, DiagnosticArea.LINUX to linuxState, DiagnosticArea.SHIZUKU to shizukuState,
         DiagnosticArea.SSH to sshState, DiagnosticArea.MCP to mcpState,
-        DiagnosticArea.NOTIFICATIONS to if (notifications) DiagnosticState.READY else DiagnosticState.OFF)
-    val report = diagnosticReport(BuildConfig.VERSION_NAME, Build.VERSION.SDK_INT, states, providers.size, enabledServers.size)
+        DiagnosticArea.NOTIFICATIONS to when (notificationSnap.diagnostic) {
+            NotificationDiagnostic.VISIBLE -> DiagnosticState.READY
+            NotificationDiagnostic.POSTED_NOT_VISIBLE, NotificationDiagnostic.CHANNEL_BLOCKED,
+            NotificationDiagnostic.CHANNEL_MISSING -> DiagnosticState.ISSUE
+            NotificationDiagnostic.APP_BLOCKED -> DiagnosticState.OFF
+            else -> if (notifications) DiagnosticState.NOT_CHECKED else DiagnosticState.OFF
+        })
+    val provenance = "Provenance: versionCode=${BuildConfig.VERSION_CODE} head=${BuildConfig.GIT_HEAD} " +
+        "captured=${java.time.OffsetDateTime.now()} tz=${java.util.TimeZone.getDefault().id} " +
+        "device=${Build.MANUFACTURER} ${Build.MODEL} android=${Build.VERSION.RELEASE} " +
+        "abi=${Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown"} package=${context.packageName}"
+    val report = diagnosticReport(BuildConfig.VERSION_NAME, Build.VERSION.SDK_INT, states, providers.size,
+        enabledServers.size, provenance, notificationSnap.diagnostic.name)
     LaunchedEffect(report) { copied = false }
     Text(stringResource(R.string.settings_troubleshooting_intro),
         style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -238,9 +250,18 @@ internal fun TroubleshootingSection(container: AppContainer, onOpen: (SettingsPa
         else -> uiContext.getString(R.string.ui_some_enabled_servers_have_not_connected_yet)
     }) { TextButton(onClick = { onOpen(SettingsPage.MCP) }) { Text(stringResource(R.string.settings_troubleshooting_manage_tools)) } }
     DiagnosticCard(uiContext.getString(R.string.ui_notifications_optional), states.getValue(DiagnosticArea.NOTIFICATIONS),
-        if (notifications) uiContext.getString(R.string.ui_notifications_are_allowed_by_android) else uiContext.getString(R.string.ui_you_can_use_the_app_with_notifications)) {
+        notificationSnap.detail) {
         TextButton(onClick = { context.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
             .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)) }) { Text(stringResource(R.string.settings_troubleshooting_notifications)) }
+        TextButton(onClick = {
+            val channelIntent = Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, com.androidharness.app.AgentService.CHANNEL_ID)
+            runCatching { context.startActivity(channelIntent) }.onFailure {
+                context.startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
+            }
+        }) { Text("Running notification channel") }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
             TextButton(onClick = { context.openLiveUpdateSettings() }) {
                 Text(stringResource(R.string.settings_troubleshooting_live_updates))

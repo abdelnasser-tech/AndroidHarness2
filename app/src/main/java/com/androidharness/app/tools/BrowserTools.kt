@@ -94,7 +94,7 @@ class BrowserNavigateTool(
             val state = controller.navigate(url, ctx.workspace)
             ToolResult(true, formatBrowserState(state))
         } catch (e: Exception) {
-            ToolResult(false, "Could not open '$url'. " + plainToolError("browser_navigate", e))
+            plainToolErrorResult("browser_navigate", e).let { it.copy(output = "Could not open '$url'. " + it.output) }
         }
     }
 }
@@ -132,7 +132,7 @@ class BrowserClickTool(
             val state = controller.click(elementId = id, selector = selector)
             ToolResult(true, formatBrowserState(state))
         } catch (e: Exception) {
-            ToolResult(false, "Could not click that element. " + plainToolError("browser_click", e))
+            plainToolErrorResult("browser_click", e).let { it.copy(output = "Could not click that element. " + it.output) }
         }
     }
 }
@@ -175,7 +175,7 @@ class BrowserTypeTool(
             val state = controller.type(text = text, elementId = id, selector = selector, clearFirst = clearFirst)
             ToolResult(true, formatBrowserState(state))
         } catch (e: Exception) {
-            ToolResult(false, "Could not type into that element. " + plainToolError("browser_type", e))
+            plainToolErrorResult("browser_type", e).let { it.copy(output = "Could not type into that element. " + it.output) }
         }
     }
 }
@@ -206,7 +206,7 @@ class BrowserScrollTool(
             val state = controller.scroll(direction = direction, amountPx = amount)
             ToolResult(true, formatBrowserState(state))
         } catch (e: Exception) {
-            ToolResult(false, "Could not scroll the page. " + plainToolError("browser_scroll", e))
+            plainToolErrorResult("browser_scroll", e).let { it.copy(output = "Could not scroll the page. " + it.output) }
         }
     }
 }
@@ -228,7 +228,7 @@ class BrowserGetDomTool(
             val state = controller.extractState()
             ToolResult(true, formatBrowserState(state))
         } catch (e: Exception) {
-            ToolResult(false, "Could not read the page state. " + plainToolError("browser_get_dom", e))
+            plainToolErrorResult("browser_get_dom", e).let { it.copy(output = "Could not read the page state. " + it.output) }
         }
     }
 }

@@ -28,12 +28,14 @@ internal fun emptyArgumentsHint(toolName: String, argumentsJson: String, schema:
 /** Stable, content-free class for diagnostics and deterministic-failure matching. */
 internal fun toolErrorClass(result: ToolResult): String? {
     if (result.ok) return null
+    // Structured code wins: prepended hints/labels cannot break it.
+    result.error?.code?.takeIf { it.isNotBlank() }?.let { return it }
     val text = result.output.trimStart()
     return when {
         text.startsWith("Image file, not text:", true) -> "image_text_read"
         text.startsWith("Binary file, not text:", true) ||
             text.contains("binary file (not text)", true) -> "binary_text_read"
-        text.startsWith("Missing required argument:", true) -> "missing_argument"
+        text.contains("Missing required argument:", true) -> "missing_argument"
         text.startsWith("Invalid tool arguments:", true) ||
             text.startsWith("Invalid glob pattern:", true) -> "invalid_arguments"
         text.startsWith("Unknown tool:", true) -> "unknown_tool"
@@ -51,7 +53,8 @@ internal fun toolErrorClass(result: ToolResult): String? {
         // Anchored to producers: bare contains let shell stderr (and
         // the protected-path wording) impersonate not_found.
         Regex("^(File|Directory|Path|Image file|Source|cwd) does not exist:",
-            RegexOption.IGNORE_CASE).containsMatchIn(text) -> "not_found"
+            RegexOption.IGNORE_CASE).containsMatchIn(text) ||
+            text.contains("That file or folder does not exist", true) -> "not_found"
         text.startsWith("Unsupported image format:", true) -> "unsupported_image"
         text.startsWith("Not a file:", true) -> "not_a_file"
         text.startsWith("Not a directory:", true) -> "not_a_directory"
@@ -61,6 +64,9 @@ internal fun toolErrorClass(result: ToolResult): String? {
             text.contains("access was denied", true) -> "permission_denied"
         text.contains("timed out", true) || text.contains("timeout", true) -> "timeout"
         text.contains("dns", true) || text.contains("unknownhost", true) -> "dns"
+        text.contains("Could not connect", true) -> "connect"
+        text.contains("secure connection failed", true) -> "ssl"
+        text.contains("read/write problem", true) -> "io"
         else -> "tool_error"
     }
 }
@@ -161,6 +167,15 @@ internal fun deterministicToolFailureHint(result: ToolResult): String? {
                 "route that already exists: request_storage_access for shared-storage paths, copy_protected_file " +
                 "for another app's private data, or shell with the access level the user has already allowed. " +
                 "If no authorized route exists, say exactly which access is missing instead of retrying."
+        "timeout", "dns", "connect", "ssl", "io", "shell_exit" ->
+            "Recovery, now in this turn: this exact call failed deterministically as far as " +
+                "repeating it unchanged can tell. Change the arguments, target, or state, or use a " +
+                "different tool; do not retry unchanged and do not defer this to a later turn."
+        // Plain text tool_error stays unhinted (shell output can mention
+        // anything); structured tool_error arms the identical-call breaker.
+        "tool_error" -> if (result.error == null) null else
+            "Recovery, now in this turn: change the arguments, target, or state, or use a " +
+                "different tool; do not retry unchanged and do not defer this to a later turn."
         else -> null
     }
 }

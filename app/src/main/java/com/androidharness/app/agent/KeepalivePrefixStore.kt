@@ -147,7 +147,7 @@ internal class KeepalivePrefixStore(
                 ?.filter { it.isFile && FILE_NAME.matches(it.name) }
                 .orEmpty()
             if (files.size <= maxFiles &&
-                files.sumOf { it.length() } <= maxFileBytes * maxFiles) return
+                files.sumOf { it.length() } <= MAX_TOTAL_BYTES) return
             val victim = files.filter { it != keep }.minByOrNull { it.lastModified() }
                 ?: return
             victim.delete()
@@ -328,7 +328,10 @@ internal class KeepalivePrefixStore(
         // 8MB covers a ~1M-token text prefix with room; image-heavy
         // prefixes past the cap fall back to reconstruction.
         const val MAX_FILE_BYTES = 8L * 1024 * 1024
-        const val MAX_FILES = 3
+        // 8 chats covered before LRU eviction, bounded by total bytes in
+        // prune so disk use cannot grow as maxFileBytes x maxFiles.
+        const val MAX_FILES = 8
+        const val MAX_TOTAL_BYTES = 24L * 1024 * 1024
         private val FILE_NAME = Regex("[0-9a-f]{64}\\.json")
     }
 }

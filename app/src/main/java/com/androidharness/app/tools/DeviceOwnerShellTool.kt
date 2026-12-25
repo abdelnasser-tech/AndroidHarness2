@@ -37,14 +37,16 @@ class DeviceOwnerShellTool(private val manager: DhizukuManager, private val acce
             access.recordOwnerExecution()
             val noMatch = shellExitNoMatchInformational(
                 command, result.exitCode, result.stderr, result.timedOut)
-            ToolResult((result.exitCode == 0 || noMatch) && !result.timedOut, buildString {
+            val chainNote = if (!result.timedOut && !noMatch)
+                shellChainFailureNote(command, result.exitCode, result.stderr) else null
+            val masked = result.exitCode == 0 && chainNote != null
+            ToolResult((result.exitCode == 0 || noMatch) && !result.timedOut && !masked, buildString {
                 appendLine("Dhizuku Device Owner app UID (not ADB/root).")
                 appendLine("exit code: ${result.exitCode}; timeout: ${result.timedOut}")
                 if (!result.timedOut) {
-                    exitCodeExplanation(result.exitCode, command, result.stderr)
+                    exitCodeExplanation(result.exitCode, command, result.stderr, "/")
                         ?.let { appendLine(it) }
-                    if (!noMatch) shellChainFailureNote(command, result.exitCode, result.stderr)
-                        ?.let { appendLine(it) }
+                    chainNote?.let { appendLine(it) }
                 }
                 appendLine("stdout (JSON string): ${JsonPrimitive(result.output)}")
                 append("stderr (JSON string): ${JsonPrimitive(result.stderr)}")

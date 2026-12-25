@@ -169,8 +169,10 @@ class DefaultLogcatRunner(
                     .split(Regex("\\s+")).firstOrNull { it.isNotEmpty() && it.all(Char::isDigit) }
             }
             val result = router.run(buildLogcatArgs(query, pid).joinToString(" ", transform = ::quote), cwd, 15_000, ReadLogcatTool.MAX_OUTPUT_CHARS)
-            return LogcatRunResult(result.exitCode == 0 || result.rawOutput.isNotEmpty(),
-                result.rawOutput.ifBlank { result.rawStderr }, pid, result.note)
+            val partial = result.exitCode != 0 || result.timedOut
+            return LogcatRunResult(!partial,
+                (if (partial) "[partial: logcat exited ${result.exitCode}${if (result.timedOut) " / timed out" else ""}; output may be incomplete]\n" else "") +
+                    result.rawOutput.ifBlank { result.rawStderr }, pid, result.note)
         }
         val isPrivileged = shizuku != null &&
             shizuku.state.value == ShizukuState.GRANTED &&
@@ -270,7 +272,7 @@ class DefaultLogcatRunner(
             maxBytes = ReadLogcatTool.MAX_OUTPUT_CHARS,
         ) ?: return LogcatRunResult(false, "Shizuku runner returned no result.")
 
-        return if (result.exitCode == 0 || result.output.isNotEmpty()) {
+        return if (result.exitCode == 0) {
             LogcatRunResult(
                 ok = true,
                 output = result.output,
@@ -280,7 +282,8 @@ class DefaultLogcatRunner(
         } else {
             LogcatRunResult(
                 ok = false,
-                output = "logcat failed with exit code ${result.exitCode}: ${result.stderr.ifEmpty { result.output }}",
+                output = "[partial: logcat exited ${result.exitCode}; output may be incomplete]\n" +
+                    result.output.ifBlank { result.stderr },
             )
         }
     }
@@ -298,11 +301,12 @@ class DefaultLogcatRunner(
             val finished = process.waitFor(15, TimeUnit.SECONDS)
             val output = sb.toString()
             val exitCode = if (finished) process.exitValue() else -1
-            if (exitCode != 0 && output.isBlank()) {
+            if (exitCode != 0) {
                 val stderr = runCatching { process.errorStream.bufferedReader().readText() }.getOrDefault("")
                 return LogcatRunResult(
                     ok = false,
-                    output = "logcat failed with exit code $exitCode: ${stderr.ifEmpty { output }}",
+                    output = "[partial: logcat exited $exitCode${if (!finished) " / timed out" else ""}; output may be incomplete]\n" +
+                        output.ifBlank { stderr },
                 )
             }
 

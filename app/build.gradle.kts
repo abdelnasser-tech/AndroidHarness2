@@ -92,10 +92,14 @@ android {
         applicationId = "com.androidharness.app2"
         minSdk = 26
         targetSdk = 36
-        versionCode = 139
-        versionName = "4.1-99"
+        versionCode = 140
+        versionName = "4.1-100"
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"$githubClientId\"")
         buildConfigField("boolean", "PLAY_DISTRIBUTION", (distributionChannel == "play").toString())
+        // Forensics provenance: CI embeds the exact head; local builds say unknown.
+        buildConfigField("String", "GIT_HEAD",
+            "\"" + (System.getenv("AH2_GIT_HEAD") ?: System.getenv("GITHUB_SHA") ?: "unknown")
+                .filter { it.isLetterOrDigit() }.take(40).ifEmpty { "unknown" } + "\"")
         // arm64-v8a only per user decision Dec 19, 2026 (Galaxy S25
         // Ultra): smaller APK, native build one ABI instead of four.
         // appAbi is arm64-v8a unless -Pah2.ciTestAbi=x86_64 swaps it

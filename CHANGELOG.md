@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.1-100 (versionCode 140)
+
+- Gap closers, see GAP-CLOSERS-4.1-100.md for the deferred report. Exit honesty: device-owner masked chain failure vetoes ok, logcat partial output on failure/timeout is not ok and is labeled partial, single-job bg_list for a failed, unverified, or missing job is not ok, shell failures carry a structured exit code. Deterministic verification: echoed or catted verified fractions no longer manufacture a pass, masked checks (`|| true`, trailing echo) and collect-only/dry-run do not count, UNKNOWN keeps the owed recheck, recovery is scoped to the same normalized check so lint cannot erase a failed test, duplicate tool-call ids attribute in order, read-only shell classification rejects redirection and find -delete/-exec.
+- Structured errors anti-thrash: internal ToolError (code, retryable, next action, target) on ToolResult/ToolFailure, populated at central exception and shell chokepoints, never serialized to wire or history so frozen schemas and cached prefix are untouched. Classification prefers the structured code, so prepended hints and route labels cannot break it; identical structured failures block on the third attempt.
+- Max cache: keepalive exact-prefix store covers 8 chats instead of 3, bounded by a 24MB total cap, so a fourth chat cannot evict a covered chat prefix.
+- Notification snooze diagnostics: Troubleshooting reads back agent_runs importance/user-set, 9101 presence in Android active list, foreground service, and live-update allowance. Posted but absent reports most likely snoozed with a channel-settings deep link instead of false Ready. OG notification form, channel, and id unchanged; diagnostics never post, cancel, or rotate.
+- Device forensics: troubleshooting export carries provenance (versionCode, CI git head or unknown, capture time with offset, timezone, device, Android release, ABI, package) and the notification diagnostic enum. No endpoints, paths, chats, or credentials.
+- Named regression gates: scripts/regression_gates.py attributes the full unit-test JUnit XML to named gates (keyboard-ime, question-scale, memory-search-empty, cache-freeze, cache-healthy, notification-og-snooze, exit-honesty, verification, structured-errors-anti-thrash, max-cache-compaction-keepalive) in release, PR, and nightly workflows. A named class executing zero tests fails the gate.
+
 ## 4.1-99 (versionCode 139)
 
 - Keyboard launch fixed: MainActivity returns to upstream `adjustResize` instead of `adjustPan`. With edge-to-edge Compose, `adjustPan` made the system translate the whole window to keep the focused composer visible while the chat column also applied `imePadding()`, double-lifting the header, list, and composer, blanking the app above a tall keyboard, and overlapping the composer with the list footer. Compose `imePadding()` is now the single IME displacement owner; the reading anchor stays put unless pinned to the bottom.

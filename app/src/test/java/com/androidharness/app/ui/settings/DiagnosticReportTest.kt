@@ -40,4 +40,20 @@ class DiagnosticReportTest {
         assertTrue(SettingsPage.TROUBLESHOOTING in matchingSettingsPages("repair", settingsTestStrings()))
         assertEquals(SettingsPage.TROUBLESHOOTING, settingsDeepLink("troubleshooting"))
     }
+
+    @Test fun notificationSnoozeClassifierAndProvenance() {
+        fun snap(allowed: Boolean = true, importance: Int? = 2, visible: Boolean = false,
+                 running: Boolean = true) = NotificationSnapshot(
+            allowed, importance, true, visible, running, true)
+        assertEquals(NotificationDiagnostic.VISIBLE, snap(visible = true).diagnostic)
+        assertEquals(NotificationDiagnostic.POSTED_NOT_VISIBLE, snap().diagnostic)
+        assertEquals(NotificationDiagnostic.CHANNEL_BLOCKED, snap(importance = 0).diagnostic)
+        assertEquals(NotificationDiagnostic.APP_BLOCKED, snap(allowed = false).diagnostic)
+        assertEquals(NotificationDiagnostic.NOT_RUNNING, snap(running = false).diagnostic)
+        assertTrue(snap().detail.contains("most likely snoozed"))
+        val report = diagnosticReport("4.1-100", 36, emptyMap(), 1, 0,
+            "Provenance: versionCode=140 head=abc123", "POSTED_NOT_VISIBLE")
+        assertTrue(report.contains("head=abc123"))
+        assertTrue(report.contains("Running notification: POSTED_NOT_VISIBLE"))
+    }
 }

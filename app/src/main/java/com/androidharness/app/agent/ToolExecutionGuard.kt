@@ -729,7 +729,7 @@ internal object ToolExecutionGuard {
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            ToolResult(false, com.androidharness.app.tools.plainToolError(call.name, e)).redacted()
+            com.androidharness.app.tools.plainToolErrorResult(call.name, e).redacted()
         }
 
         // Only offer setup after Android actually reported a missing tool. The
@@ -786,7 +786,7 @@ internal object ToolExecutionGuard {
                     } catch (ce: CancellationException) {
                         throw ce
                     } catch (e: Exception) {
-                        ToolResult(false, com.androidharness.app.tools.plainToolError(call.name, e) + " (after environment repair)").redacted()
+                        com.androidharness.app.tools.plainToolErrorResult(call.name, e).let { it.copy(output = it.output + " (after environment repair)") }.redacted()
                     }
                     val scrubbed = retry.redacted()
                     return scrubbed.copy(

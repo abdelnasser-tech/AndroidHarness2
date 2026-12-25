@@ -35,11 +35,14 @@ fun shizukuDiagnostic(granted: Boolean, ready: Boolean, binding: Boolean, failed
 
 /** Export a whitelist of states, never configuration, names, paths or raw errors. */
 fun diagnosticReport(version: String, androidApi: Int, states: Map<DiagnosticArea, DiagnosticState>,
-    providerCount: Int, enabledToolCount: Int): String = buildString {
+    providerCount: Int, enabledToolCount: Int,
+    provenance: String? = null, notificationDiagnostic: String? = null): String = buildString {
     appendLine("AndroidHarness troubleshooting")
     // Only a build version's conventional characters may enter the export.
     appendLine("App: ${version.filter { it.isLetterOrDigit() || it in ".-+" }.take(40)}")
     appendLine("Android API: $androidApi")
+    provenance?.let { appendLine(it) }
+    notificationDiagnostic?.let { appendLine("Running notification: $it") }
     appendLine("Scope: default provider and default workspace")
     states.forEach { (area, state) -> appendLine("${area.label}: ${state.label}") }
     appendLine("Saved providers: $providerCount")

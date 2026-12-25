@@ -81,4 +81,44 @@ class VerificationEvidenceTest {
         assertTrue(checks.none { it.status == CheckStatus.NOT_RUN })
         assertTrue(checks.any { it.status == CheckStatus.PASSED })
     }
+
+    @Test fun `echoed verified fraction and masked checks do not pass`() {
+        val spoof = VerificationEvidence.collect(
+            exchange("rm -rf build/tmp", "exit code: 1", true, "a") +
+                exchange("echo 33/33 verified", "exit code: 0\n33/33 verified", false, "b"))
+        assertTrue(spoof.any { it.status == CheckStatus.NOT_RUN })
+        assertTrue(spoof.none { it.status == CheckStatus.PASSED })
+        for (command in listOf("npm test || true", "npm test; echo done", "python3 test_gen.py", "pytest --collect-only")) {
+            assertTrue(command, VerificationEvidence.collect(exchange(command)).none {
+                it.status == CheckStatus.PASSED })
+        }
+    }
+
+    @Test fun `unknown keeps recheck and lint does not erase failed test`() {
+        val unknown = VerificationEvidence.collect(exchange("npm test", "All passed"))
+        assertTrue(unknown.any { it.status == CheckStatus.UNKNOWN })
+        assertTrue(unknown.any { it.status == CheckStatus.NOT_RUN })
+        val lint = VerificationEvidence.collect(
+            exchange("./gradlew test", "exit code: 1", true, "a") +
+                exchange("npm run lint", id = "b"))
+        assertTrue(lint.any { it.status == CheckStatus.FAILED })
+        assertTrue(lint.any { it.status == CheckStatus.PASSED })
+        val recovered = VerificationEvidence.collect(
+            exchange("npm test") + toolExchange("edit_file", "ok", false, "b") +
+                exchange("npm run test", id = "c"))
+        assertEquals(listOf(CheckStatus.PASSED), recovered.map { it.status })
+    }
+
+    @Test fun `failed edit retry success clears not run and ls rm stales`() {
+        val retried = VerificationEvidence.collect(
+            toolExchange("edit_file", "edit failed", true, "a") +
+                toolExchange("edit_file", "ok", false, "b"))
+        assertTrue(retried.none { it.status == CheckStatus.NOT_RUN })
+        val staled = VerificationEvidence.collect(
+            exchange("npm test") + exchange("ls; rm x", id = "b"))
+        assertEquals(CheckStatus.STALE, staled.single().status)
+        val harmless = VerificationEvidence.collect(
+            exchange("npm test") + exchange("echo hi", id = "b"))
+        assertEquals(CheckStatus.PASSED, harmless.single().status)
+    }
 }

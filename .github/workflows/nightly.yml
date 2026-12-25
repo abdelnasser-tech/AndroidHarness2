@@ -53,6 +53,10 @@ jobs:
 
       - name: Run unit tests
         run: ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+      - name: Named regression gates
+        timeout-minutes: 5
+        if: always()
+        run: python3 scripts/regression_gates.py
 
       - name: Upload test report (on failure)
         if: failure()

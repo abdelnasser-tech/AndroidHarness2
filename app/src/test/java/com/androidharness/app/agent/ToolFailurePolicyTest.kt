@@ -1,6 +1,8 @@
 package com.androidharness.app.agent
 
+import com.androidharness.app.tools.ToolError
 import com.androidharness.app.tools.ToolResult
+import com.androidharness.app.tools.ToolRetryability
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.*
@@ -227,4 +229,20 @@ class ToolFailurePolicyTest {
         assertNull(loop.blocked(unknownSig))
     }
 
+
+    @Test fun `structured code survives prepends and generic identical failure blocks`() {
+        val structured = ToolResult(false,
+            "hint prepended\nThat file or folder does not exist: x",
+            error = ToolError("not_found", ToolRetryability.AFTER_CHANGE))
+        assertEquals("not_found", toolErrorClass(structured))
+        assertEquals("not_found", toolErrorClass(ToolResult(false,
+            "That file or folder does not exist: x. Next: verify the path")))
+        assertEquals("missing_argument", toolErrorClass(ToolResult(false,
+            "empty arguments hint. Missing required argument: path")))
+        val generic = ToolResult(false, "exit code: 1\nstderr: boom", error = ToolError("shell_exit", ToolRetryability.AFTER_CHANGE))
+        assertNotNull(deterministicToolFailureHint(generic))
+        val loop = DeterministicToolFailureLoop()
+        loop.record("shell:boom", generic); loop.record("shell:boom", generic)
+        assertNotNull(loop.blocked("shell:boom"))
+    }
 }

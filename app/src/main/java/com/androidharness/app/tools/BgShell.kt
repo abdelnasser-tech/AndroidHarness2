@@ -215,7 +215,7 @@ class BgListTool(
             if (entries.isEmpty() && hidden == 0 && stale.isEmpty()) {
                 sb.append(if (id != null) "No background process with id $id."
                     else "No tracked background jobs.")
-                return@withContext ToolResult(true, sb.toString().trimEnd())
+                return@withContext ToolResult(id == null, sb.toString().trimEnd())
             }
             if (entries.isEmpty()) sb.append("No running or current jobs in this scope.\n")
             if (stale.isNotEmpty()) sb.append("${stale.size} job(s) that finished in earlier app sessions are not shown; use scope=all to list them.\n")
@@ -269,7 +269,13 @@ class BgListTool(
                     if (log.isNotBlank()) sb.append(log.trimEnd()).append('\n')
                 }
             }
-            ToolResult(true, sb.toString().trimEnd())
+            // Listing many jobs is a successful list even when some failed;
+            // asking for one job that failed or is unverified is not success.
+            val singleFailed = id != null && entries.any { (e, _) ->
+                e.termination == "unverified" || e.termination == "daemonized-unverified" ||
+                    (e.finishedAt != null && (e.exitCode ?: 0) != 0)
+            }
+            ToolResult(!singleFailed, sb.toString().trimEnd())
         }
 }
 

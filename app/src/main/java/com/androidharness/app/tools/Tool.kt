@@ -27,6 +27,18 @@ data class ToolContext(
     val skills: com.androidharness.app.skills.SkillStore? = null,
 )
 
+enum class ToolRetryability { NEVER, AFTER_CHANGE, TRANSIENT, UNKNOWN }
+
+/** Internal structured error. Never serialized to the wire or history:
+ * classification and anti-thrash read this instead of matching English
+ * prefixes that other layers may prepend text in front of. */
+data class ToolError(
+    val code: String,
+    val retryable: ToolRetryability = ToolRetryability.UNKNOWN,
+    val nextAction: String? = null,
+    val targetPath: String? = null,
+)
+
 data class ToolResult(
     val ok: Boolean,
     val output: String,
@@ -41,9 +53,16 @@ data class ToolResult(
     val settings: com.androidharness.app.core.SettingsReceipt? = null,
     val chatHistory: com.androidharness.app.core.ChatHistoryReceipt? = null,
     val storageAccess: com.androidharness.app.core.StorageAccessReceipt? = null,
+    val error: ToolError? = null,
 )
 
-class ToolFailure(message: String) : Exception(message)
+class ToolFailure(
+    message: String,
+    val code: String? = null,
+    val retryable: ToolRetryability = ToolRetryability.UNKNOWN,
+    val nextAction: String? = null,
+    val targetPath: String? = null,
+) : Exception(message)
 
 interface Tool {
     val name: String

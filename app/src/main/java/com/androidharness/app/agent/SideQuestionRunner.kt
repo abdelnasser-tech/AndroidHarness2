@@ -272,7 +272,7 @@ internal object SideQuestionRunner {
             configuration = runConfig?.config, skills = runConfig?.skills, imageInputAllowed = imageInput)
         val result = try { tool.execute(args, toolContext) }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { ToolResult(false, com.androidharness.app.tools.plainToolError(call.name, e)) }
+            catch (e: Exception) { com.androidharness.app.tools.plainToolErrorResult(call.name, e) }
         val cleaned = result.redacted().let { it.copy(output = runConfig?.redact(it.output) ?: it.output) }
         val loopState = failureLoop.record(signature, cleaned)
         if (loopState != null) {

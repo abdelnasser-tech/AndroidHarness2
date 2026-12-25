@@ -111,6 +111,10 @@ jobs:
       - name: Run unit tests
         timeout-minutes: 25
         run: ./gradlew :app:testDebugUnitTest --parallel --build-cache --stacktrace
+      - name: Named regression gates
+        timeout-minutes: 5
+        if: always()
+        run: python3 scripts/regression_gates.py
       - name: Upload test report (on failure)
         timeout-minutes: 5
         if: failure()
