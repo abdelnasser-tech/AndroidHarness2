@@ -30,6 +30,12 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Surface
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -131,6 +137,22 @@ internal fun plainMarkdownShareOptions(plain: () -> String, markdown: () -> Stri
  * bottom right. [payload] builds the full untruncated text for a scope and
  * format, preview and copy both use the same capped string.
  */
+
+@Composable
+private fun CopyGridChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Surface(
+        modifier = modifier.height(36.dp).clickable(onClick = onClick),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(10.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline),
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+            Text(label, fontSize = 13.sp, maxLines = 1, textAlign = TextAlign.Center,
+                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CopyMessageSheet(
@@ -170,67 +192,27 @@ internal fun CopyMessageSheet(
             )
             Text("Scope", style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                listOfNotNull(
-                    CopyText.Scope.WHOLE_TURN to R.string.copy_whole_turn,
-                    CopyText.Scope.ALL_ASSISTANT to R.string.copy_all_assistant,
-                    if (format == CopyText.Format.XML)
-                        CopyText.Scope.THOUGHTS_ACTIVITY_TOOLS to R.string.copy_thoughts_activity_tools else null,
-                    CopyText.Scope.USER_ASSISTANT to R.string.copy_user_assistant,
-                    CopyText.Scope.MESSAGE to R.string.copy_this_message,
-                    CopyText.Scope.ONLY_FAILS to R.string.copy_only_fails,
-                ).forEach { (value, label) ->
-                    FilterChip(
-                        selected = scope == value,
-                        onClick = { scope = value },
-                        label = { Text(context.getString(label)) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                        border = BorderStroke(
-                            1.dp,
-                            if (scope == value) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.outline,
-                        ),
-                    )
-                }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CopyGridChip(context.getString(R.string.copy_whole_turn), scope == CopyText.Scope.WHOLE_TURN, Modifier.weight(1f)) { scope = CopyText.Scope.WHOLE_TURN }
+                CopyGridChip(context.getString(R.string.copy_all_assistant), scope == CopyText.Scope.ALL_ASSISTANT, Modifier.weight(1f)) { scope = CopyText.Scope.ALL_ASSISTANT }
+            }
+            if (format == CopyText.Format.XML) {
+                CopyGridChip(context.getString(R.string.copy_thoughts_activity_tools), scope == CopyText.Scope.THOUGHTS_ACTIVITY_TOOLS, Modifier.fillMaxWidth()) { scope = CopyText.Scope.THOUGHTS_ACTIVITY_TOOLS }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CopyGridChip(context.getString(R.string.copy_user_assistant), scope == CopyText.Scope.USER_ASSISTANT, Modifier.weight(1f)) { scope = CopyText.Scope.USER_ASSISTANT }
+                CopyGridChip(context.getString(R.string.copy_this_message), scope == CopyText.Scope.MESSAGE, Modifier.weight(1f)) { scope = CopyText.Scope.MESSAGE }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CopyGridChip(context.getString(R.string.copy_only_fails), scope == CopyText.Scope.ONLY_FAILS, Modifier.weight(1f)) { scope = CopyText.Scope.ONLY_FAILS }
+                Spacer(Modifier.weight(1f))
             }
             Text("Format", style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                listOf(
-                    CopyText.Format.PLAIN to R.string.copy_format_plain,
-                    CopyText.Format.MARKDOWN to R.string.copy_format_markdown,
-                    CopyText.Format.XML to R.string.copy_format_xml,
-                ).forEach { (value, label) ->
-                    FilterChip(
-                        selected = format == value,
-                        onClick = {
-                            format = value
-                            if (value != CopyText.Format.XML &&
-                                scope == CopyText.Scope.THOUGHTS_ACTIVITY_TOOLS) {
-                                scope = CopyText.Scope.WHOLE_TURN
-                            }
-                        },
-                        label = { Text(context.getString(label)) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                        ),
-                        border = BorderStroke(
-                            1.dp,
-                            if (format == value) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.outline,
-                        ),
-                    )
-                }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                CopyGridChip(context.getString(R.string.copy_format_plain), format == CopyText.Format.PLAIN, Modifier.weight(1f)) { format = CopyText.Format.PLAIN; if (scope == CopyText.Scope.THOUGHTS_ACTIVITY_TOOLS) scope = CopyText.Scope.WHOLE_TURN }
+                CopyGridChip(context.getString(R.string.copy_format_markdown), format == CopyText.Format.MARKDOWN, Modifier.weight(1f)) { format = CopyText.Format.MARKDOWN; if (scope == CopyText.Scope.THOUGHTS_ACTIVITY_TOOLS) scope = CopyText.Scope.WHOLE_TURN }
+                CopyGridChip(context.getString(R.string.copy_format_xml), format == CopyText.Format.XML, Modifier.weight(1f)) { format = CopyText.Format.XML }
             }
             SelectionContainer(modifier = Modifier.weight(1f)) {
                 Text(

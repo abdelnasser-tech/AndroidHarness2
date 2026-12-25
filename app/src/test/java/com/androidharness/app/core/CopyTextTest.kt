@@ -3,8 +3,17 @@ package com.androidharness.app.core
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class CopyTextTest {
+    @Test fun copySheetUsesCompactGroupedGridAndFixedScroll() {
+        val src = File("src/main/java/com/androidharness/app/ui/common/CopyOptions.kt").readText()
+        assertTrue(src.contains("CopyGridChip"))
+        assertTrue(src.contains("sheetGesturesEnabled = false"))
+        assertTrue(src.contains("Modifier.weight(1f)"))
+        assertTrue(!src.contains("FlowRow("))
+    }
+
     @Test fun codeMarkdownUsesLongerFence() {
         assertEquals("````kotlin\nval s = \"```\"\n````", CopyText.codeMarkdown("val s = \"```\"\n", "kotlin"))
     }
