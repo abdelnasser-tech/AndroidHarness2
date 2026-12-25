@@ -506,7 +506,7 @@ internal fun runLocalProcessBounded(
     outThread.join(500)
     errThread.join(500)
     return LocalProcessResult(
-        exitCode = if (finished) runCatching { process.exitValue() }.getOrNull() else null,
+        exitCode = if (timedOut || !finished) null else runCatching { process.exitValue() }.getOrNull(),
         timedOut = timedOut,
         stdout = synchronized(outDrain.text) { outDrain.text.toString() },
         stderr = synchronized(errDrain.text) { errDrain.text.toString() },
