@@ -44,18 +44,7 @@ internal object VerificationEvidence {
             val masked = command.contains("||") || command.trimEnd().endsWith("&") ||
                 Regex("(?:;|&&|\\n)\\s*(?:true|echo|printf)(?:\\s|$)").containsMatchIn(command)
             val stages = command.split(Regex("&&|;|\\n")).map { it.trim() }
-            val isCheck = !masked && stages.any { stage ->
-                val clean = stage.replace(Regex("""['"]([A-Za-z0-9:_-]+)['"]"""), "$1")
-                    .replace(Regex("^(?:[A-Za-z_][A-Za-z0-9_]*=\\S+\\s+)+"), "")
-                    .replace(Regex("^timeout\\s+\\d+\\s+"), "")
-                val pythonOk = !Regex("^python3?\\s").containsMatchIn(clean) ||
-                    Regex("^python3?\\s+-m\\s+(?:pytest|unittest)\\b").containsMatchIn(clean) ||
-                    Regex("^python3?\\s+\\S*(?:run_tests|check|verify)\\S*\\.py\\b").containsMatchIn(clean)
-                !stage.contains(Regex("[|`]|\\$\\(")) &&
-                    !stage.contains(Regex("(?:^|\\s)(?:echo|printf)(?:\\s|$)")) &&
-                    !Regex("--dry-run|--collect-only|--help|--watch|-x\\s+test\\b").containsMatchIn(clean) &&
-                    pythonOk && checkCommand.containsMatchIn(clean) && checkTask.containsMatchIn(clean)
-            }
+            val isCheck = !masked && stages.any { stage -> isCheckStage(stage) }
             if (!isCheck) {
                 // Live-state inspection is verification evidence too:
                 // one tool of five failed, then a read-only dumpsys/
@@ -80,9 +69,13 @@ internal object VerificationEvidence {
                 // device case failed shell, then cleanup verified
                 // 33/33 exit 0, yet recheck was falsely owed.
                 val code0 = exit.find(message.text)?.groupValues?.get(1)?.toIntOrNull() == 0
-                val commandIsVerify = Regex("\\b(?:verify|cleanup|check|test)\\b", RegexOption.IGNORE_CASE)
-                    .containsMatchIn(command) &&
-                    !Regex("^(?:echo|printf|cat|ls|head|tail)\\b").containsMatchIn(command.trim())
+                // A full verified fraction from any executed script
+                // counts (audit.py printing 11/11 passed), not only
+                // verify-named commands; echo/cat/ls spoofs stay out.
+                val commandIsVerify = (Regex("\\b(?:verify|cleanup|check|test)\\b", RegexOption.IGNORE_CASE)
+                    .containsMatchIn(command) ||
+                    Regex("^(?:cd\\s+\\S+\\s*&&\\s*)?(?:python3?|bash|sh|node|\\./|/)\\S*").containsMatchIn(command.trim())) &&
+                    !Regex("^(?:echo|printf|cat|ls|head|tail|grep|rg)\\b").containsMatchIn(command.trim())
                 val fractionLine = message.text.lineSequence().lastOrNull { line ->
                     Regex("\\d+\\s*/\\s*\\d+").containsMatchIn(line) &&
                         Regex("\\b(?:verified|passed|clean|ok)\\b", RegexOption.IGNORE_CASE).containsMatchIn(line)
@@ -153,6 +146,40 @@ internal object VerificationEvidence {
     // & disqualify the whole command, so a masked or spoofed success
     // cannot clear an owed recheck. Pipefail is on in the shell tool,
     // so a pipeline exit 0 means every stage succeeded.
+
+    /**
+     * One &&/;/newline stage is a verification check when its head
+     * segment is a known check command, optionally piped through
+     * read-only filters only (gradlew test 2>&1 | tail -20 is the
+     * exact shape agents run; pipefail makes the exit line real
+     * evidence), or wrapped in bash/sh -lc. Echo/printf anywhere,
+     * command substitution, backticks, dry-run/collect-only/help/
+     * watch, and non-filter pipe segments (cat, tee, xargs) never
+     * count.
+     */
+    private fun isCheckStage(stage: String): Boolean {
+        if (stage.contains("$(") || stage.contains('`')) return false
+        if (Regex("(?:^|\\s)(?:echo|printf)(?:\\s|$)").containsMatchIn(stage)) return false
+        val segments = stage.split('|').map { it.trim() }
+        if (segments.any { it.isEmpty() }) return false
+        var head = segments.first()
+        Regex("^(?:bash|sh)\\s+-[a-z]*c\\s+(['\"])(.*)\\1$").find(head)?.let { head = it.groupValues[2].trim() }
+        val clean = head.replace(Regex("""['"]([A-Za-z0-9:_-]+)['"]"""), "$1")
+            .replace(Regex("^(?:[A-Za-z_][A-Za-z0-9_]*=\\S+\\s+)+"), "")
+            .replace(Regex("^timeout\\s+\\d+\\s+"), "")
+        val pythonOk = !Regex("^python3?\\s").containsMatchIn(clean) ||
+            Regex("^python3?\\s+-m\\s+(?:pytest|unittest)\\b").containsMatchIn(clean) ||
+            Regex("^python3?\\s+\\S*(?:run_tests|check|verify)\\S*\\.py\\b").containsMatchIn(clean)
+        if (!pythonOk || !checkCommand.containsMatchIn(clean) || !checkTask.containsMatchIn(clean)) return false
+        if (Regex("--dry-run|--collect-only|--help|--watch|-x\\s+test\\b").containsMatchIn(clean)) return false
+        return segments.drop(1).all { segment ->
+            val program = segment.substringBefore(' ').substringAfterLast('/')
+            program in liveFilters &&
+                !segment.contains(Regex("--output|--compress-program|--pre")) &&
+                !(program == "sort" && Regex("(?:^|\\s)-o").containsMatchIn(segment))
+        }
+    }
+
     private val liveFilters = setOf("grep", "rg", "head", "tail", "wc", "sort", "uniq", "cut", "tr")
     private val dumpsysChanges = setOf("set", "reset", "--reset", "unplug", "force-idle", "unforce",
         "enable", "disable", "whitelist", "tempwhitelist", "kill", "clear", "put", "delete", "add", "remove", "step")

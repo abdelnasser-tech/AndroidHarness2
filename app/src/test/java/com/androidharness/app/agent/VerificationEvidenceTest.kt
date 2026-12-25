@@ -180,4 +180,31 @@ class VerificationEvidenceTest {
         assertTrue(VerificationEvidence.collect(
             failed + exchange("rm -rf build/tmp", id = "b")).isEmpty())
     }
+
+    @Test fun `piped and wrapped checks and script fraction clear false recheck`() {
+        val failed = exchange("rm -rf build/tmp", "exit code: 1", true, "a")
+        // Exact agent shapes: check piped through a read-only filter,
+        // bash -lc wrapped check, and a script printing a full fraction.
+        for (command in listOf(
+            "./gradlew :app:testDebugUnitTest 2>&1 | tail -20",
+            "npm test 2>&1 | grep -E 'passed|failed'",
+            "bash -lc './gradlew test'",
+            "cd app && ./gradlew assembleDebug 2>&1 | tail -5",
+        )) {
+            val checks = VerificationEvidence.collect(failed + exchange(command, id = "b"))
+            assertEquals(command, listOf(CheckStatus.PASSED), checks.map { it.status })
+        }
+        val fraction = VerificationEvidence.collect(
+            failed + exchange("python3 scripts/audit.py", "exit code: 0\n11/11 passed", false, "b"))
+        assertEquals(listOf(CheckStatus.PASSED), fraction.map { it.status })
+        // Non-filter pipes and echoed fractions still never count.
+        for (command in listOf("npm test | cat", "npm test | tee out.txt", "./gradlew test | xargs echo")) {
+            val checks = VerificationEvidence.collect(failed + exchange(command, id = "b"))
+            assertTrue(command, checks.any { it.status == CheckStatus.NOT_RUN })
+            assertTrue(command, checks.none { it.status == CheckStatus.PASSED })
+        }
+        val spoof = VerificationEvidence.collect(
+            failed + exchange("cat report.txt", "exit code: 0\n11/11 passed", false, "b"))
+        assertTrue(spoof.any { it.status == CheckStatus.NOT_RUN })
+    }
 }
