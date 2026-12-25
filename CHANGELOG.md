@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.1-99 (versionCode 139)
+
+- Keyboard launch fixed: MainActivity returns to upstream `adjustResize` instead of `adjustPan`. With edge-to-edge Compose, `adjustPan` made the system translate the whole window to keep the focused composer visible while the chat column also applied `imePadding()`, double-lifting the header, list, and composer, blanking the app above a tall keyboard, and overlapping the composer with the list footer. Compose `imePadding()` is now the single IME displacement owner; the reading anchor stays put unless pinned to the bottom.
+- Glass chat bottom reserve removed: the composer is in-flow below the message list, so LazyColumn bottom content padding no longer adds a second composer height and the glass scene no longer fades a composer-height band above it. Scrolled-to-bottom spacing is the normal bottom padding only.
+- Expanded composer editor no longer stacks navigation-bar padding under IME padding, which double-counted the navigation bar already included in the keyboard inset.
+
 ## 4.1-98 (versionCode 138)
 
 - Supersedes the v4.1-97 release published before the final compaction diagnostic landed; same contents plus 814k/4% exact-prefix head-only root-cause wording.

@@ -3,7 +3,6 @@ package com.androidharness.app.ui.chat
 import com.androidharness.app.ui.theme.*
 import com.kyant.backdrop.backdrops.rememberCombinedBackdrop
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.verticalScroll
@@ -1734,7 +1733,6 @@ private fun ChatScreenContent(
     val glassChrome = rememberGlassContentBackdrop(glassAmbient, glassScene,
         if (LocalHarnessGlass.current.mode == HarnessGlassMode.LIQUID) .26f else 1f)
     val floatingGlass = glassScene != null && !desktopLayout
-    var glassComposerHeight by remember { mutableIntStateOf(0) }
     val historyLinks = remember(state.messages) {
         com.androidharness.app.ui.chat.components.ChatHistoryLinks(
             com.androidharness.app.core.ChatHistoryPresentation.found(state.messages), ::openHistoryMatch)
@@ -1925,10 +1923,12 @@ private fun ChatScreenContent(
                 .fillMaxSize()
                 .padding(if (floatingGlass) PaddingValues(bottom = padding.calculateBottomPadding()) else padding)
                 // One IME inset owner: imePadding on the chat column
-                // below. Manifest is adjustPan, not adjustResize, so
-                // keyboard open does not double-shrink and launch
-                // the chat up; LazyColumn anchor is preserved unless
-                // pinnedToBottom.
+                // below. Manifest is adjustResize, never adjustPan:
+                // adjustPan translates the whole window to reveal the
+                // focused composer on top of imePadding, double-lifting
+                // header, list, and composer off the top. With resize,
+                // Compose insets are the only displacement and the
+                // LazyColumn anchor is preserved unless pinnedToBottom.
                 .consumeWindowInsets(padding)
                 .background(if (com.androidharness.app.ui.theme.LocalHarnessCanvasVisible.current) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.surface),
             contentAlignment = Alignment.TopCenter,
@@ -2110,7 +2110,7 @@ private fun ChatScreenContent(
                             modifier = Modifier.fillMaxSize()
                                 .recordHarnessGlassScene(glassScene,
                                     fadeTop = if (floatingGlass) with(density) { padding.calculateTopPadding().toPx() } else 0f,
-                                    fadeBottom = if (floatingGlass) glassComposerHeight.toFloat() else 0f)
+                                    fadeBottom = 0f)
                                 // Inside the glass recording so the glass shows the same
                                 // smear as the list. The list is NOT grown under the
                                 // floating composer: content drawn below its layout
@@ -2122,7 +2122,11 @@ private fun ChatScreenContent(
                             contentPadding = PaddingValues(
                                 start = chatLayout.sideMargin.dp, top = 24.dp * chatLayout.density.scale + (if (floatingGlass) padding.calculateTopPadding() else 0.dp),
                                 end = chatLayout.sideMargin.dp,
-                                bottom = 24.dp * chatLayout.density.scale + (if (floatingGlass) with(density) { glassComposerHeight.toDp() } else 0.dp),
+                                // Composer is in-flow below this list, so no
+                                // composer-height reserve here: that left a
+                                // blank/faded band and made pinned follow
+                                // scroll one composer height too far.
+                                bottom = 24.dp * chatLayout.density.scale,
                             ),
                             // Top-anchored: a sent question stays put while the
                             // answer grows below; short chats no longer sit at the bottom.
@@ -3216,7 +3220,6 @@ private fun ChatScreenContent(
                             )
                         }
                     },
-                    modifier = Modifier.onSizeChanged { glassComposerHeight = it.height },
                     chatOnly = state.conversation.isChat,
                     sendAllowed = viewModel.attachmentBlockReason() == null,
                     sendBlockedReason = viewModel.attachmentBlockReason(),

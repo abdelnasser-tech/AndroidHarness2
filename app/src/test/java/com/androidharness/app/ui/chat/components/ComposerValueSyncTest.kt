@@ -244,12 +244,24 @@ class YandexPlainEditorTest {
         assertEquals(2, clean.selection.start)
     }
 
-    @Test fun `one IME inset owner manifest adjustPan chat imePadding`() {
+    @Test fun `one IME inset owner manifest adjustResize chat imePadding`() {
+        // Video regression: adjustPan panned the whole window up while
+        // the chat column also applied imePadding, teleporting the
+        // composer 1428px in one frame and blanking the app above a
+        // tall keyboard. adjustResize plus imePadding is the single
+        // displacement owner; adjustPan must never come back.
         val manifest = java.io.File("src/main/AndroidManifest.xml").readText()
-        assertTrue(manifest.contains("adjustPan"))
-        assertFalse(manifest.contains("adjustResize"))
+        assertTrue(manifest.contains("stateHidden|adjustResize"))
+        assertFalse(manifest.contains("adjustPan"))
         val chat = java.io.File(
             "src/main/java/com/androidharness/app/ui/chat/ChatScreen.kt").readText()
         assertEquals(1, Regex("\\.imePadding\\(\\)").findAll(chat).count())
+        // Composer is in-flow below the list: no second composer-height
+        // bottom reserve or fade band in glass mode.
+        assertFalse(chat.contains("glassComposerHeight"))
+        val composer = java.io.File(
+            "src/main/java/com/androidharness/app/ui/chat/components/MessageComposer.kt").readText()
+        assertFalse(
+            composer.contains(".navigationBarsPadding()\n                    .imePadding()"))
     }
 }
