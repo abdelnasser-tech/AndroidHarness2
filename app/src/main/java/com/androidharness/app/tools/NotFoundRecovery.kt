@@ -60,7 +60,8 @@ internal object NotFoundRecovery {
     }
 
     private fun pathTokens(path: String): Set<String> =
-        path.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length > 2 }.toSet()
+        path.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length > 2 }
+            .distinct().toCollection(LinkedHashSet())
 
     /** Sitemap <loc> entries closest to the missing path, best first. */
     fun sitemapCandidates(sitemapXml: String, url: String, limit: Int = 3): List<String> {

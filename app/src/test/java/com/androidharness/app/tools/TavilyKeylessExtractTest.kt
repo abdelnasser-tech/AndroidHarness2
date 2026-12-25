@@ -187,7 +187,9 @@ class TavilyKeylessExtractTest {
         }, dnsResolver = fakePublicDns)
         assertTrue(reader.execute(args(url()), ctx).ok)
         val gone = reader.execute(args(url().replace("/page", "/gone")), ctx)
-        assertFalse(gone.output, gone.ok)
+        // 404 recovery is a structured success now; it still spends
+        // no keyless extraction budget.
+        assertTrue(gone.output, gone.ok)
         assertEquals(0, extractCalls)
     }
 

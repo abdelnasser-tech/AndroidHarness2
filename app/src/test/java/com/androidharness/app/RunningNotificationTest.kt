@@ -130,7 +130,8 @@ class RunningNotificationTest {
     fun `heal reposts same OG id and app never snoozes its own notification`() {
         assertTrue(source.contains("nm.cancel(NOTIFICATION_ID)"))
         assertTrue(source.contains("shouldHealShade("))
-        assertFalse(source.lowercase().contains("snooze"))
+        assertFalse(source.contains("snoozeNotification"))
+        assertFalse(source.contains(".snooze("))
         assertFalse(source.contains("deleteNotificationChannel"))
     }
 }

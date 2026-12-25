@@ -1,0 +1,278 @@
+# AndroidHarness 2 handoff
+
+Last updated: 2026-12-25 (America/Chicago). This file is the cold-continuation
+record for AndroidHarness 2. It contains no secrets: no keys, tokens,
+passwords, keystore material, or verification codes. Signing material lives
+outside the repo in CI secrets and the owner's local storage; never commit it.
+
+## Identity and delivery rules
+
+- App: AndroidHarness 2, package `com.androidharness.app2`, label
+  AndroidHarness 2, namespace `com.androidharness.app`, no `.debug` suffix.
+- Repo: https://github.com/abdelnasser-tech/AndroidHarness2 (public).
+  Upstream: https://github.com/Sanuu7/AndroidHarness.
+- Native libraries: arm64-v8a only.
+- Signer SHA-256 (public fingerprint, safe to record):
+  `ade62a2a5fb32585a4bbe2642c3c0aa79d6910e7a49e9d57bef5cfe0bf05aa25`.
+  Every delivered APK must verify this signer and install over the previous
+  build. Never expect an uninstall to fix a signer mismatch.
+- APK attachments keep the real filename ending in `.apk`, e.g.
+  `AndroidHarness2-4.1-102-arm64-v8a.apk`.
+- Deliver a verified signed APK immediately when the release workflow goes
+  green. Never wait for a full builder round, never ship a requested item
+  missing without flagging it, never deliver a partial or debug APK.
+- Verify before claiming: remote head, run id and head, job conclusions,
+  package, label, versionName/versionCode, arm64-v8a only, size, SHA-256
+  against the release digest, signer, install-over. Label claims verified,
+  inferred, or unproven. CI green is not device proof.
+- Release workflow: `.github/workflows/androidharness2-build.yml`,
+  workflow_dispatch only, `publish_release=true`, ref main. A push to main
+  does not trigger a release. Tag format `v4.1-<n>`.
+- This is the owner's own app and repo. Update it directly; do not stall on
+  cloned-repo approval framing.
+- Never use em dashes in replies or drafts.
+- Background notifications are fully silent by the owner's choice. Deliver
+  build results in chat when he is awake and asks or returns.
+- During builder rounds: exactly the ordered number of builders (10 in the
+  4.1-102 round), check in every 10 minutes, post results as they land.
+
+## Standing product priorities
+
+1. Maximum prompt cache is the top priority, above every feature. Cold cache
+   must auto-choose the cheapest action without asking. Meta reasoning
+   summary stays Detailed for main requests.
+2. Existing chats keep the exact frozen tool list, order, and schemas across
+   updates. Pending schemas stay frozen out of existing chats; new schemas
+   only for new chats or at compaction fold. Never rewrite early history,
+   system snapshot, or tool bytes in a warm chat.
+3. The original ask_user question card only gets made reliable, compact
+   vanilla form, no redesign.
+4. UI automation is last resort after direct tool, API, connector, MCP, or
+   plugin routes.
+5. Copy: Plain Text and Markdown never show thinking or tools; XML is the
+   full-detail copy. Copy sheet stays grouped and organized.
+6. Notification: OG form plus extra info. Channel `agent_runs`,
+   IMPORTANCE_LOW, id 9101, title AndroidHarness, Stop action, ongoing
+   service card, promoted indeterminate ProgressStyle on Android 16+ while
+   active, red accent, no white circle, no group, no companion, no channel
+   or id rotation, no Samsung automation extras. The app never snoozes its
+   own notification.
+7. Keyboard: Compose `imePadding()` is the single IME displacement owner,
+   `adjustResize`, composer anchored, no double lift. Yandex suggestions
+   and autocorrect must work in the composer; password fields skip shortcut
+   expansion.
+8. Screenshots alone are not automatically a build request. When the owner
+   says an area is fixed or to forget it, stop that line immediately.
+
+## Current release state
+
+- 4.1-101 (versionCode 141) was the last delivered build before this round:
+  head `faba1aab`, run `51756937726`, 51,975,655 bytes, SHA-256
+  `e001b96c672cb4f5adb726bb0c7d3ebe969300f75d24dcffb6367eff094af53e`,
+  release https://github.com/abdelnasser-tech/AndroidHarness2/releases/tag/v4.1-101
+- 4.1-102 (versionCode 142) is the current round. Update this section with
+  the final run id, head, APK size, SHA-256, and release link when it lands,
+  then push this file again.
+
+### Why 4.1-102 exists: the 2026-12-25 cache report
+
+Owner report 11:07 CST: headline partial 72.4 percent, 677,596 of 935,869
+cached, 3 hits, 1 miss. Request 1: 0 of 230,204 cached after update
+140 to 141 and 528 idle minutes. System, tools, history append (+3),
+routingKey, strip, wire, endpoint, model, headers, safety, and keyIdentity
+all same; retention sent; keepalive stopped, pings 0, priorStop truncated
+`pingFailedNotRetriedHttp400ErrorCodeNullMessageM`, chats 0, coveredNow 0,
+queued 0. Pending tool schemas said 9 frozen out but listed 8 names, ending
+mid-name `shell,sh`.
+
+### 4.1-102 changes (10 builders, integrated, plus same-day additions)
+
+Keepalive HTTP 400, root cause and fix:
+
+- Inferred root cause, not yet device-proven: the ping sent
+  `max_output_tokens=1` under mandatory minimal reasoning (effort none is
+  HTTP 400 on Ember) with a detailed reasoning summary, and the provider
+  rejected it. The truncated provider message began with M, consistent with
+  max-output validation. Ping and main share request builders; system,
+  frozen tools, history, routing key, retention, safety identifier, and
+  temperature were identical or fewer on the ping wire. No tool_choice,
+  parallel_tool_calls, or metadata on either wire.
+- Fix: ping output cap 1 to 16, ping reasoning summary AUTO, main Detailed
+  untouched, prefix bytes, routing, retention, safety, tools, and tail
+  message unchanged.
+- Full sanitized provider error capture: type, code (including explicit
+  code null), param, and message parsed from flat, nested, and gateway
+  shapes, secrets and opaque ids redacted, stored untruncated, shown in
+  diagnostics. Stop token example `pingFailedHttp400InvalidRequestError`.
+- Bounded 400 fallback: HTTP 400 is a pre-processing rejection with no
+  usage and no charge, so a corrected retry cannot double-bill; usage
+  received vetoes retry. Max 2 fallbacks, non-prefix fields only
+  (retention, prompt_cache_key, safety_identifier, metadata, reasoning
+  summary, temperature, max-output raise, thinking-off step up). Never
+  retry auth, quota, rate limit, billing, model-not-found, content policy,
+  context overflow, or prefix params. Successful shape remembered per
+  model, API, and base URL for 6 hours.
+- Never terminally stop on one 400: ping failure schedules a bounded
+  backoff retry (max 3, 5m, 10m, 20m, capped 30m, persisted, reset on
+  success and foreground sweep). Provider, key, price, and eligibility
+  stops are transient. Re-arm after update, foreground, and settings
+  re-enable. A stale-duplicate classification bug that erased transient
+  re-arm eligibility permanently is fixed; enqueue signatures record only
+  after WorkManager accepts.
+- Exact prefix persistence: bytes purge only on session deleted, history
+  truncated, or policy block. Gate stops preserve routing identity,
+  anchors, and coverage. Id-head rescue tolerates null-id synthetic
+  messages. Update re-arm generalized, once per upgrade, legacy
+  versionCode 0 counts as changed. Store bounded 8 chats, 24MB, eviction
+  protects live registrations.
+- Diagnostics: stop reason no longer truncated at 48 chars (512 allowed,
+  secret-shaped values dropped whole). Pending schema count equals full
+  names shown (up to 32) plus explicit remainder; identity bound drops
+  whole fields, never mid-name. Legacy rows display the remainder.
+- Regression gate `keepalive-400` in `scripts/regression_gates.py` with
+  pinned methods in CacheUsageTest, CacheKeepaliveTest, and
+  CacheDiagnosticsTest. The exact owner fixture is a unit test. Note: the
+  real ninth pending schema name was cut by the old cap and is unknown;
+  the fixture supplies a ninth name and must not be cited as the real one.
+
+Same-day additions after the builder round, all in 4.1-102 because the
+signed APK had not assembled when each arrived:
+
+- Reply to a message: Reply in the your-message dialog and the assistant
+  response menu, quoted-message chip above the composer with dismiss,
+  quote capped at 2000 chars, composes into the new appended user message
+  or queued/steered text only. Earlier history, frozen system, and tools
+  never change. Quote-only sends work; a blocked send keeps the chip.
+- Verifier false recheck: a check piped through a read-only filter
+  (`gradlew test 2>&1 | tail -20`, quote-aware pipe split so
+  `grep -E 'a|b'` stays one filter), a bash/sh -lc wrapped check, and an
+  executed script printing a full verified fraction (11/11 passed) now
+  count as verification evidence. Non-filter pipes (cat, tee, xargs) and
+  echoed or catted fractions never count.
+- web_fetch 404/410 recovery: canonical variants (www, scheme, trailing
+  slash, index document, .html, amp), sitemap candidates (including child
+  sitemaps), and a bounded site search are tried automatically. A readable
+  candidate returns as the page read naming the substitution. Unrecoverable
+  pages return structured not-found success listing tried variants and
+  candidates, so the completed lookup owes no verifier recheck.
+  Recovery reads never spend extraction budget.
+- Running notification absent from shade: a snoozed 9101 stays hidden
+  while the service runs and same-id reposts update the snoozed record
+  (device evidence: 9101 snoozed until 2027-01-23). A bounded watchdog
+  detects active-but-absent 9101, cancels and reposts the identical OG
+  notification up to 3 times per active period, and records attempts,
+  result, and foreground-service start errors in notification diagnostics
+  with app, channel, and service state. User-blocked app or channel
+  states are reported, not healed over.
+
+### 4.1-102 CI history worth knowing
+
+- Run 51820333781 head 26b45ec5 failed: syntax error, missing closing
+  paren in merged CacheDiagnostics valueOk expression.
+- Run 51820902775 head b3fbbc8f failed tests only (assemble green, sign
+  skipped): 7 integration test-expectation failures, fixed in tests.
+- Runs 51822094015 and 51822943919 were cancelled deliberately to fold in
+  Reply and the verifier fix before signing.
+- Run 51823298864 failed compile: Reply chip Close icon missing import.
+- Run 51823721386 failed 1 test: naive pipe split broke grep alternation.
+- Run 51824630743 tests passed, gate keepalive-400 failed on a pinned
+  method name that did not match the merged test name.
+- Run 51825692232 failed RegressionGatesTest pinning the same old name.
+- Run 51826686014 was cancelled to fold in the notification shade heal.
+- Lesson: when renaming or merging a test, update both
+  `scripts/regression_gates.py` pins and `RegressionGatesTest` pins.
+
+## Device proof still owed
+
+Nothing in 4.1-102 is device-proven until the owner installs over 4.1-101
+and reports. Priority order:
+
+1. Keepalive ping succeeds without HTTP 400; Request 1 cache hit after
+   idle, restart, and update; exact prefix retention; full error
+   diagnostics if a ping still fails; pending schema names count.
+2. Notification visible in shade during an active run, Now Bar red
+   squiggly and numbers, no white circle, Stop action. If still absent,
+   read Troubleshooting notification diagnostics: diagnostic enum, app
+   allowed, channel importance and user-set flag, 9101 in active list,
+   service running, shade heal attempts and result, start error.
+3. Reply quote chip, send, queued/steered reply, dismiss, quote-only.
+4. Verifier card after a failed shell followed by a piped check and by a
+   script fraction: no false recheck, no red Work summary.
+5. web_fetch on a moved page (variant or sitemap recovery) and on a truly
+   gone page (structured not-found, no failure).
+6. Earlier debt unless already reported: keyboard anchor and Yandex
+   suggestions, compact vanilla question, queued steer file and image,
+   copy sheet Plain/Markdown/XML organization, frozen tools unchanged in
+   a long chat, Backup now and daily backup, ask_user tap, loop trace
+   replay, search relevance, warm cache repeated samples (one good sample
+   is not proof).
+
+## Remaining fixes, prioritized
+
+1. Device verdicts above. Any keepalive failure: read the full captured
+   provider error first, fix the named field, never guess.
+2. CachePrefixLogger.prepare identity still reflects the initial strip on
+   fallback success. Diagnostics only.
+3. Named stream_options or include_usage rejection has no drop switch and
+   stops as unknownParam. Add a drop switch if a provider ever names it.
+4. Remembered ping shape re-probes after the 6 hour TTL. Watch for a
+   recurring 400 at that boundary.
+5. Keepalive retry enqueue network policy: future nextPingAt means
+   unmetered primary plus metered fallback at +30m, so a metered-only
+   backoff retry may wait about 35m. Decide CONNECTED versus current
+   policy from device evidence.
+6. GAP-CLOSERS-4.1-100.md deferred list remains deferred unless promoted:
+   stage-status shell wrapper, full shell grammar, structured errors
+   across process death, MCP/plugin error protocol fields, provider
+   classifier unification and Retry-After, memory and deferred delta
+   commits, keepalive Spark/Wonder spend authorization, warm compaction
+   captured-tail truncation, NotificationListenerService true snooze
+   expiry, whole-turn copy completeness manifest, device/emulator gates,
+   provider debug provenance header, shell_background completion as
+   verification, external-edit tree-hash, directory binding, gating MET
+   on any FAILED check without a named checkCommand, turn-scoped
+   total-send budget, cold-send repricing with summary model, notification
+   id rotation, companion, cancel-repost beyond the bounded shade heal.
+7. Repo hardening: secret scanning, Dependabot, branch protection,
+   SHA-pin actions, redact operational detail in public continuation
+   docs, prune stale branches.
+8. GitHub account hygiene for the owner: 2FA enrollment deadline
+   2027-02-03 00:00 UTC, enrollment unconfirmed at last record. Token
+   rotation note from 2026-12-17 unresolved. No credential values here.
+
+## Cache facts, verified from primary sources 2026-12-19 to 20
+
+- Meta: `prompt_cache_key` on Responses and Chat at https://api.meta.ai/v1,
+  caching automatic, prefix identity is the main lever, the key is a
+  routing hint and does not create a hit, use a stable shared-prefix key.
+  Retention schemas accept in_memory and 24h; retention is a hint, not a
+  guarantee. Usage: Chat `usage.prompt_tokens_details.cached_tokens`,
+  Responses `usage.input_tokens_details.cached_tokens`. No cache-write
+  price listed. Unknowns: minimum prefix, increments, key length,
+  overflow, TTL, cross-model sharing, isolation. Do not import OpenAI
+  numbers as Meta facts.
+- Anthropic Messages: unknown fields return 400, cache_control ephemeral
+  5m, no prompt_cache_key, metadata.user_id carries the safety identifier.
+  safety_identifier max 64 chars, can be required.
+- Reasoning is private; raw chain is never readable externally. Effort
+  none returns HTTP 400 on Wonder, Spark, and Ember. Max effort exists
+  only on Wonder 1.0, Spark 1.3, Ember 1.1, and Ember 1.0.
+- Pricing per 1M tokens at last check 2026-12-20: Spark 1.3/1.2/1.1 input
+  $1.25, cached $0.15, output $4.25. Ember 1.1 input $0.07, cached
+  $0.002, output $0.35. Wonder input $4.00, cached $0.20, output $20.00.
+  Ember 1.0 is a tier trap; never suggest it when 1.1 exists.
+
+## How to continue cold
+
+1. Read this file, CHANGELOG.md head, CONTINUATION-2026-12-24.md, and
+   GAP-CLOSERS-4.1-100.md.
+2. Check remote main head and the latest release workflow run before
+   acting. Verify, do not assume, whether 4.1-102 landed.
+3. If a build is in CI, watch it and fix failures from job logs, root
+   cause first. Deliver the signed APK immediately when green, with the
+   verification list above.
+4. Update this file at every discovery: new root cause, CI failure,
+   device verdict, deferred item promoted or closed. Commit and push it
+   with the work, read back the pushed file, and report the commit link.
+5. Keep secrets out of the repo, this file, memory, and chat. Refer to
+   credentials only by where they live, never by value.

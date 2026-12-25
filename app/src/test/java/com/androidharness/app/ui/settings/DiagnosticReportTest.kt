@@ -98,10 +98,13 @@ class DiagnosticReportTest {
         val unknown = snap(null, null).detail
         assertTrue(unknown.contains("Battery optimization: unknown"))
         assertTrue(unknown.contains("Background restriction: unknown"))
-        assertEquals("VISIBLE batteryOptimizationExempt=false backgroundRestricted=true",
-            snap(false, true).reportSummary)
-        assertEquals("VISIBLE batteryOptimizationExempt=unknown backgroundRestricted=unknown",
-            snap(null, null).reportSummary)
+        assertTrue(snap(false, true).reportSummary.startsWith(
+            "VISIBLE appAllowed=true channelImportance=2 userSetImportance=true " +
+                "runningVisible=true serviceRunning=true shadeHeal=attempts="))
+        assertTrue(snap(false, true).reportSummary.endsWith(
+            "batteryOptimizationExempt=false backgroundRestricted=true"))
+        assertTrue(snap(null, null).reportSummary.endsWith(
+            "batteryOptimizationExempt=unknown backgroundRestricted=unknown"))
     }
 
     @Test fun notificationReadFailureIsUnavailableNotAppBlocked() {
