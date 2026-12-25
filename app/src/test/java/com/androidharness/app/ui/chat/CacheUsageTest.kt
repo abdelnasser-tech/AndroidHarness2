@@ -1136,13 +1136,55 @@ class CacheUsageTest {
             firstDiff = "firstRequestPrefixChanged+msg[341](TOOL)+msgCount(350->354)")))
         assertTrue(cacheProblemKinds(row(437348, 410000).copy(
             cacheClass = "main", firstDiff = "msg[341](TOOL)+msgCount(350->354)")).isEmpty())
-        assertEquals(listOf("restart", "history"), cacheProblemKinds(row(437348, 431220).copy(
+        assertEquals(listOf("restart", "history"), cacheProblemKinds(row(437348, 420000).copy(
             cacheClass = "main",
             firstDiff = "firstRequestPrefixChanged+msg[100](TOOL)+msgCount(350->354)")))
         // A real problem beside the warm tail restart still counts.
         assertEquals(listOf("system"), cacheProblemKinds(row(437348, 431220).copy(
             cacheClass = "main",
             firstDiff = "firstRequestPrefixChanged+system[1]+msg[341](TOOL)+msgCount(350->354)")))
+
+        // Device row Dec 24 (4.1-95): 324,340 of 334,528 cached
+        // (96.95%), firstDiff firstRequestPrefixChanged+
+        // msg[141](TOOL)+msgCount(166->169). Distance 25 is past
+        // the strict tail bound (16) but inside the healthy-append
+        // bound (32) the history kind already used, so only the
+        // restart label fired. Exact regression: no problem kinds,
+        // no problem copy, forced detail says prefix survived.
+        val exact9695 = row(334528, 324340).copy(
+            cacheClass = "main",
+            firstDiff = "firstRequestPrefixChanged+msg[141](TOOL)+msgCount(166->169)")
+        assertTrue(cacheProblemKinds(exact9695).isEmpty())
+        assertNull(problemCacheCopyText(listOf(exact9695)))
+        val exactReason = cacheMissReason(exact9695, force = true)!!
+        assertTrue(exactReason, exactReason.contains("cached prefix survived the restart"))
+        assertTrue(exactReason, exactReason.contains(
+            "msg[141](TOOL), 25 messages from the previous tail (166->169)"))
+        assertTrue(exactReason, exactReason.contains("10,188 uncached"))
+        assertFalse(exactReason, exactReason.contains("History message count changed"))
+
+        // Device row Dec 24: 98.79% restart append still labeled
+        // problem. At 98%+ with at most 2% uncached the re-bill is
+        // bounded at any recorded distance, so this exact-percent
+        // shape is healthy even far from the tail.
+        val exact9879 = row(100000, 98790).copy(
+            cacheClass = "main",
+            firstDiff = "firstRequestPrefixChanged+msg[100](TOOL)+msgCount(350->354)")
+        assertTrue(cacheProblemKinds(exact9879).isEmpty())
+        assertNull(problemCacheCopyText(listOf(exact9879)))
+
+        // Negative controls for the exact 96.95% shape: low hit,
+        // shrinking count, and a system change beside it still flag.
+        assertEquals(listOf("restart", "history"), cacheProblemKinds(row(334528, 250000).copy(
+            cacheClass = "main",
+            firstDiff = "firstRequestPrefixChanged+msg[141](TOOL)+msgCount(166->169)")))
+        assertEquals(listOf("restart", "history"), cacheProblemKinds(row(334528, 324340).copy(
+            cacheClass = "main",
+            firstDiff = "firstRequestPrefixChanged+msg[141](TOOL)+msgCount(169->166)")))
+        assertTrue(cacheProblemKinds(row(334528, 324340).copy(
+            cacheClass = "main",
+            firstDiff = "firstRequestPrefixChanged+system[1]+msg[141](TOOL)+msgCount(166->169)"))
+            .contains("system"))
     }
 
     @Test fun `drop explained by recorded local change is not provider blame`() {

@@ -605,6 +605,46 @@ private fun tailAdjacentHistory(
 }
 
 /**
+ * Bounded append-growth history proof for restart classification.
+ * The strict tail predicate above is distance 16 or less, but the
+ * history kind already treats append growth within 32 messages of
+ * the tail at a 90%+ hit as healthy, and a 98%+ hit with at most
+ * 2% uncached has bounded re-bill cost at any recorded distance.
+ * Device rows at 96.95% (msg[141] of 166->169, distance 25) and
+ * 98.79% were healthy by those bounds yet headlined restart only
+ * because restart suppression used the stricter tail bound alone.
+ * System/tools/routing/strip beside it still earn their own kinds
+ * through healthyAppendHistory's exclusions.
+ */
+private fun boundedAppendHistory(
+    components: List<String>,
+    row: UsageEventEntity?,
+    highHit: Boolean,
+): Boolean {
+    if (row == null || !highHit) return false
+    val msg = components.firstOrNull { it.startsWith("msg[") } ?: return false
+    if (components.none { it.startsWith("msgCount(") }) return false
+    return healthyAppendHistory(msg, components, row, highHit)
+}
+
+private fun boundedAppendTriple(
+    components: List<String>,
+    row: UsageEventEntity?,
+): Triple<Int, Int, Int>? {
+    if (row == null) return null
+    val highHit = row.inputTokens > 0 && row.cachedTokens * 100 >= row.inputTokens * 90
+    if (!boundedAppendHistory(components, row, highHit)) return null
+    val index = components.firstNotNullOfOrNull { component ->
+        Regex("""msg\[(\d+)]\([A-Z]+\)""").matchEntire(component)
+            ?.groupValues?.get(1)?.toIntOrNull()
+    } ?: return null
+    val counts = components.firstNotNullOfOrNull { component ->
+        Regex("""msgCount\((\d+)->(\d+)\)""").matchEntire(component)
+    } ?: return null
+    return Triple(index, counts.groupValues[1].toInt(), counts.groupValues[2].toInt())
+}
+
+/**
  * A msg[N](SYSTEM) change is a history system message (the fold
  * summary head, harness context, a notice), not the system prompt:
  * the prompt is the separate system component / identity field, and
@@ -618,7 +658,7 @@ private fun msgChangePhrase(
     components: List<String>,
     row: UsageEventEntity?,
 ): String {
-    tailAdjacentHistory(components, row)?.let { (index, from, to) ->
+    (tailAdjacentHistory(components, row) ?: boundedAppendTriple(components, row))?.let { (index, from, to) ->
         if (component == "msg[$index](TOOL)" || component.startsWith("msg[$index]")) {
             val uncached = row?.let { it.inputTokens - it.cachedTokens }
             val arithmetic = uncached?.let {
@@ -758,7 +798,8 @@ private fun componentPhrase(
         component == "firstRequestPrefixChanged" -> when {
             // Proven bounded tail mechanics at a high hit: the restart
             // plainly did not cold-miss, say the prefix survived.
-            highHit && tailAdjacentHistory(components, row) != null ->
+            highHit && (tailAdjacentHistory(components, row) != null ||
+                boundedAppendHistory(components, row, highHit)) ->
                 "First request since app restart; the cached prefix survived " +
                     "the restart, only the recent tail re-billed"
             components.size > 1 -> "First request since app restart"
@@ -798,7 +839,8 @@ private fun componentPhrase(
             from != null && to != null && to.toInt() < from.toInt() ->
                 "History got shorter ($from->$to; compaction, shrink or edit)"
             from != null && to != null && to.toInt() > from.toInt() ->
-                if (tailAdjacentHistory(components, row) != null) null
+                if (tailAdjacentHistory(components, row) != null ||
+                    boundedAppendHistory(components, row, highHit)) null
                 else "History message count changed ($from->$to)"
             else -> null
         }
@@ -1018,7 +1060,14 @@ private fun healthyAppendHistory(
     } ?: return true
     // Early divergence rewrites most of the prefix even at a high
     // hit on a short request; deep history finalization does not.
-    return index >= 16 && from - index <= 32
+    // Beyond 32 messages, a 98%+ hit with at most 2% uncached is
+    // still bounded re-bill cost (98.79% device row), not a deep
+    // prefix rewrite worth headlining as a problem.
+    if (index < 16) return false
+    if (from - index <= 32) return true
+    val uncached = row.inputTokens - row.cachedTokens
+    return row.cachedTokens * 100 >= row.inputTokens * 98 &&
+        uncached * 50 <= row.inputTokens
 }
 
 internal fun cacheProblemKinds(
@@ -1124,7 +1173,8 @@ internal fun cacheProblemKinds(
             warmRestart && (component == "firstRequestRestart" ||
                 component == "firstRequestProviderSwitch" ||
                 (component == "firstRequestPrefixChanged" &&
-                    tailAdjacentHistory(components, row) != null)) -> Unit
+                    (tailAdjacentHistory(components, row) != null ||
+                        boundedAppendHistory(components, row, highHit)))) -> Unit
             // A fold recorded beside a restart label is the recorded
             // local change; the restart kind would double-count it
             // and invite restart/expiry blame for the cold rebuild.

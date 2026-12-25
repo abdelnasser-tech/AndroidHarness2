@@ -359,6 +359,7 @@ class AgentService : Service() {
     @Volatile private var wakeLock: PowerManager.WakeLock? = null
     private var liveUpdatesEnabled = true
     private var lastPromotionLog: String? = null
+    @Volatile private var lastPromoted = false
 
     override fun onCreate() {
         super.onCreate()
@@ -370,24 +371,25 @@ class AgentService : Service() {
         // promptly, and the policy collector below stops the service
         // as soon as it learns background running is off.
         val policy = (applicationContext as HarnessApp).container.runtimePolicy.state.value
-        startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
+        refreshForegroundNotification(RuntimeNotifier.status.value)
         if (policy.ready && !policy.runInBackground) {
             android.util.Log.i("AgentService", "runInBackground off, stopping after foreground promotion")
             stopForeground(STOP_FOREGROUND_REMOVE)
+            cancelShadeCompanion()
             stopSelf()
             return
         }
         scope.launch {
             RuntimeNotifier.status.collect { status ->
                 runCatching {
-                    startForegroundWithType(buildNotification(status))
+                    refreshForegroundNotification(status)
                 }.onFailure { logCollectorFailure("status notification", it) }
             }
         }
         scope.launch {
             RuntimeNotifier.active.collect {
                 runCatching {
-                    startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
+                    refreshForegroundNotification(RuntimeNotifier.status.value)
                 }.onFailure { logCollectorFailure("active notification", it) }
             }
         }
@@ -403,7 +405,7 @@ class AgentService : Service() {
                 runCatching { refreshPromptAlerts(prompts) }
                     .onFailure { logCollectorFailure("prompt alerts", it) }
                 runCatching {
-                    startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
+                    refreshForegroundNotification(RuntimeNotifier.status.value)
                 }.onFailure { logCollectorFailure("prompt notification", it) }
             }
         }
@@ -413,13 +415,14 @@ class AgentService : Service() {
                 if (!policy.ready) return@collect
                 if (!policy.runInBackground) {
                     stopForeground(STOP_FOREGROUND_REMOVE)
+                    cancelShadeCompanion()
                     stopSelf()
                     return@collect
                 }
                 liveUpdatesEnabled = liveUpdates && policy.notificationsEnabled
                 // A running foreground service must retain its Android-owned notice.
                 // Disabling alerts removes task details/actions and Live Update promotion.
-                startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
+                refreshForegroundNotification(RuntimeNotifier.status.value)
                 refreshPromptAlerts(RuntimeNotifier.pendingPrompts.value)
             }
         }
@@ -450,6 +453,7 @@ class AgentService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if ((applicationContext as HarnessApp).container.runtimePolicy.state.value.let { it.ready && !it.runInBackground }) {
             stopForeground(STOP_FOREGROUND_REMOVE)
+            cancelShadeCompanion()
             stopSelf()
             return START_NOT_STICKY
         }
@@ -461,7 +465,7 @@ class AgentService : Service() {
                 return START_NOT_STICKY
             }
         }
-        startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
+        refreshForegroundNotification(RuntimeNotifier.status.value)
         return START_STICKY
     }
 
@@ -472,6 +476,7 @@ class AgentService : Service() {
         scope.cancel()
         releaseWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
+        cancelShadeCompanion()
         super.onDestroy()
     }
 
@@ -584,8 +589,9 @@ class AgentService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         val canPostPromoted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA &&
             runCatching { nm?.canPostPromotedNotifications() }.getOrNull() == true
-        if (alertsEnabled && liveUpdatesEnabled && RuntimeNotifier.active.value &&
-            text.isNotBlank() && status != AgentRunStatus.Idle && canPostPromoted) {
+        lastPromoted = alertsEnabled && liveUpdatesEnabled && RuntimeNotifier.active.value &&
+            text.isNotBlank() && status != AgentRunStatus.Idle && canPostPromoted
+        if (lastPromoted) {
             // Android 16 promotes this ongoing notification to a Live Update, which
             // the OEM surfaces in its status bar, lock screen and live activity area
             // (Now Bar on One UI, Live updates on Pixel and near-stock builds).
@@ -599,29 +605,100 @@ class AgentService : Service() {
                 })
             }
         }
-        val notification = builder.build()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
-            val nowBarGate = runCatching {
-                Settings.Secure.getInt(contentResolver, "enable_notification_nowbar_test", -1)
-            }.getOrNull()
-            val automation = notification.extras
-                .getBoolean("android.ongoingActivityNoti.automation", false)
-            val posted = runCatching {
-                nm?.activeNotifications?.any { it.id == NOTIFICATION_ID }
-            }.getOrNull()
-            val logLine = "posted=$posted promoted canPost=${runCatching { nm?.canPostPromotedNotifications() }.getOrNull()} " +
-                "promotable=${runCatching { notification.hasPromotableCharacteristics() }.getOrNull()} " +
-                "channelImportance=${nm?.getNotificationChannel(CHANNEL_ID)?.importance} " +
-                "areNotificationsEnabled=${nm?.areNotificationsEnabled()} " +
-                "alerts=$alertsEnabled live=$liveUpdatesEnabled automation=$automation " +
-                "nowBarGate=$nowBarGate group=${notification.group} " +
-                "active=${RuntimeNotifier.active.value} status=${status::class.simpleName}"
-            if (logLine != lastPromotionLog) {
-                lastPromotionLog = logLine
-                android.util.Log.i("AgentService", logLine)
-            }
+        return builder.build()
+    }
+
+    /**
+     * Post the foreground notification, then sync the plain shade
+     * companion and log the posted state after posting. The old
+     * diagnostic ran inside buildNotification before startForeground,
+     * so posted read false or stale and could not prove shade state.
+     */
+    private fun refreshForegroundNotification(status: AgentRunStatus) {
+        val notification = buildNotification(status)
+        startForegroundWithType(notification)
+        syncShadeCompanion(status)
+        logNotificationState(notification, status)
+    }
+
+    /**
+     * Samsung routes the promoted Live Update to the Now Bar pill
+     * and out of the shade, and device evidence showed the old
+     * 9101 key snoozed until 2027-01-23 with categories all on.
+     * While promoted, post a plain ungrouped ongoing companion on
+     * a fresh id so the shade always has a persistent active card;
+     * idle and non-promoted states use the plain foreground card
+     * alone and cancel the companion. The foreground id itself
+     * rotated off the snoozed 9101 key.
+     */
+    private fun syncShadeCompanion(status: AgentRunStatus) {
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        runCatching { nm.cancel(LEGACY_NOTIFICATION_ID) }
+        if (shouldPostShadeCompanion(lastPromoted)) {
+            runCatching { nm.notify(SHADE_NOTIFICATION_ID, buildShadeCompanion(status)) }
+        } else {
+            runCatching { nm.cancel(SHADE_NOTIFICATION_ID) }
         }
-        return notification
+    }
+
+    private fun cancelShadeCompanion() {
+        val nm = getSystemService(NotificationManager::class.java) ?: return
+        runCatching { nm.cancel(SHADE_NOTIFICATION_ID) }
+        runCatching { nm.cancel(LEGACY_NOTIFICATION_ID) }
+    }
+
+    private fun buildShadeCompanion(status: AgentRunStatus): Notification {
+        val alertsEnabled = AppNotifications.enabled(this)
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setContentTitle("AndroidHarness")
+            .setContentText(
+                if (alertsEnabled) localizedOptionLabel(status.displayText)
+                else getString(R.string.background_service_notice),
+            )
+            .setSmallIcon(R.drawable.ic_launcher_monochrome)
+            .setContentIntent(appPendingIntent())
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setShowWhen(false)
+            .addAction(
+                NotificationCompat.Action.Builder(
+                    0, getString(R.string.settings_action_stop), stopPendingIntent(),
+                ).build(),
+            )
+            .build()
+    }
+
+    private fun logNotificationState(notification: Notification, status: AgentRunStatus) {
+        val nm = getSystemService(NotificationManager::class.java)
+        val activeIds = runCatching {
+            nm?.activeNotifications?.map { it.id }?.toSet()
+        }.getOrNull().orEmpty()
+        val nowBarGate = runCatching {
+            Settings.Secure.getInt(contentResolver, "enable_notification_nowbar_test", -1)
+        }.getOrNull()
+        val automation = notification.extras
+            .getBoolean("android.ongoingActivityNoti.automation", false)
+        val logLine = "posted=${NOTIFICATION_ID in activeIds} " +
+            "shadePosted=${SHADE_NOTIFICATION_ID in activeIds} " +
+            "id=$NOTIFICATION_ID shadeId=$SHADE_NOTIFICATION_ID " +
+            "channel=$CHANNEL_ID " +
+            "channelImportance=${nm?.getNotificationChannel(CHANNEL_ID)?.importance} " +
+            "promoted=$lastPromoted canPost=${runCatching { nm?.canPostPromotedNotifications() }.getOrNull()} " +
+            "promotable=${runCatching { notification.hasPromotableCharacteristics() }.getOrNull()} " +
+            "areNotificationsEnabled=${nm?.areNotificationsEnabled()} " +
+            "alerts=${AppNotifications.enabled(this)} live=$liveUpdatesEnabled " +
+            "automation=$automation nowBarGate=$nowBarGate " +
+            "group=${notification.group} " +
+            "active=${RuntimeNotifier.active.value} status=${status::class.simpleName}"
+        if (logLine != lastPromotionLog) {
+            lastPromotionLog = logLine
+            android.util.Log.i("AgentService", logLine)
+        }
     }
 
     private fun appPendingIntent(): PendingIntent = PendingIntent.getActivity(
@@ -647,6 +724,7 @@ class AgentService : Service() {
             runCatching { container?.backgroundProcesses?.killAll() }
             releaseWakeLock()
             runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+            cancelShadeCompanion()
             stopSelf()
             Process.killProcess(Process.myPid())
         }
@@ -787,8 +865,15 @@ class AgentService : Service() {
         const val RESULTS_CHANNEL_ID = "run_results"
         const val ERRORS_CHANNEL_ID = "run_errors"
         const val ALERT_CHANNEL_ID = "action_needed"
-        const val NOTIFICATION_ID = 9101
+        // Rotated off 9101: that key was snoozed on device until
+        // 2027-01-23, so reposting it stayed out of the shade with
+        // every category on. A fresh id is a fresh notification key.
+        const val NOTIFICATION_ID = 9111
+        const val LEGACY_NOTIFICATION_ID = 9101
+        const val SHADE_NOTIFICATION_ID = 9112
         const val RESULT_NOTIFICATION_ID = 9102
+
+        internal fun shouldPostShadeCompanion(promoted: Boolean): Boolean = promoted
 
         /**
          * Alert id shared by all sessions, notifications are keyed by the

@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1-96 (versionCode 136)
+
+- Cache: healthy restart append rows at 96.95% and 98.79% are no longer labeled restart/provider switch problems. Restart suppression now uses the same bounded append-growth proof as the history kind (within 32 messages of the tail at a 90%+ hit, or 98%+ with at most 2% uncached), instead of the stricter 16-message tail bound alone. Low hit, shrinking count, deep material divergence, and system/tools/routing changes beside it still flag.
+- Running notification: foreground notification id rotated off 9101, which was snoozed on device until 2027-01-23 with every category on, leaving the shade empty active and idle. Legacy 9101 is cancelled, and while the Live Update is promoted to the Now Bar a plain ungrouped ongoing shade companion keeps a persistent active card; idle uses the plain foreground card alone. Diagnostic log now runs after posting and names posted, shadePosted, channel, channelImportance, promoted, canPost, promotable, and group.
+
 ## 4.1-95 (versionCode 135)
 
 - Floating task pill: removed the white track ring behind the task count. The colored squiggly progress arc, count, and task text remain unchanged.

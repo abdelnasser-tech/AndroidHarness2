@@ -123,7 +123,7 @@ class RunningNotificationTest {
         // bug on first run after install/upgrade.
         val onCreate = slice("override fun onCreate()", "private fun startForegroundWithType")
         val createAt = onCreate.indexOf("createChannels()")
-        val promoteAt = onCreate.indexOf("startForegroundWithType(buildNotification")
+        val promoteAt = onCreate.indexOf("refreshForegroundNotification(")
         assertTrue("createChannels() missing from onCreate", createAt >= 0)
         assertTrue("startForeground promotion missing from onCreate", promoteAt >= 0)
         assertTrue("channels must be created before promotion", createAt < promoteAt)
@@ -142,11 +142,45 @@ class RunningNotificationTest {
         // Idle: plain ongoing shade card, never promoted.
         assertTrue(build.contains("status != AgentRunStatus.Idle"))
         assertTrue(build.contains("RuntimeNotifier.active.value"))
-        // Diagnostic names posted/importance/group/promoted state.
+        // Diagnostic names posted/importance/group/promoted state,
+        // logged after posting so posted is real, not pre-post stale.
         assertTrue(build.contains("posted="))
+        assertTrue(build.contains("shadePosted="))
+        assertTrue(build.contains("channel="))
         assertTrue(build.contains("channelImportance="))
         assertTrue(build.contains("group="))
         assertTrue(build.contains("nowBarGate"))
         assertTrue(build.contains("hasPromotableCharacteristics"))
+        val refresh = slice(
+            "private fun refreshForegroundNotification",
+            "private fun syncShadeCompanion",
+        )
+        assertTrue(
+            refresh.indexOf("startForegroundWithType(notification)") <
+                refresh.indexOf("logNotificationState(notification, status)"),
+        )
+    }
+
+    @Test
+    fun `snoozed legacy id rotated and promoted run keeps plain shade companion`() {
+        // Device evidence Dec 24: key 9101 snoozed until
+        // 2027-01-23, categories all on, shade empty active+idle.
+        assertEquals(9111, AgentService.NOTIFICATION_ID)
+        assertEquals(9101, AgentService.LEGACY_NOTIFICATION_ID)
+        assertEquals(9112, AgentService.SHADE_NOTIFICATION_ID)
+        assertNotEquals(AgentService.NOTIFICATION_ID, AgentService.SHADE_NOTIFICATION_ID)
+        assertTrue(AgentService.shouldPostShadeCompanion(promoted = true))
+        assertFalse(AgentService.shouldPostShadeCompanion(promoted = false))
+        val sync = slice("private fun syncShadeCompanion", "private fun buildShadeCompanion")
+        assertTrue(sync.contains("nm.cancel(LEGACY_NOTIFICATION_ID)"))
+        assertTrue(sync.contains("nm.notify(SHADE_NOTIFICATION_ID, buildShadeCompanion(status))"))
+        assertTrue(sync.contains("nm.cancel(SHADE_NOTIFICATION_ID)"))
+        val companion = slice("private fun buildShadeCompanion", "private fun logNotificationState")
+        assertTrue(companion.contains(".setOngoing(true)"))
+        assertTrue(companion.contains(".setPriority(NotificationCompat.PRIORITY_HIGH)"))
+        assertFalse(companion.contains("setGroup("))
+        assertFalse(companion.contains("setRequestPromotedOngoing"))
+        assertFalse(companion.contains("ProgressStyle"))
+        assertFalse(companion.contains("ongoingActivityNoti"))
     }
 }
