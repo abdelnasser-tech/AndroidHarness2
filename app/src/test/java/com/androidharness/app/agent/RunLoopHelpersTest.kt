@@ -259,13 +259,14 @@ class RunLoopHelpersTest {
         assertEquals(1, engine.split("RunLoopHelpers.takeSteering(").size - 1)
         assertEquals(3, engine.split("takeSteering()").size - 1)
         assertFalse(engine.contains("Steering.forModel("))
-        assertTrue(helpers.contains("host.working += Steering.forModel(message)"))
+        assertTrue(helpers.contains("host.working += host.withImagesResolved(Steering.forModel(message))"))
         assertTrue(helpers.contains("LatestInputGuard.envelope(messages.last().text, host.turnId)"))
         // Host callbacks are the loop's own vars/caches.
         assertTrue(engine.contains("clearPriorSubstantiveReport = { priorSubstantiveReport = false }"))
         assertTrue(engine.contains("appendPendingTailNotes = { pendingTailNotes += it }"))
         assertTrue(engine.contains("invalidateDeterministicFailures = { deterministicFailures.invalidate() }"))
         assertTrue(engine.contains("invalidateToolCallCache = { toolCallCache.invalidate() }"))
+        assertTrue(engine.contains("withImagesResolved = { it.withImagesResolved() }"))
         // Round-preparation pieces delegate once each.
         // Fold blocked-tools merge runs only on the compaction fold.
         assertEquals(1, engine.split(
