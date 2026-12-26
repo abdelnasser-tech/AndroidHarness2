@@ -779,16 +779,32 @@ class BrowserController(
                 } else {
                     prepareRemotePreview()
                     wv.settings.blockNetworkLoads = false
-val currentUa = wv.settings.userAgentString.orEmpty()
+                    if (com.androidharness.app.tools.SearchControls.browserClearCacheRequested) {
+                        wv.clearCache(true)
+                        com.androidharness.app.tools.SearchControls.browserClearCacheRequested = false
+                    }
+                    wv.settings.javaScriptEnabled = com.androidharness.app.tools.SearchControls.browserJsEnabled
+                    wv.settings.domStorageEnabled = com.androidharness.app.tools.SearchControls.browserDomStorage
+                    wv.settings.setSupportMultipleWindows(com.androidharness.app.tools.SearchControls.browserAllowPopups)
+                    wv.settings.javaScriptCanOpenWindowsAutomatically = com.androidharness.app.tools.SearchControls.browserAllowPopups
+                    runCatching {
+                        android.webkit.CookieManager.getInstance()
+                            .setAcceptThirdPartyCookies(wv, com.androidharness.app.tools.SearchControls.browserThirdPartyCookies)
+                    }
+                    val currentUa = wv.settings.userAgentString.orEmpty()
 val baseUa = currentUa.replace(" AndroidHarnessAgent/1.0", "").trim()
 val host = target.toHttpUrlOrNull()?.host?.lowercase().orEmpty()
 val isGoogle = host == "google.com" || host.endsWith(".google.com")
-wv.settings.userAgentString = if (com.androidharness.app.tools.SearchControls.browserCleanGoogleUa && isGoogle) baseUa
-    else "$baseUa AndroidHarnessAgent/1.0".trim()
+                    val uaMode = com.androidharness.app.tools.SearchControls.browserUaMode
+                    wv.settings.userAgentString = when (uaMode) {
+                        1 -> "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+                        2 -> "$baseUa AndroidHarnessAgent/1.0".trim()
+                        else -> if (isGoogle && com.androidharness.app.tools.SearchControls.browserCleanGoogleUa) baseUa else "$baseUa AndroidHarnessAgent/1.0".trim()
+                    }
                     wv.loadUrl(LocalPortProbe.normalizeLocalUrl(target))
                 }
             }
-            val outcome = awaitNavigation(generationBefore, before, detectMs = 2_500, finishMs = NAVIGATE_TIMEOUT_MS)
+            val outcome = awaitNavigation(generationBefore, before, detectMs = 2_500, finishMs = com.androidharness.app.tools.SearchControls.browserTimeoutMs.coerceIn(5_000L, 60_000L))
             // A download is a failure whether or not a navigation was observed:
             // either way no document is coming and the browser still shows the
             // previous page. Reporting that as a successful navigate is the bug
