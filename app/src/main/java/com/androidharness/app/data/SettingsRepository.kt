@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.androidharness.app.agent.PermissionMode
 import com.androidharness.app.agent.ThinkingLevel
+import com.androidharness.app.tools.SearchControls
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -123,6 +124,11 @@ data class AppSettings(
     val webSearchProvider: String = "keyless",
     /** Search providers the user switched off. Everything else that is ready (has keys, or needs none) can be used. */
     val disabledSearchProviders: Set<String> = emptySet(),
+val searchTrioEngineCount: Int = 3,
+val searchTrioCount: Int = 10,
+val searchTrioMaxAttempts: Int = 3,
+val serpApiAiMode: Boolean = false,
+val browserAiModeSettleMs: Int = 7_200,
     /**
      * Screenshots are allowed by default outside credential screens. Off blocks
      * them app wide; screens that show keys and tokens always block.
@@ -520,6 +526,11 @@ class SettingsRepository(private val context: Context) {
         val DISABLED_SKILLS = stringSetPreferencesKey("disabled_skills")
         val WEB_SEARCH_PROVIDER = stringPreferencesKey("web_search_provider")
         val DISABLED_SEARCH_PROVIDERS = stringSetPreferencesKey("disabled_search_providers")
+val SEARCH_TRIO_ENGINE_COUNT = intPreferencesKey("search_trio_engine_count")
+val SEARCH_TRIO_COUNT = intPreferencesKey("search_trio_count")
+val SEARCH_TRIO_MAX_ATTEMPTS = intPreferencesKey("search_trio_max_attempts")
+val SERPAPI_AI_MODE = booleanPreferencesKey("serpapi_ai_mode")
+val BROWSER_AI_MODE_SETTLE_MS = intPreferencesKey("browser_ai_mode_settle_ms")
         val ALLOW_SCREENSHOTS = booleanPreferencesKey("allow_screenshots")
         val META_CACHE_RETENTION_24H = booleanPreferencesKey("meta_cache_retention_24h")
         val META_REASONING_SUMMARY = stringPreferencesKey("meta_reasoning_summary")
@@ -709,6 +720,11 @@ class SettingsRepository(private val context: Context) {
                 ?.takeIf { it in WEB_SEARCH_PROVIDERS }
                 ?: "keyless",
             disabledSearchProviders = prefs[Keys.DISABLED_SEARCH_PROVIDERS].orEmpty().filterTo(HashSet()) { it in WEB_SEARCH_PROVIDERS },
+searchTrioEngineCount = (prefs[Keys.SEARCH_TRIO_ENGINE_COUNT] ?: 3).coerceIn(1, 3),
+searchTrioCount = (prefs[Keys.SEARCH_TRIO_COUNT] ?: 10).coerceIn(3, 20),
+searchTrioMaxAttempts = (prefs[Keys.SEARCH_TRIO_MAX_ATTEMPTS] ?: 3).coerceIn(1, 3),
+serpApiAiMode = prefs[Keys.SERPAPI_AI_MODE] ?: false,
+browserAiModeSettleMs = (prefs[Keys.BROWSER_AI_MODE_SETTLE_MS] ?: 7_200).coerceIn(0, 20_000),
             allowScreenshots = prefs[Keys.ALLOW_SCREENSHOTS] ?: true,
             metaCacheRetention24h = prefs[Keys.META_CACHE_RETENTION_24H] ?: true,
             metaReasoningSummary = prefs[Keys.META_REASONING_SUMMARY]
@@ -902,6 +918,11 @@ class SettingsRepository(private val context: Context) {
             p[Keys.DISABLED_SKILLS] = s.disabledSkills
             p[Keys.WEB_SEARCH_PROVIDER] = s.webSearchProvider
             p[Keys.DISABLED_SEARCH_PROVIDERS] = s.disabledSearchProviders.filterTo(HashSet()) { it in WEB_SEARCH_PROVIDERS }
+p[Keys.SEARCH_TRIO_ENGINE_COUNT] = s.searchTrioEngineCount.coerceIn(1, 3)
+p[Keys.SEARCH_TRIO_COUNT] = s.searchTrioCount.coerceIn(3, 20)
+p[Keys.SEARCH_TRIO_MAX_ATTEMPTS] = s.searchTrioMaxAttempts.coerceIn(1, 3)
+p[Keys.SERPAPI_AI_MODE] = s.serpApiAiMode
+p[Keys.BROWSER_AI_MODE_SETTLE_MS] = s.browserAiModeSettleMs.coerceIn(0, 20_000)
             p[Keys.VOICE_ENGINE] = s.voiceEngine
             p[Keys.GROQ_WHISPER_MODEL] = s.groqWhisperModel
             p[Keys.TTS_ENGINE] = s.ttsEngine
@@ -1030,6 +1051,35 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.DISABLED_SEARCH_PROVIDERS] = if (enabled) disabled - provider else disabled + provider
         }
     }
+
+suspend fun setSearchTrioEngineCount(count: Int) {
+val v = count.coerceIn(1, 3)
+SearchControls.trioEngineCount = v
+context.settingsStore.edit { it[Keys.SEARCH_TRIO_ENGINE_COUNT] = v }
+}
+
+suspend fun setSearchTrioCount(count: Int) {
+val v = count.coerceIn(3, 20)
+SearchControls.trioCount = v
+context.settingsStore.edit { it[Keys.SEARCH_TRIO_COUNT] = v }
+}
+
+suspend fun setSearchTrioMaxAttempts(attempts: Int) {
+val v = attempts.coerceIn(1, 3)
+SearchControls.trioMaxAttempts = v
+context.settingsStore.edit { it[Keys.SEARCH_TRIO_MAX_ATTEMPTS] = v }
+}
+
+suspend fun setSerpApiAiMode(enabled: Boolean) {
+SearchControls.serpApiAiMode = enabled
+context.settingsStore.edit { it[Keys.SERPAPI_AI_MODE] = enabled }
+}
+
+suspend fun setBrowserAiModeSettleMs(ms: Int) {
+val v = ms.coerceIn(0, 20_000)
+SearchControls.browserAiModeSettleMs = v
+context.settingsStore.edit { it[Keys.BROWSER_AI_MODE_SETTLE_MS] = v }
+}
 
     suspend fun setProviderEnabled(id: String, enabled: Boolean) {
         context.settingsStore.edit { prefs ->
