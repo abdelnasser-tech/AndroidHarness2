@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1-110 (versionCode 150)
+- Add granular Search & AI Mode controls in Web search settings: engines per search (`1`–`3`), results per engine (`3`–`20`), attempts per slot (`1`–`3`), SerpApi mode (`Google + Overview` vs. multi-turn `AI Mode`), and browser AI Mode settle wait (`Off`–`20s`).
+- Update `GeminiGroundingBackend` from removed `gemini-2.5-flash` to `gemini-helium` and fix the `Gemini Grounding` card description copy.
+- All new controls are read at execution time only (zero prompt/schema/worldbook changes).
+
 ## 4.1-109 (versionCode 149)
 - Wait for Google AI Mode (`?udm=50`) streaming text to settle in `browser_read` before extracting content.
 - Extract `ai_overview` summaries from existing SerpApi Google search responses at zero extra quota cost.
