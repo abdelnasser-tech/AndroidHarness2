@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.1-108 (versionCode 148)
+
+- Avoid failing exit-0 shell calls on the speculative "masked and unknown" chain note so clean scripts ending in `echo`/`printf`/`true`/`:` do not trip the `shell_exit` loop breaker. Real stderr-proven masked failures still fail with `shell_exit`. Zero prompt, tool schema, or worldbook changes.
+
 ## 4.1-107 (versionCode 147)
 
 - Operit2 capability mode, cache-safe form: Settings > Agent > Capability mode (Read only / Workspace write / Full, default Full = legacy behavior). Enforcement is execution gating in ToolExecutionGuard only — frozen tool schemas, order, descriptions, system prompt and worldbook bytes never change; a blocked call returns an append-only tool result naming the exact switch. Pre-hook/pre-ledger coarse check plus authoritative re-check on hook-rewritten args; dynamic MCP/Jadx tools default to Full; shell/device/network/global tools require Full; workspace file/git-local writes require Workspace write.
