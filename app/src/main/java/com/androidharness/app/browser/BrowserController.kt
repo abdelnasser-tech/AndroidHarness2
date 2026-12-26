@@ -2,6 +2,7 @@ package com.androidharness.app.browser
 
 import android.content.Context
 import android.graphics.Bitmap
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import android.graphics.Canvas
 import android.os.Handler
 import android.os.Looper
@@ -778,6 +779,12 @@ class BrowserController(
                 } else {
                     prepareRemotePreview()
                     wv.settings.blockNetworkLoads = false
+val currentUa = wv.settings.userAgentString.orEmpty()
+val baseUa = currentUa.replace(" AndroidHarnessAgent/1.0", "").trim()
+val host = target.toHttpUrlOrNull()?.host?.lowercase().orEmpty()
+val isGoogle = host == "google.com" || host.endsWith(".google.com")
+wv.settings.userAgentString = if (com.androidharness.app.tools.SearchControls.browserCleanGoogleUa && isGoogle) baseUa
+    else "$baseUa AndroidHarnessAgent/1.0".trim()
                     wv.loadUrl(LocalPortProbe.normalizeLocalUrl(target))
                 }
             }
