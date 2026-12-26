@@ -69,6 +69,19 @@ class FileAttachmentsTest {
         assertEquals("12 KB", FileAttachments.humanBytes(12_000))
         assertEquals("3.4 MB", FileAttachments.humanBytes(3_400_000))
     }
+
+    @Test
+    fun `video note demands ffmpeg preflight and no unseen content claims`() {
+        val note = FileAttachments.workspaceNote(
+            "clip.mp4", "video/mp4", "9 MB", ".harness/attachments/clip.mp4")
+        assertTrue(note.contains("no frames have been extracted"))
+        assertTrue(note.contains("pkg_install"))
+        assertTrue(note.contains("shutil.which"))
+        val (visible, chips) =
+            FileAttachments.splitForDisplay("watch this\n\n$note")
+        assertEquals(1, chips.size)
+        assertEquals("watch this", visible)
+    }
 }
 
 class MentionTokenTest {
@@ -96,18 +109,6 @@ class MentionTokenTest {
     fun `trigger is per line and indexes into the full text`() {
         assertNull(MentionToken.parse("@old-line\nnew text"))
         assertEquals(5 to "new.kt", MentionToken.parse("done\n@new.kt"))
-    }
-    @Test
-    fun `video note demands ffmpeg preflight and no unseen content claims`() {
-        val note = FileAttachments.workspaceNote(
-            "clip.mp4", "video/mp4", "9 MB", ".harness/attachments/clip.mp4")
-        assertTrue(note.contains("no frames have been extracted"))
-        assertTrue(note.contains("pkg_install"))
-        assertTrue(note.contains("shutil.which"))
-        val (visible, chips) =
-            FileAttachments.splitForDisplay("watch this\n\n$note")
-        assertEquals(1, chips.size)
-        assertEquals("watch this", visible)
     }
 
 }

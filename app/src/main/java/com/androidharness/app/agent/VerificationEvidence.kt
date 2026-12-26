@@ -170,7 +170,7 @@ internal object VerificationEvidence {
             val keepPassed = status == CheckStatus.UNKNOWN &&
                 checks.values.any {
                     normalizedKey(it.command) == key &&
-                        it.value.status == CheckStatus.PASSED }
+                        it.status == CheckStatus.PASSED }
             if (!keepPassed) {
                 checks.remove(command)
                 checks[command] = VerificationCheck(command, status)
