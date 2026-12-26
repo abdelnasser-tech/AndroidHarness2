@@ -279,9 +279,11 @@ class BrowserReadTool(
         }
 
         private suspend fun awaitGoogleAiModeSettle(controller: BrowserController) {
+            val maxMs = SearchControls.browserAiModeSettleMs; if (maxMs <= 0) return
             var lastLen = -1
             var stableTicks = 0
-            for (i in 0 until 12) {
+            val maxTicks = (maxMs / 600L).toInt().coerceAtLeast(1)
+            for (i in 0 until maxTicks) {
                 kotlinx.coroutines.delay(600L)
                 val probe = runCatching {
                     controller.evalUser("return (document.body ? document.body.innerText.trim().length : 0)")
