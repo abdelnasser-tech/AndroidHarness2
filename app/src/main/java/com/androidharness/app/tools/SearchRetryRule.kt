@@ -46,6 +46,7 @@ internal object SearchRetryRule {
     ): Boolean {
         if (depthBlocks) return false
         if (explicit) return true
+        if (SearchControls.trioEngineCount <= 1) return false
         return provider == "auto" && engine == "auto" && readyIds.containsAll(PROVIDER_IDS)
     }
 
@@ -217,7 +218,7 @@ internal suspend fun runSearchRetryRule(
     otherProviders: List<RuleProvider>,
     fetch: suspend (RuleProvider, String) -> List<WebSearchResult>,
 ): RuleOutcome = coroutineScope {
-    val slots = SearchRetryRule.PROVIDER_IDS.map { id ->
+    val slots = SearchRetryRule.PROVIDER_IDS.take(SearchControls.trioEngineCount.coerceIn(1, SearchRetryRule.PROVIDER_IDS.size)).map { id ->
         async {
             val label = labels[id] ?: id
             val query = formulations.queryFor(id)
@@ -242,12 +243,12 @@ internal suspend fun runSearchRetryRule(
             val attempts = (listOfNotNull(own) + retries)
                 .filter { it.id != id || it === own }
                 .distinctBy { it.id }
-                .take(SearchRetryRule.MAX_ATTEMPTS)
+                .take(SearchControls.trioMaxAttempts.coerceIn(1, 3))
             var servedBy: String? = null
             var results: List<WebSearchResult> = emptyList()
             for (attempt in attempts) {
                 val found = try {
-                    fetch(attempt, query).take(SearchRetryRule.COUNT)
+                    fetch(attempt, query).take(SearchControls.trioCount.coerceIn(3, 20))
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
