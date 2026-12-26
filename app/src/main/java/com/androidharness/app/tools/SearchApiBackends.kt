@@ -193,6 +193,58 @@ internal object SerpApiSearchParser {
     }
 }
 
+/** Gemini API with Google Search grounding: returns a synthesized summary plus cited web chunks. */
+internal class GeminiGroundingBackend(keys: List<String>) : KeyedSearchBackend(keys) {
+    override val label = "Gemini Grounding"
+
+    override fun request(key: String, query: String, count: Int, options: SearchOptions): Request {
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent".toHttpUrl().newBuilder()
+            .addQueryParameter("key", key)
+            .build()
+        val body = buildJsonObject {
+            put("contents", buildJsonArray {
+                add(buildJsonObject {
+                    put("parts", buildJsonArray {
+                        add(buildJsonObject { put("text", query) })
+                    })
+                })
+            })
+            put("tools", buildJsonArray {
+                add(buildJsonObject { put("google_search", buildJsonObject {}) })
+            })
+        }.toString().toRequestBody("application/json".toMediaType())
+        return Request.Builder().url(url).post(body).header("Accept", "application/json").build()
+    }
+
+    override fun parse(body: String) = GeminiGroundingParser.parse(body)
+}
+
+internal object GeminiGroundingParser {
+    fun parse(body: String): List<WebSearchResult> {
+        val candidate = parseObject(body)?.get("candidates").arr()?.firstOrNull()?.obj() ?: return emptyList()
+        val text = candidate["content"].obj()?.get("parts").arr()
+            ?.mapNotNull { (it.obj()?.get("text") as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf(String::isNotEmpty) }
+            ?.joinToString("\n")
+            .orEmpty()
+        val sources = candidate["groundingMetadata"].obj()?.get("groundingChunks").arr()
+            ?.mapNotNull { chunk ->
+                val web = chunk.obj()?.get("web").obj() ?: return@mapNotNull null
+                val uri = (web["uri"] as? JsonPrimitive)?.contentOrNull?.trim()
+                    ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                    ?: return@mapNotNull null
+                val title = (web["title"] as? JsonPrimitive)?.contentOrNull?.trim()
+                    ?.takeIf { it.isNotEmpty() } ?: uri
+                WebSearchResult(title = title, url = uri, snippet = "")
+            }
+            .orEmpty()
+        val summary = text.takeIf { it.isNotEmpty() }?.let {
+            val url = sources.firstOrNull()?.url ?: "https://www.google.com/search"
+            WebSearchResult(title = "Gemini Search Summary", url = url, snippet = it.take(2_000))
+        }
+        return if (summary != null) listOf(summary) + sources else sources
+    }
+}
+
 /** Linkup (api.linkup.so): search built for agents, bearer key. */
 internal class LinkupApiBackend(keys: List<String>, private val today: () -> LocalDate = LocalDate::now) : KeyedSearchBackend(keys) {
     override val label = "Linkup"
