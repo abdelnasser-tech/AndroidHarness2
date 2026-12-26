@@ -596,7 +596,7 @@ Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
     ) {
         listOf(3, 5, 10, 15, 20).forEach { n ->
             if (settings.searchTrioCount == n) {
-                Button(onClick = {}) { Text(n.toString()) }
+                Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(n.toString()) }
             } else {
                 OutlinedButton(onClick = { scope.launch { container.settings.setSearchTrioCount(n) } }) { Text(n.toString()) }
             }
@@ -611,7 +611,7 @@ Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
     ) {
         listOf(false to "Google + Overview", true to "AI Mode").forEach { (v, label) ->
             if (settings.serpApiAiMode == v) {
-                Button(onClick = {}) { Text(label) }
+                Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(label) }
             } else {
                 OutlinedButton(onClick = { scope.launch { container.settings.setSerpApiAiMode(v) } }) { Text(label) }
             }
@@ -649,7 +649,7 @@ private fun InternalBrowserCard(
                 ) {
                     listOf(0 to "Off", 5000 to "5s", 8000 to "8s", 12000 to "12s", 20000 to "20s").forEach { (ms, label) ->
                         if (settings.browserAiModeSettleMs == ms) {
-                            Button(onClick = {}) { Text(label) }
+                            Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(label) }
                         } else {
                             OutlinedButton(onClick = { scope.launch { container.settings.setBrowserAiModeSettleMs(ms) } }) { Text(label) }
                         }
@@ -664,7 +664,7 @@ private fun InternalBrowserCard(
                 ) {
                     listOf(true to "Clean UA", false to "Default").forEach { (v, label) ->
                         if (cleanUa == v) {
-                            Button(onClick = {}) { Text(label) }
+                            Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(label) }
                         } else {
                             OutlinedButton(onClick = {
                                 cleanUa = v
