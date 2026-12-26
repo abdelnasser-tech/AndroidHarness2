@@ -20,6 +20,7 @@ import com.androidharness.app.data.SearchDepth
 import com.androidharness.app.data.SettingsRepository
 import com.androidharness.app.data.StartScreen
 import com.androidharness.app.data.SteeringMode
+import com.androidharness.app.data.CapabilityMode
 import com.androidharness.app.data.ThemeMode
 import com.androidharness.app.data.ThemePalette
 import com.androidharness.app.data.WorkspaceLayoutMode
@@ -302,6 +303,17 @@ internal object AgentSettingsCatalog {
                 "only the user can loosen it to FULL_AUTO or FULL_ACCESS.", R.string.settings_anchor_default_permission,
             "approvals permissions full access auto", sensitive = true, userOnlyValues = setOf("FULL_AUTO", "FULL_ACCESS"),
             read = { it.permissionMode.name }, write = { r, v -> r.setPermissionMode(PermissionMode.valueOf(v)) }),
+        AgentSetting("capability_mode", R.string.capability_mode_title, SettingsPage.AGENT,
+            enumChoice(CapabilityMode.entries.toTypedArray(), mapOf(
+                "READ_ONLY" to R.string.capability_mode_read_only,
+                "WORKSPACE_WRITE" to R.string.capability_mode_workspace_write,
+                "FULL" to R.string.capability_mode_full)),
+            "Tool execution tier: READ_ONLY blocks writes/execution, WORKSPACE_WRITE allows workspace changes only, " +
+                "FULL allows all tools subject to approvals. Execution gating only; schemas stay frozen. " +
+                "You may restrict yourself; only the user can raise it.",
+            R.string.capability_mode_title, "capability mode read only workspace write full plan gate",
+            sensitive = true, userOnlyValues = setOf("WORKSPACE_WRITE", "FULL"),
+            read = { it.capabilityMode.name }, write = { r, v -> r.setCapabilityMode(CapabilityMode.valueOf(v)) }),
         AgentSetting("max_iterations", R.string.settings_search_tool_iterations_title, SettingsPage.AGENT, SettingKind.Range(0.0, 1_000.0, RangeUnit.COUNT),
             "Tool steps per run; 0 is unlimited.", R.string.settings_anchor_tool_iterations, "steps limit loops",
             read = { it.maxIterations.toString() }, write = { r, v -> r.setMaxIterations(v.toDouble().toInt()) }),

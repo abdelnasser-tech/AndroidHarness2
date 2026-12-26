@@ -226,6 +226,8 @@ internal val settingsControlEntries: List<SettingsSearchEntry> = listOfNotNull(
         "steer steering queue message while running busy interrupt ah auto after task",
         anchor = R.string.settings_anchor_steering,
     ),
+    control(SettingsPage.AGENT, R.string.capability_mode_title, R.string.capability_mode_search_desc,
+        "capability mode read only workspace write full plan gate block writes execution"),
     control(SettingsPage.AGENT, R.string.stall_timeout_title, R.string.stall_timeout_subtitle,
         "stream stall timeout slow model silent pause wait longer stuck no data received stream stall"),
     control(SettingsPage.AGENT, R.string.stream_writes_title, R.string.stream_writes_desc,

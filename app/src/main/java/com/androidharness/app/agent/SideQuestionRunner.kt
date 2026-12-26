@@ -264,6 +264,10 @@ internal object SideQuestionRunner {
             "${call.name} needs approval here, and side questions never ask for it. Answer from the context you already have.")
         val args = try { json.parseToJsonElement(call.argumentsJson).jsonObject }
             catch (e: Exception) { return withRecoveryHint(ToolResult(false, "Invalid tool arguments: the arguments were not valid JSON. Next: resend with a JSON object matching the tool schema.")) }
+        // Side questions are read-only capability by construction; per-call
+        // check catches conditional tools (e.g. mutating http_request).
+        CapabilityGate.refusal(com.androidharness.app.data.CapabilityMode.READ_ONLY, AgentMode.ACT, tool, args)
+            ?.let { return ToolResult(false, it.text) }
         val route = try { WorkspaceToolRouting.route(tool, args, context.workspace, ToolContext(context.workspace, context.sandboxOff, context.sessionId))
                 .also { WorkspaceToolRouting.requireStorage(tool, args, it) } }
             catch (e: CancellationException) { throw e }

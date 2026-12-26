@@ -144,3 +144,159 @@ Latest: 4.1-96 merged c793163a, summary merged 1710f5a1, PR#30 4.1-97 CI running
 ## 4.1-106 update (2026-12-25)
 
 Operit zero-cache-penalty borrowings only: hidden-reasoning pure-thinking guard, self-correcting tool errors inside tool results, verification evidence IDs. No XML tools, no mid-chat schema injection, no system prompt/tool schema/description/order changes. Cache maximization remains top priority. Device proof owed; keep 9101 unsnoozed.
+
+
+## 4.1-107 update + seamless continuation (2026-12-25 late, America/Chicago)
+
+READ THIS FIRST if you are a fresh Muse taking over. Owner device: Galaxy
+S25 Ultra (SM-S938U), One UI, package com.androidharness.app2, repo
+abdelnasser-tech/AndroidHarness2. Work with exactly 10 builders continuous
+per round. Cache is TOP PRIORITY, always: maximizing cache in
+AndroidHarness2 with Muse Ember 1.1 outranks every other fix. Never reduce
+prompt-cache hits, break cache identity/prefix stability, or disturb
+keepalive/cache behavior for a lesser fix. Permanent memory/rule saves must
+never mutate the live system prompt mid-chat; queue for new chats or use the
+ephemeral tail. UI/notification/shell fixes must not touch prompt building,
+system prompt, tools, tool schemas/descriptions/order, routing, worldbook
+rendering, or cache paths unless explicitly audited cache work. Shell tool
+description is prefix material: do not edit it to explain parsing.
+
+### Delivery rules (owner, hard)
+- Signed APK only, never debug, arm64-v8a only, version bump every build,
+  name AndroidHarness2-4.1-NN-arm64-v8a.apk, signer gate
+  ade62a2a5fb32585a4bbe2642c3c0aa79d6910e7a49e9d57bef5cfe0bf05aa25.
+- Deliver the APK in chat as an attachment whose filename AND alt text end
+  exactly in .apk (alt text became the downloaded filename once and dropped
+  the extension; owner was explicit: file ends in .apk).
+- CI green is never device proof. No local JDK; CI is compile/test gate.
+- Easiest authorized route for push/merge/dispatch (old SSH-only rule dead).
+  SSH works via the owner's "Muse 2" key:
+  GIT_SSH_COMMAND='ssh -F /home/hatch/.ssh/config -i /home/hatch/.ssh/id_ed25519 -o IdentitiesOnly=yes' git push origin main
+  from ~/workspace/ah2-104/repo.
+- Workflow dispatch/logs: gh CLI with a GitHub token the owner supplied in
+  chat (value deliberately NOT recorded here or anywhere in repo/memory;
+  rotate/vault it). No browser needed for dispatch/logs anymore:
+  gh workflow run androidharness2-build.yml -R abdelnasser-tech/AndroidHarness2 --ref main -f publish_release=true
+  then gh run watch <id> --exit-status. Browser only if gh route dies.
+- Update this continuation after each merge/release/round and push to main.
+
+### Notification 9101 saga (do not regress)
+- Desired: 9101 unsnoozed and visible in shade whenever AgentService runs
+  incl. idle; promoted pill/Now Bar only during active runs; keep red
+  accent/numbers; no white progress circle; zero SystemUI spam.
+  NEVER re-snooze 9101. Snoozing is a workaround, never the fix. Unsnooze
+  once only by exact key from dumpsys if listed snoozed
+  (was 0|com.androidharness.app2|9101|null|10391).
+- 4.1-103 Option B (static determinate red ProgressStyle segment, canPost
+  gate, dedupe/throttle, watchdog churn removal) FAILED on device:
+  unsnoozed 60s active logcat = 851 progressSegments lines (14.18/s),
+  later 151/10s and 173/15s. Smoking gun: AndroidX ProgressStyle writes
+  android.progressSegments as java.util.ArrayList; Samsung One UI SystemUI
+  expects Parcelable[], logs "Key android.progressSegments expected
+  Parcelable[] but value was a java.util.ArrayList. The default value
+  <null> was returned." on every bind and discards segments. Any
+  ProgressStyle spams; static vs indeterminate only changes rate.
+- 4.1-104 Option A: BigText-only both branches, zero ProgressStyle/
+  segments/progress extras, promoted+shortCriticalText active-only, idle
+  setRequestPromotedOngoing(false), forced repost active->idle, dedupe/
+  throttle/canPost kept. mIsPromotion=false despite Now Bar chip; never
+  gate on it. Red squiggly may be traded away; device screenshot decides.
+- 105: ShadeHeal -> read-only ShadeVisibility, source-scan no-snooze guard,
+  never suggest re-snoozing in diagnostics.
+
+### Releases 103-107 (hashes/builds; verify before repeating)
+- 103 vc143 bd520aa, build #344 run 51880515762 success, APK 52,004,327 B
+  sha256 f6dae69c100d30d7030f0e1f05c465dcaefeb01d641392adbc4502cee88f9c4c,
+  delivered+installed, Option B device-failed (above).
+- 104 vc144: core 501a26f, urgent 9cfff0b, build #346 run 51884432734
+  FAILED test 1/4757 (stallIdentity fixture), fix 900608f8, redispatched
+  run 51886641888 SUCCESS all jobs, release v4.1-104, APK 52,016,615 B
+  sha256 3a54ec9c5429166880d9b95474961b822c7944223fbddd019f97e7c74c338d7f,
+  arm64-only, signer gate passed, delivered.
+- 105 vc145: 1505b06 -> compile fix 455d90c0 -> regex/mutation fix
+  b20a08dd, run 51889978479 SUCCESS, APK 52,020,711 B
+  sha256 19b59cc97d71c1b5a5fc38b5a591a6e5a663e736ebb971e95501f130da0f69f2,
+  delivered. GPU warning persists: AH2_GPU_PUBLISH_TOKEN not set; GPU
+  package not published to AH2-GPU-Runtime, in-app GPU download may 404 if
+  native hash changed. Still needs owner token/secret decision.
+- 106 vc146 1a50a4f1 Operit borrowings (below), signed run 51892795976
+  dispatched via gh; parent was watching at handoff — confirm result,
+  download/verify/deliver exact .apk before claiming.
+- 107 vc147 this commit: Operit2 capability mode (below). Dispatch signed
+  build, watch, fix CI with 10 builders if red, deliver exact .apk.
+
+### Cache/keepalive state (104/105)
+- Incident: 407m idle, probe at ~23m scored 0% (evicted ~22m observed, NOT
+  a published TTL), repopulated $0.0291 then stopped, return paid cold
+  again (~$0.058 total). Ember 1.1: cached $0.002/1M, input $0.07/1M (35x);
+  break-even 34 warm pings. Hits since: 94.51/96.51/97.45/98.26/98.57%.
+- 104: dense 15m through 120 idle min, ladder 20/25/30/45/60/90/120,
+  evidence cap ceiling-5 floor 5 (ceiling-1 below 6), no
+  repopulate-and-stop (first eviction protects <=8 pings/2h, second stops,
+  forward budget excludes sunk repopulate, pre-fire $0 likely-cold gate),
+  budget .25<120m/.40 120-240/.50/.60 proven-overnight, metered due+5
+  dense / +30 wide, stored-25 migrates to 15, sparse >=30 exact opt-out,
+  ping params parity (thinking/summary/custom replay main; only
+  maxOutputTokens=16 differs), evidence-poison guard, Ember 1.1 alias gate,
+  restart stops if exactOptions false, strip reads allowReprobe=false.
+- 105: named param-anchored strip evidence (bare mentions never strip),
+  wire-collision shape tokens, no-retention (cacheStrip>=1) dense 15m whole
+  idle + separate budget/telemetry, worldbook wb-baseline|v1 manifest +
+  mixed always/dynamic split (additions tail, removals re-emit pinned,
+  anchored prefix never rewritten; gated-off/failed-load pins nothing).
+- Diagnostics to watch on device: keepaliveIntervalMin=15, lastHit >=95%,
+  phase/scheduledGapMin/actualGapMin/repopulated/forwardSpentUsd/
+  capFraction/noRetention render; confirm Ember wire (Chat/Responses send
+  prompt_cache_retention 24h; Anthropic/Messages never does); tool freeze:
+  pending schemas frozen out for chat life, new chat gets current set.
+- Worldbook [60] entry wb_msh0r77y_yppsbz was appended to
+  .harness/skills/operit-import/plugins/com.operit.worldbook/entries.json,
+  but native reads .harness/skills/worldbook/entries.json + fallbacks and
+  no operit sync exists in source: STILL device-check which file wins /
+  whether [60] is visible. If adding operit fallback: read-only last
+  fallback only, never save into it, identical rendered bytes.
+
+### Scroll, shell, verifier, UI
+- Scroll: app-switch snapped to top of tall last message (video 3/3).
+  Fixed 103: ON_START no scroll, preserve index+offset, pinned follow to
+  true bottom; 104 JumpThenSnap re-checks shouldScroll() in loop.
+  Device proof: bottom switch away/back 3x stays, scrolled-up preserved.
+- Shell honesty 105: silent masked trivial final (false; echo ok /
+  echo SHELL_DONE after crash) named + ok=false; per-stage verification
+  (masked check never passes, mutation after check stales, echoed fraction
+  never passes, read-only fail + later passes owes no recheck); ffmpeg/
+  ffprobe missing -> preflight shutil.which + pkg_install guidance, never
+  claim video analyzed without frames, NO native frame extractor yet;
+  UnicodeDecodeError -> errors='replace' + cap/filter before decode.
+  Residual spoofs: /bin/echo, env echo, pipe echo, heredoc, node --eval.
+- Attach label "Photo or image" -> "Photo" all locales (105). Option kept.
+
+### Operit / Operit2 borrowings and rejects
+- Borrowed 106 (zero cache penalty): pure-thinking-only guard (hidden
+  reasoning, bounded nudge, main+subagent), self-correcting tool errors
+  inside tool results (colon/package/deferred suggestions, frozen universe
+  only), verification evidence ev- IDs (not in prefix).
+- Borrowed 107: ReadOnly/WorkspaceWrite/Full capability + plan filter as
+  EXECUTION gating only (CapabilityGate in ToolExecutionGuard, settings
+  default Full, agent may restrict itself, only user raises; Plan chip in
+  composer). Schemas/prompt/order untouched.
+- REJECTED, do not copy: XML tool calling, mid-chat use_package schema
+  injection, Operit2 mutable PromptHookRegistry (plan/goal/worldbook hooks
+  mutating system/tool/history) — all wreck Ember prefix cache.
+
+### Device proof still owed (S25 Ultra, in order)
+1. Install latest signed APK over previous, return promptly to same AH2
+   chat (protect warm cache; avoid new chat, pending schemas change tools).
+2. 9101 unsnoozed: idle visible non-promoted; active promoted Now Bar only,
+   screenshot shade/Now Bar itself, red accent/numbers, no white dot;
+   60s active logcat target 0 progressSegments / 0 Bundle cast warnings;
+   after run still in shade, promotion gone, not snoozed.
+3. Keepalive: dense hits 120m, settings 15/stored-25 migration, protect/
+   second-stop if eviction, telemetry fields, Ember wire, worldbook file
+   precedence + [60] visibility, system=same + hit>=90% after worldbook edit.
+4. Scroll 3x switch, scrolled-up, pinned growth, grab during jump.
+5. Photo label; capability modes (ReadOnly blocks write/shell with exact
+   switch text, WorkspaceWrite allows edit blocks shell, Plan chip + block,
+   Full legacy); shell masked/ffmpeg/unicode cases; Gallery jank retest
+   (was 12.1% -> 4.5-5.6%, p50 18ms) after 9101 spam gone.
+6. GPU publish token decision; rotate/vault the gh token.

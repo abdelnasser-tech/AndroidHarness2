@@ -2239,6 +2239,7 @@ private fun AgentSection(
         onLiveUpdates = { scope.launch { container.settings.setLiveUpdatesEnabled(it) } },
         showLiveUpdates = false,
         onSteeringMode = { scope.launch { container.settings.setSteeringMode(it) } },
+        onCapabilityMode = { scope.launch { container.settings.setCapabilityMode(it) } },
         onRunTips = { scope.launch { container.settings.setRunTipsEnabled(it) } },
         onAutoContinueQuestions = { scope.launch { container.settings.setAutoContinueQuestions(it) } },
         onAgentSettingsAccess = { scope.launch { container.settings.setAgentSettingsAccess(it) } },

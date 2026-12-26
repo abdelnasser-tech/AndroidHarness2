@@ -46,6 +46,7 @@ import com.androidharness.app.agent.RunRecovery
 import com.androidharness.app.ui.chat.ResumePromptSheet
 import com.androidharness.app.data.AppSettings
 import com.androidharness.app.data.SteeringMode
+import com.androidharness.app.data.CapabilityMode
 import com.androidharness.app.data.AgentSettingsAccess
 import com.androidharness.app.R
 import com.androidharness.app.ui.chat.components.FullAccessOrange
@@ -55,7 +56,7 @@ import com.androidharness.app.ui.common.RadioButton
 import com.androidharness.app.ui.common.TextButton
 import kotlin.math.roundToInt
 
-private enum class BehaviorPicker { PERMISSIONS, CONTEXT, ITERATIONS, STEERING, AGENT_SETTINGS }
+private enum class BehaviorPicker { PERMISSIONS, CAPABILITY, CONTEXT, ITERATIONS, STEERING, AGENT_SETTINGS }
 
 @Composable
 private fun AgentSettingsAccess.title(): String = when (this) {
@@ -72,6 +73,20 @@ private fun AgentSettingsAccess.description(): String = when (this) {
 }
 
 private data class BehaviorChoice(val key: String, val title: String, val description: String)
+
+@Composable
+private fun CapabilityMode.title(): String = when (this) {
+    CapabilityMode.READ_ONLY -> stringResource(R.string.capability_mode_read_only)
+    CapabilityMode.WORKSPACE_WRITE -> stringResource(R.string.capability_mode_workspace_write)
+    CapabilityMode.FULL -> stringResource(R.string.capability_mode_full)
+}
+
+@Composable
+private fun CapabilityMode.description(): String = when (this) {
+    CapabilityMode.READ_ONLY -> stringResource(R.string.capability_mode_read_only_desc)
+    CapabilityMode.WORKSPACE_WRITE -> stringResource(R.string.capability_mode_workspace_write_desc)
+    CapabilityMode.FULL -> stringResource(R.string.capability_mode_full_desc)
+}
 
 @Composable
 private fun SteeringMode.title(): String = when (this) {
@@ -98,6 +113,7 @@ internal fun AgentBehaviorSection(
     onLiveUpdates: (Boolean) -> Unit,
     showLiveUpdates: Boolean = true,
     onSteeringMode: (SteeringMode) -> Unit = {},
+    onCapabilityMode: (CapabilityMode) -> Unit = {},
     onRunTips: (Boolean) -> Unit = {},
     onAutoContinueQuestions: (Boolean) -> Unit = {},
     /** Blank restores the built-in resume prompt. */
@@ -148,6 +164,15 @@ internal fun AgentBehaviorSection(
                     description = settings.permissionMode.description(),
                     onClick = { pickerName = BehaviorPicker.PERMISSIONS.name },
                     caution = settings.permissionMode == PermissionMode.FULL_ACCESS,
+                )
+            }
+            BehaviorDivider()
+            SettingsAnchor(R.string.capability_mode_title) {
+                BehaviorValueRow(
+                    title = stringResource(R.string.capability_mode_title),
+                    value = settings.capabilityMode.title(),
+                    description = settings.capabilityMode.description(),
+                    onClick = { pickerName = BehaviorPicker.CAPABILITY.name },
                 )
             }
         }
@@ -436,6 +461,12 @@ internal fun AgentBehaviorSection(
                     BehaviorChoice(it.name, localizedOption(it.label), it.description())
                 }
             }
+            BehaviorPicker.CAPABILITY -> {
+                title = stringResource(R.string.capability_mode_title)
+                description = stringResource(R.string.capability_mode_picker_detail)
+                selected = settings.capabilityMode.name
+                choices = CapabilityMode.entries.map { BehaviorChoice(it.name, it.title(), it.description()) }
+            }
             BehaviorPicker.CONTEXT -> {
                 title = stringResource(R.string.settings_anchor_max_context)
                 description = stringResource(R.string.settings_agent_context_cap_detail)
@@ -509,6 +540,7 @@ internal fun AgentBehaviorSection(
                                                     apply()
                                                 }
                                             }
+                                            BehaviorPicker.CAPABILITY -> onCapabilityMode(CapabilityMode.valueOf(choice.key))
                                             BehaviorPicker.CONTEXT -> onContextLimit(choice.key.toInt())
                                             BehaviorPicker.ITERATIONS -> onIterationLimit(choice.key.toInt())
                                             BehaviorPicker.STEERING -> onSteeringMode(SteeringMode.valueOf(choice.key))

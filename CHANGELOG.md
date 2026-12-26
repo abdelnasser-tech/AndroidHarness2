@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.1-107 (versionCode 147)
+
+- Operit2 capability mode, cache-safe form: Settings > Agent > Capability mode (Read only / Workspace write / Full, default Full = legacy behavior). Enforcement is execution gating in ToolExecutionGuard only — frozen tool schemas, order, descriptions, system prompt and worldbook bytes never change; a blocked call returns an append-only tool result naming the exact switch. Pre-hook/pre-ledger coarse check plus authoritative re-check on hook-rewritten args; dynamic MCP/Jadx tools default to Full; shell/device/network/global tools require Full; workspace file/git-local writes require Workspace write.
+- Plan mode is the Read-only tier regardless of capability (plan_mode_tool_filter as execution blocking, no schema filtering), with no settings/plugins exemption; a visible Plan/Dual-planning chip in the composer tray exits to Act. Action subagents are capped in Read-only, side questions are read-only per-call, and Full Access sandbox-off now also requires Full capability. The agent may restrict its own capability from chat; only the user can raise it.
+- Cache maximization remains top priority. No PromptHookRegistry-style mutable prompt/tool hooks were copied.
+- Device proof owed on S25 Ultra; CI green is not device proof. Keep 9101 unsnoozed, never re-snooze.
+
 ## 4.1-106 (versionCode 146)
 
 - Operit borrowings, zero cache penalty: hidden-reasoning-only rounds (reasoningTokens with no visible thinking) now get the same single bounded answer nudge in main and subagent loops; failure rounds never nudge. No system prompt, tool schema, description, or order bytes changed.

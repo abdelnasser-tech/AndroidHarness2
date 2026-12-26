@@ -217,6 +217,12 @@ GATES = {
          (P + "agent.VerificationEvidenceTest", "checks carry short evidence ids"),
          (P + "local.LocalChatCodecTest", "unknown tools pass through for self correction")],
     ),
+    # Operit2 capability tiers: execution gating only, frozen schemas.
+    "capability-mode": (
+        [P + "agent.CapabilityGateTest"],
+        [(P + "agent.CapabilityGateTest", "capabilityTiersBlockWritesAtExecutionOnly"),
+         (P + "agent.CapabilityGateTest", "planModeIsReadOnlyTierRegardlessOfCapability")],
+    ),
 }
 
 

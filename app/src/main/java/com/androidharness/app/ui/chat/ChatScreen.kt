@@ -117,6 +117,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import com.androidharness.app.agent.AgentMode
+import androidx.compose.ui.platform.testTag
 import kotlinx.coroutines.flow.filterNotNull
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -3236,6 +3237,28 @@ private fun ChatScreenContent(
                     sendBlockedReason = viewModel.attachmentBlockReason(),
                     defaultSteering = if (state.conversation.isChat) null else globalSettings.steeringMode,
                     attachments = {
+                        if (!state.conversation.isChat && (state.mode == AgentMode.PLAN || state.dualPlanning)) {
+                            androidx.compose.material3.InputChip(
+                                selected = true,
+                                onClick = { viewModel.setMode(AgentMode.ACT) },
+                                label = {
+                                    Text(
+                                        uiContext.getString(
+                                            if (state.dualPlanning) R.string.ui_dual_planning else R.string.ui_plan_mode),
+                                        maxLines = 1,
+                                    )
+                                },
+                                trailingIcon = {
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        uiContext.getString(R.string.settings_action_cancel),
+                                        Modifier.size(14.dp),
+                                    )
+                                },
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                                    .testTag("composer-plan-chip"),
+                            )
+                        }
                         state.replyQuote?.let { quote ->
                             androidx.compose.material3.InputChip(
                                 selected = false,

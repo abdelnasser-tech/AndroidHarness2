@@ -4,6 +4,7 @@ import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.core.Diff
 import com.androidharness.app.core.Role
 import com.androidharness.app.core.ToolCallData
+import com.androidharness.app.data.CapabilityMode
 import com.androidharness.app.llm.ProviderConfig
 import com.androidharness.app.llm.RequestOptions
 import com.androidharness.app.tools.FuzzyEdit
@@ -217,6 +218,8 @@ internal object ToolExecutionGuard {
         workspace: WorkspaceFs,
         registry: ToolRegistry,
         emitEvent: suspend (AgentEvent) -> Unit,
+        capability: CapabilityMode = CapabilityMode.FULL,
+        agentMode: AgentMode = AgentMode.ACT,
         perform: suspend (ToolCallData, String?, Boolean) -> ToolResult,
     ): ToolResult {
 
@@ -226,14 +229,23 @@ internal object ToolExecutionGuard {
         fun hookEvent(target: ToolCallData, extra: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit = {}) = kotlinx.serialization.json.buildJsonObject {
             put("tool", target.name); put("call_id", target.id); put("arguments", runConfig?.redact(target.argumentsJson) ?: target.argumentsJson); extra()
         }
-        val before = if (hooked) runConfig!!.fire(com.androidharness.app.config.HookEvents.TOOL_BEFORE, hookEvent(call)) else null
+        // Capability/plan pre-check before plugin hooks (plugin shell code)
+        // and before recovery-ledger replay (a cached mutation success must
+        // never report a write in ReadOnly/Plan). Authoritative re-check on
+        // hook-rewritten args happens in performWithPermission.
+        val capabilityRefusal = registry.get(call.name)?.let { tool ->
+            val args = runCatching { json.parseToJsonElement(call.argumentsJson).jsonObject }
+                .getOrElse { kotlinx.serialization.json.JsonObject(emptyMap()) }
+            CapabilityGate.refusal(capability, agentMode, tool, args)
+        }
+        val before = if (hooked && capabilityRefusal == null) runConfig!!.fire(com.androidharness.app.config.HookEvents.TOOL_BEFORE, hookEvent(call)) else null
         before?.messages?.forEach { emitEvent(AgentEvent.Notice(it)) }
         before?.instructions?.takeIf(String::isNotBlank)?.let { runConfig?.pendingInstructions?.add(it) }
         // A PreToolUse hook may rewrite the arguments; the rewritten call is what runs and what later hooks see.
         val call = before?.updatedInput?.let { call.copy(argumentsJson = it.toString()) } ?: call
         val ledger = kotlin.coroutines.coroutineContext[RecoveryLedger]
         val cached = if (registry.get(call.name)?.isReadOnly == false) ledger?.result(call) else null
-        val rawResult = (if (before?.denied != null) structuredFailure("Plugin hook blocked ${call.name}: ${before.denied}", "plugin_hook_blocked", "change the arguments or use a different tool") else cached ?: perform(call, before?.ask, before?.allow == true)).let { result -> result.copy(output = runConfig?.redact(result.output) ?: result.output) }.let { result ->
+        val rawResult = (if (capabilityRefusal != null) structuredFailure(capabilityRefusal.text, capabilityRefusal.code, capabilityRefusal.nextAction) else if (before?.denied != null) structuredFailure("Plugin hook blocked ${call.name}: ${before.denied}", "plugin_hook_blocked", "change the arguments or use a different tool") else cached ?: perform(call, before?.ask, before?.allow == true)).let { result -> result.copy(output = runConfig?.redact(result.output) ?: result.output) }.let { result ->
             // Leading with the tool name keeps this out of the unchanged-retry cache.
             val hint = if (result.ok) null else registry.get(call.name)?.let { emptyArgumentsHint(call.name, call.argumentsJson, it.parametersSchema) }
             if (hint == null) result else result.copy(output = "$hint\n${result.output}")
@@ -332,6 +344,7 @@ internal object ToolExecutionGuard {
         hookAsk: String? = null,
         /** A PreToolUse hook approved the call, so the usual approval prompt is skipped. */
         hookAllow: Boolean = false,
+        capability: CapabilityMode = CapabilityMode.FULL,
     ): ToolResult {
         val tool = registry.get(call.name)
             ?: return structuredFailure(
@@ -351,7 +364,7 @@ internal object ToolExecutionGuard {
         catch (e: CancellationException) { throw e }
         catch (e: Exception) { return structuredFailure(e.message ?: "Workspace access was denied.", "workspace_access", "verify the workspace and path, or use an allowed route") }
         val workspace = route.workspace
-        val sandboxOff = mode == PermissionMode.FULL_ACCESS && checkpointWorkspace !is ChatWorkspaceFs
+        val sandboxOff = mode == PermissionMode.FULL_ACCESS && capability == CapabilityMode.FULL && checkpointWorkspace !is ChatWorkspaceFs
         val toolContext = ToolContext(workspace, sandboxOff, sessionId,
             onPackageProgress = { emitEvent(AgentEvent.PackageProgress(call.id, it)) },
             onToolProgress = { info ->
@@ -362,13 +375,10 @@ internal object ToolExecutionGuard {
             imageInputAllowed = requestOptions.modelCatalogs[config.id]?.firstOrNull { it.id == config.model }?.imageInput
                 ?: com.androidharness.app.llm.visionCapable(config.model))
 
-        // The model sometimes tries to modify files in plan mode, refuse cleanly.
-        // Settings and plugin changes touch no project files, so Plan mode does not block them; their own approvals still apply.
-        if (agentMode == AgentMode.PLAN && !tool.isReadOnlyCall(parsedArgs) && tool !is com.androidharness.app.tools.AppSettingsChangeTool &&
-            tool !is com.androidharness.app.tools.AppPluginsTool) {
-            return structuredFailure(
-                "Plan mode is active: ${call.name} was rejected. Modifying files is not allowed in Plan mode. Finish your turn and present your plan for user approval.",
-                "plan_mode", "present the plan and wait for user approval")
+        // Capability + plan execution gate: schemas stay frozen/attached;
+        // writes are blocked here, at execution, with an append-only result.
+        CapabilityGate.refusal(capability, agentMode, tool, parsedArgs)?.let {
+            return structuredFailure(it.text, it.code, it.nextAction)
         }
 
         // task spawns a nested read-only agent; handled here, never executed.
@@ -409,7 +419,7 @@ internal object ToolExecutionGuard {
                     val fullPrompt = start?.instructions?.takeIf(String::isNotBlank)?.let { "$prompt\n\n$it" } ?: prompt
                     val outcome = host.runSubagent(fullPrompt, title, call.id, connection.config, connection.apiKey, workspace, requestOptions, events,
                         registry, mode, sessionAllowedTools, sessionId, turnId,
-                        !background && agentMode == AgentMode.ACT && host.cavemanSettings().subagentFullAccess)
+                        !background && agentMode == AgentMode.ACT && capability != CapabilityMode.READ_ONLY && host.cavemanSettings().subagentFullAccess)
                     if (!hooked) outcome else {
                         val stop = childContext!!.fire(com.androidharness.app.config.HookEvents.SUBAGENT_STOP, hookEvent)
                         stop.messages.forEach { events(AgentEvent.Notice(it)) }
@@ -536,7 +546,7 @@ internal object ToolExecutionGuard {
         } else null
         val root = workspace.shellRoot
         // Full access skips the shell denylist entirely, that is the point of the mode.
-        if (mode != PermissionMode.FULL_ACCESS) {
+        if (mode != PermissionMode.FULL_ACCESS || capability != CapabilityMode.FULL) {
             com.androidharness.app.tools.ShellPolicy.denyReason(command.orEmpty(), root, root, runConfig?.skills?.folders().orEmpty())?.let { reason ->
                 if (com.androidharness.app.tools.ShellPolicy.isShellTool(call.name)) {
                     return structuredFailure(reason, "shell_denied", "change the command to an allowed form or use a file tool")

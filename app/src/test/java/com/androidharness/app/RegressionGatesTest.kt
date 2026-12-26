@@ -18,7 +18,7 @@ class RegressionGatesTest {
             "verifier-false-recheck", "keyboard-ime", "cache-freeze",
             "structured-errors-anti-thrash",
             "max-cache-compaction-keepalive", "keepalive-400", "locale-resources",
-            "ffmpeg-preflight", "operit-borrowings")) {
+            "ffmpeg-preflight", "operit-borrowings", "capability-mode")) {
             assertTrue(gate, script.contains("\"$gate\""))
         }
         // Zero-executed named class fails, and so does deleting the one

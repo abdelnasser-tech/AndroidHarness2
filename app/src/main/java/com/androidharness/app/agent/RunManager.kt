@@ -941,6 +941,10 @@ class RunManager(
                         runCatching { settings.settings.first().permissionMode }
                             .getOrDefault(permissionMode)
                     },
+                    capabilityMode = {
+                        runCatching { settings.settings.first().capabilityMode }
+                            .getOrDefault(com.androidharness.app.data.CapabilityMode.FULL)
+                    },
                     sessionAllowedTools = allowedTools[sid] ?: mutableSetOf(),
                     workspace = runWorkspace,
                     options = RequestOptions(maxOutputTokens = runMaxOutputTokens, thinking = runThinking,

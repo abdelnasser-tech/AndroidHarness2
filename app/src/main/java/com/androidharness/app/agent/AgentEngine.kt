@@ -319,6 +319,8 @@ class AgentEngine(
             changedComponents = changed,
         )
     }
+    @Volatile private var currentCapability: com.androidharness.app.data.CapabilityMode =
+        com.androidharness.app.data.CapabilityMode.FULL
     private val memoryToolNames = com.androidharness.app.data.MemoryRepository.toolNames +
         setOf("memory_write", "memory_read", "memory_search")
 
@@ -339,6 +341,7 @@ class AgentEngine(
          * mid-run applies immediately instead of on the next message.
          */
         permissionMode: suspend () -> PermissionMode,
+        capabilityMode: suspend () -> com.androidharness.app.data.CapabilityMode = { com.androidharness.app.data.CapabilityMode.FULL },
         sessionAllowedTools: MutableSet<String>,
         workspace: WorkspaceFs,
         options: RequestOptions,
@@ -526,7 +529,9 @@ class AgentEngine(
             // Full access additionally lifts every sandbox layer for the
             // tools this round executes.
             val effectiveMode = permissionMode()
-            val sandboxOff = RunLoopHelpers.sandboxOff(conversation.isChat, effectiveMode)
+            currentCapability = capabilityMode()
+            val sandboxOff = RunLoopHelpers.sandboxOff(conversation.isChat, effectiveMode) &&
+                currentCapability == com.androidharness.app.data.CapabilityMode.FULL
             replySettings = prefixSettings.applyTo(cavemanSettings())
             // Frozen per session across executions: getOrBuild returns the
             // identical String while key inputs are unchanged. Mode and
@@ -2517,11 +2522,13 @@ class AgentEngine(
         subagentRuns: SubagentRuns? = null,
     ): ToolResult = ToolExecutionGuard.executeWithPermission(
         call, workspace, registry, emitEvent,
+        capability = currentCapability, agentMode = agentMode,
     ) { hookedCall, hookAsk, hookAllow ->
         ToolExecutionGuard.performWithPermission(
             performHost(), hookedCall, mode, sessionAllowedTools, workspace, sessionId, turnId, agentMode,
             requestOptions, config, apiKey, registry, resolveSubagentModel, emitEvent,
             subagentRuns = subagentRuns, hookAsk = hookAsk, hookAllow = hookAllow,
+            capability = currentCapability,
         )
     }
 

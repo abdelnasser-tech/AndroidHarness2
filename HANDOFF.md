@@ -17,7 +17,7 @@ outside the repo in CI secrets and the owner's local storage; never commit it.
   Every delivered APK must verify this signer and install over the previous
   build. Never expect an uninstall to fix a signer mismatch.
 - APK attachments keep the real filename ending in `.apk`, e.g.
-  `AndroidHarness2-4.1-106-arm64-v8a.apk`.
+  `AndroidHarness2-4.1-107-arm64-v8a.apk`.
 - Deliver a verified signed APK immediately when the release workflow goes
   green. Never wait for a full builder round, never ship a requested item
   missing without flagging it, never deliver a partial or debug APK.

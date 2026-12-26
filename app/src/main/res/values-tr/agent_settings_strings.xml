@@ -52,4 +52,13 @@
         <item quantity="one">"%2$s: %1$d öğe değişti"</item>
         <item quantity="other">"%2$s: %1$d öğe değişti"</item>
     </plurals>
+    <string name="capability_mode_title">Capability mode</string>
+    <string name="capability_mode_picker_detail">Execution gate only: tool schemas stay frozen for prompt-cache stability. Blocked calls return a result instead of running.</string>
+    <string name="capability_mode_search_desc">Read-only, workspace-write, or full tool execution</string>
+    <string name="capability_mode_read_only">Read only</string>
+    <string name="capability_mode_read_only_desc">No writes or execution. Plan mode always uses this tier.</string>
+    <string name="capability_mode_workspace_write">Workspace write</string>
+    <string name="capability_mode_workspace_write_desc">File and workspace changes allowed; shell, device, network and global changes blocked.</string>
+    <string name="capability_mode_full">Full</string>
+    <string name="capability_mode_full_desc">All tools allowed, subject to permission approvals. Default.</string>
 </resources>
