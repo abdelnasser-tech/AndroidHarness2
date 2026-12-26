@@ -156,8 +156,41 @@ internal class SerpApiBackend(keys: List<String>) : KeyedSearchBackend(keys) {
 }
 
 internal object SerpApiSearchParser {
-    fun parse(body: String): List<WebSearchResult> =
-        parseObject(body)?.get("organic_results").arr()?.mapNotNull { it.obj()?.result("title", "link", "snippet", date = "date") }.orEmpty()
+    fun parse(body: String): List<WebSearchResult> {
+        val root = parseObject(body) ?: return emptyList()
+        val organic = root["organic_results"].arr()
+            ?.mapNotNull { it.obj()?.result("title", "link", "snippet", date = "date") }
+            .orEmpty()
+        val aiOverview = parseAiOverview(root["ai_overview"].obj())
+        return if (aiOverview != null) listOf(aiOverview) + organic else organic
+    }
+
+    private fun parseAiOverview(obj: JsonObject?): WebSearchResult? {
+        if (obj == null) return null
+        val parts = mutableListOf<String>()
+        fun collectBlocks(blocks: JsonArray?) {
+            blocks?.forEach { elem ->
+                val block = elem.obj() ?: return@forEach
+                (block["snippet"] as? JsonPrimitive)?.contentOrNull?.trim()
+                    ?.takeIf { it.isNotEmpty() }?.let { parts += it }
+                block["list"].arr()?.forEach { item ->
+                    val entry = item.obj() ?: return@forEach
+                    val title = (entry["title"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                    val snippet = (entry["snippet"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
+                    val line = listOf(title, snippet).filter { it.isNotEmpty() }.joinToString(" ")
+                    if (line.isNotEmpty()) parts += "- $line"
+                }
+            }
+        }
+        collectBlocks(obj["text_blocks"].arr())
+        val text = parts.joinToString("\n").trim()
+        if (text.isEmpty()) return null
+        val firstRef = obj["references"].arr()?.firstOrNull()?.obj()
+        val url = (firstRef?.get("link") as? JsonPrimitive)?.contentOrNull?.trim()
+            ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            ?: "https://www.google.com/search"
+        return WebSearchResult(title = "Google AI Overview", url = url, snippet = text.take(1_500))
+    }
 }
 
 /** Linkup (api.linkup.so): search built for agents, bearer key. */
