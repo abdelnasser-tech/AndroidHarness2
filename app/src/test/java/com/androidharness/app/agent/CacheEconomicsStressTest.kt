@@ -79,11 +79,13 @@ class CacheEconomicsStressTest {
             // protection keeps its interval, otherwise no override.
             val protectionInterval = when {
                 hit * 100.0 < CacheKeepalivePolicy.EVICTION_STOP_HIT_PERCENT &&
-                    repopulations == 0 ->
+                    repopulations == 0 -> minOf(
                     if (gap <= 20) CacheKeepalivePolicy.DENSE_FALLBACK_MINUTES
-                    else CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES
+                    else CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES,
+                    CacheKeepalivePolicy.evidenceCapMinutes(
+                        evidence, minute * 60_000L))
                 repopulations > 0 -> currentInterval
-                    .takeIf { it in 10..15 }
+                    .takeIf { it in 1..15 }
                     ?: CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES
                 else -> 0
             }

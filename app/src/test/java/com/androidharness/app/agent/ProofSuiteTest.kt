@@ -78,6 +78,8 @@ class ProofSuiteTest {
         // with proven survival at the spacing.
         val now = 420L * 60_000L
         assertEquals(0.25, CacheKeepalivePolicy.budgetFraction(
+            119, 15, 8, CacheKeepalivePolicy.Evidence(), now), 0.0)
+        assertEquals(0.40, CacheKeepalivePolicy.budgetFraction(
             120, 15, 8, CacheKeepalivePolicy.Evidence(), now), 0.0)
         assertEquals(0.40, CacheKeepalivePolicy.budgetFraction(
             121, 20, 8, CacheKeepalivePolicy.Evidence(), now), 0.0)

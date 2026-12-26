@@ -297,6 +297,23 @@ internal object RunLoopHelpers {
         if (timing != previousTiming) emit(AgentEvent.ThinkingProgress(timing))
     }
 
+    /** Exact identity fields only; strip/keySlot unknown tokens must not mask the verdict. */
+    fun stallIdentity(summary: String): String {
+        val fields = summary.split(';').mapNotNull {
+            val parts = it.trim().split('=', limit = 2)
+            if (parts.size == 2) parts[0] to parts[1] else null
+        }.toMap()
+        val identity = listOf("prefix", "history", "system", "tools", "model",
+            "wire", "endpoint", "params", "routingKey", "retention")
+            .mapNotNull { fields[it] }
+        return when {
+            identity.isEmpty() -> "unknown"
+            "changed" in identity -> "changed"
+            "unknown" in identity -> "unknown"
+            else -> "same"
+        }
+    }
+
     /**
      * Stall detail appended to the usage row's cache diagnostics after
      * a stall/network retry; null when no stall preceded the request.
@@ -308,7 +325,7 @@ internal object RunLoopHelpers {
     ): String? = stall?.let { stall ->
         "stallKind=${if (stall.kind == "first-token") "firstToken" else "midstream"}" +
             ";stallMs=${stall.silentMs};stallRetry=${stall.retryCount}" +
-            ";stallIdentity=${if ("changed" in stall.identitySummary) "changed" else if ("unknown" in stall.identitySummary) "unknown" else "same"}" +
+            ";stallIdentity=${stallIdentity(stall.identitySummary)}" +
             ";networkKind=${networkKind.name.lowercase()}"
     }
 

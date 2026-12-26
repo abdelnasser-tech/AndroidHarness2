@@ -95,6 +95,7 @@ internal object CacheKeepalivePolicy {
     const val DENSE_INTERVAL_MINUTES = 15
     const val DENSE_PHASE_MINUTES = 120
     const val DENSE_FALLBACK_MINUTES = 10
+    const val EVIDENCE_CAP_FLOOR_MINUTES = 5
     const val USER_SPARSE_MIN_MINUTES = 30
     const val PROTECT_MAX_PINGS = 8
     const val MAX_REPOPULATIONS_PER_IDLE = 1
@@ -465,12 +466,16 @@ internal object CacheKeepalivePolicy {
         val current = evidence.fresh(now)
         if (current.evictionCeilingMinutes <= 0) return PROBE_CAP_MINUTES
         // Strictly below the evicting gap, with margin: ceiling 23
-        // caps at 18, ceiling 20 at 15, ceiling 15 at the 10 floor.
+        // caps at 18, ceiling 20 at 15, ceiling 15 at 10, ceiling
+        // 6-10 at the 5m evidence floor. Below ceiling 6 the floor
+        // itself would re-probe the evicting gap, so cap at
+        // ceiling-1 (minimum 1m) instead of guaranteeing a miss.
         val belowCeiling = current.evictionCeilingMinutes - 5
         val provenCap = current.provenSurvivalMinutes.takeIf { it > 0 }
             ?: belowCeiling
-        return minOf(provenCap, belowCeiling, PROBE_CAP_MINUTES)
-            .coerceAtLeast(DENSE_FALLBACK_MINUTES)
+        val floor = minOf(EVIDENCE_CAP_FLOOR_MINUTES,
+            (current.evictionCeilingMinutes - 1).coerceAtLeast(1))
+        return maxOf(minOf(provenCap, belowCeiling, PROBE_CAP_MINUTES), floor)
     }
 
     /**
@@ -499,13 +504,14 @@ internal object CacheKeepalivePolicy {
         now: Long,
         protectionIntervalMinutes: Int = 0,
     ): Int {
-        if (protectionIntervalMinutes > 0) return protectionIntervalMinutes
+        if (protectionIntervalMinutes > 0) return minOf(
+            protectionIntervalMinutes, evidenceCapMinutes(evidence, now))
+            .coerceAtLeast(1)
         val configured = intervalMinutes(configuredIntervalMinutes)
         if (configured >= USER_SPARSE_MIN_MINUTES) return configured
         if (idleElapsedMinutes.coerceAtLeast(0) < DENSE_PHASE_MINUTES) {
             val cap = evidenceCapMinutes(evidence, now)
-            return minOf(DENSE_INTERVAL_MINUTES, cap)
-                .coerceAtLeast(DENSE_FALLBACK_MINUTES)
+            return minOf(DENSE_INTERVAL_MINUTES, cap).coerceAtLeast(1)
         }
         val current = evidence.fresh(now)
         val ladderIndex = (fullHitStreak.coerceAtLeast(0) - 8)
@@ -513,7 +519,7 @@ internal object CacheKeepalivePolicy {
         val ladder = PROBE_LADDER_MINUTES[ladderIndex]
         val proven = minOf(current.provenSurvivalMinutes, PROBE_CAP_MINUTES)
         return minOf(maxOf(ladder, proven), evidenceCapMinutes(current, now))
-            .coerceAtLeast(DENSE_FALLBACK_MINUTES)
+            .coerceAtLeast(1)
     }
 
     fun adaptiveIntervalMinutes(
@@ -880,9 +886,11 @@ internal fun keepaliveAfterPingDecision(
         baseline = totalCostUsdAfter
         ends = now + CacheKeepalivePolicy.PROTECTION_WINDOW_MS
         remaining = CacheKeepalivePolicy.PROTECT_MAX_PINGS
-        interval = if (idleGapMinutes <= 20) {
-            CacheKeepalivePolicy.DENSE_FALLBACK_MINUTES
-        } else CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES
+        interval = minOf(
+            if (idleGapMinutes <= 20) {
+                CacheKeepalivePolicy.DENSE_FALLBACK_MINUTES
+            } else CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES,
+            CacheKeepalivePolicy.evidenceCapMinutes(evidence, now))
         detail = if (evidence.evictionCeilingMinutes > 0 &&
             idleGapMinutes > provenSurvivalMinutesBefore) {
             "retention probe evicted at ${idleGapMinutes}m idle, ping repopulated it; " +
@@ -1767,6 +1775,10 @@ internal fun keepalivePrefixMismatch(
         }
     }
 }
+
+/** Restart ping requires exact captured options; stored bytes alone cannot restore custom reasoning maps. */
+internal fun keepaliveRestartOptionsExact(record: KeepaliveRecord): Boolean =
+    record.exactOptions
 
 /**
  * Whether stored exact bytes may replay for [record] after process
@@ -3573,12 +3585,18 @@ class CacheKeepaliveManager(
         } else {
             val catalogs = container.providers.catalogs.first()
             val identity = current.type.name + "|" + current.baseUrl + "|" + current.model
-            // Exact captured bytes first, bound by content and
-            // routing, not generation, app version, or exactOptions:
-            // those gates used to run before the store was read and
-            // discarded a persisted prefix across restart/update
-            // even with system, tools, and routing unchanged.
-            // exactOptions only bounds reconstruction below.
+            // Custom reasoning maps are not persisted, so stored
+            // bytes cannot restore exact generation options after
+            // restart. Stop rather than ping with divergent params,
+            // regardless of stored prefix bytes.
+            if (!keepaliveRestartOptionsExact(record)) {
+                return stop(
+                    "exact prefix unavailable after process restart " +
+                        "(custom reasoning options not persisted)",
+                    sessionId, record.generation)
+            }
+            // Exact captured bytes bound by content and routing,
+            // not generation or app version.
             val stored = prefixStore.loadForReplay(sessionId)
                 ?.takeIf {
                     keepaliveStoredPrefixAcceptable(
@@ -3734,11 +3752,9 @@ class CacheKeepaliveManager(
             record.keyHash,
         ) ?: return stopOrRetry("recorded provider key unavailable or changed", sessionId, record.generation)
         // Exact model + api + baseUrl registry entry, maxed with the
-        // captured strip in cacheKeepaliveOptions. An entry past its
-        // TTL reads as 0 here; the ping still sends the captured strip,
-        // a fresh 400 re-learns the drop through the bounded fallback
-        // (the 400 itself bills nothing), and the next main turn
-        // re-probes the full field set.
+        // captured strip in cacheKeepaliveOptions. Keepalive never
+        // consumes the strip re-probe: an expired entry keeps the
+        // ping stripped and stays for the next main-class turn.
         val registryStrip = maxOf(
             PromptCachePolicy.downgradeLevel(
                 current.model,
@@ -3746,6 +3762,8 @@ class CacheKeepaliveManager(
                     "responses"
                 } else "chat",
                 current.baseUrl,
+                System.currentTimeMillis(),
+                allowReprobe = false,
             ),
             // Strip a previous ping of this chat proved, persisted
             // on the record; the in-memory side-context path would
@@ -4091,10 +4109,13 @@ class CacheKeepaliveManager(
         val protectInterval = when {
             measured && hit < CacheKeepalivePolicy.EVICTION_STOP_HIT_PERCENT &&
                 record.repopulations == 0 ->
-                if (idleGapMinutes <= 20) CacheKeepalivePolicy.DENSE_FALLBACK_MINUTES
-                else CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES
+                minOf(
+                    if (idleGapMinutes <= 20) {
+                        CacheKeepalivePolicy.DENSE_FALLBACK_MINUTES
+                    } else CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES,
+                    CacheKeepalivePolicy.evidenceCapMinutes(evidence, pingFinishedAt))
             record.repopulations > 0 -> record.currentIntervalMinutes
-                .takeIf { it in 10..15 } ?: CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES
+                .takeIf { it in 1..15 } ?: CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES
             else -> 0
         }
         val nextInterval = CacheKeepalivePolicy.nextIntervalMinutes(

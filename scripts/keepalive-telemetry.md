@@ -4,7 +4,7 @@ Keepalive now runs three phases. **Dense**: auto schedules (stored
 interval 25m or less, or invalid) ping every 15m while idle elapsed
 is under 120m. **Ladder**: past 120m the interval probes
 20/25/30/45/60/90/120m by full-hit streak, capped by retention
-evidence (10m floor when evidence shows an eviction ceiling with
+evidence (5m evidence floor (ceiling-1 below a 6m ceiling) when evidence shows an eviction ceiling with
 no proven survival). A user interval of 30m or more is a sparse
 opt-out kept exact in either phase — `intervalMin` is the
 authoritative spacing, `phase` only names the regime. **Protect**:
@@ -15,7 +15,7 @@ gap was 20m or less, else 15m), with the sunk repopulation cost
 excluded from forward spend. A second eviction, or exhausting the
 protection pings/window, stops until the next main turn. Spend is
 capped by tranche — `capFraction` of the cold-miss extra is 0.25
-through 120m idle, 0.40 through 240m, 0.50 after, 0.60 only for
+under 120m idle; 0.40 from exactly 120m, 0.40 through 240m, 0.50 after, 0.60 only for
 the proven overnight tranche — inside a 30h idle-period wall and
 the rolling global cap. Output stays 16 tokens, thinking off.
 

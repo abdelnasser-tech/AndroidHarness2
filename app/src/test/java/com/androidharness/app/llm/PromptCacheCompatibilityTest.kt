@@ -771,8 +771,14 @@ class PromptCacheCompatibilityTest {
             assertEquals(0, PromptCachePolicy.downgradeLevel(model, "responses", "https://api.meta.ai/v1", nowMs = now + 1))
             // Equivalent endpoint spelling hits the same entry.
             assertEquals(2, PromptCachePolicy.downgradeLevel(model, "chat", "HTTPS://API.META.AI:443/v1/", nowMs = now + 1))
-            // After the TTL the entry is gone, so the next request re-probes.
+            // Keepalive/diagnostic reads pin allowReprobe=false:
+            // expired entry stays and reads stripped, twice.
             val afterTtl = now + PromptCachePolicy.DOWNGRADE_TTL_MS
+            assertEquals(2, PromptCachePolicy.downgradeLevel(model, "chat",
+                "https://api.meta.ai/v1", afterTtl, allowReprobe = false))
+            assertEquals(2, PromptCachePolicy.downgradeLevel(model, "chat",
+                "https://api.meta.ai/v1", afterTtl + 1, allowReprobe = false))
+            // After the TTL the first allowing read re-probes.
             assertEquals(0, PromptCachePolicy.downgradeLevel(model, "chat", "https://api.meta.ai/v1", nowMs = afterTtl))
             assertEquals(0, PromptCachePolicy.downgradeLevel(model, "chat", "https://api.meta.ai/v1", nowMs = afterTtl + 1))
         } finally {

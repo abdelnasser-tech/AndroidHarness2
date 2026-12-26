@@ -1625,8 +1625,9 @@ class CacheKeepaliveTest {
             45, 10.0, now)
         assertEquals(45, tighter.evictionCeilingMinutes)
         assertEquals(30, CacheKeepalivePolicy.evidenceCapMinutes(tighter, now))
-        // Cap is strictly below the ceiling with margin:
-        // maxOf(10, min(proven if >0 else ceiling-5, ceiling-5, 120)).
+        // Cap strictly below ceiling; 5m evidence floor, below
+        // ceiling 6 cap is ceiling-1 so spacing never re-probes
+        // a gap already observed to evict.
         fun cap(proven: Int, ceiling: Int) = CacheKeepalivePolicy.evidenceCapMinutes(
             CacheKeepalivePolicy.Evidence(
                 provenSurvivalMinutes = proven,
@@ -1634,7 +1635,27 @@ class CacheKeepaliveTest {
         assertEquals(18, cap(0, 23))
         assertEquals(15, cap(0, 20))
         assertEquals(10, cap(0, 15))
-        assertEquals(10, cap(0, 12))
+        assertEquals(7, cap(0, 12))
+        assertEquals(5, cap(0, 10))
+        assertEquals(5, cap(0, 9))
+        assertEquals(5, cap(0, 6))
+        assertEquals(4, cap(0, 5))
+        assertEquals(1, cap(0, 2))
+        assertEquals(5, cap(3, 8))
+        assertEquals(8, cap(8, 30))
+        for (ceiling in 2..200) for (proven in listOf(0, 1, 4, 5, 9, 30, 120, 200)) {
+            assertTrue(cap(proven, ceiling) < ceiling)
+            if (ceiling >= 6) assertTrue(cap(proven, ceiling) >= 5)
+        }
+        assertEquals(5, CacheKeepalivePolicy.nextIntervalMinutes(
+            25, idleElapsedMinutes = 0, fullHitStreak = 0,
+            evidence = CacheKeepalivePolicy.Evidence(
+                evictionCeilingMinutes = 10, updatedAt = now), now = now))
+        assertEquals(5, CacheKeepalivePolicy.nextIntervalMinutes(
+            25, idleElapsedMinutes = 120, fullHitStreak = 8,
+            evidence = CacheKeepalivePolicy.Evidence(
+                evictionCeilingMinutes = 10, updatedAt = now), now = now,
+            protectionIntervalMinutes = 10))
         assertEquals(20, cap(20, 25))
         assertEquals(20, cap(22, 25))
         assertEquals(45, cap(45, 60))
@@ -2298,6 +2319,11 @@ class CacheKeepaliveTest {
             val persistedIds = messages.map { it.id } + "m100"
             assertTrue(keepaliveStoredPrefixAcceptable(
                 record, loaded, identity, persistedIds))
+            // Stored bytes do not restore custom reasoning options:
+            // restart ping stops when exactOptions is false.
+            assertFalse(keepaliveRestartOptionsExact(record))
+            assertTrue(keepaliveRestartOptionsExact(
+                record.copy(exactOptions = true)))
             // Legacy file without routing fields: hashes plus id
             // head still prove it.
             assertTrue(keepaliveStoredPrefixAcceptable(
@@ -2358,13 +2384,13 @@ class CacheKeepaliveTest {
             assertFalse(keepaliveShouldRearmExactUnavailableAfterUpdate(
                 stopped.copy(detail = "new user turn arrived"),
                 appVersionChanged = true))
-            // Wiring: ping reads stored bytes before the
-            // exactOptions reconstruction gate, and recovery
-            // re-arms the stopped-after-update case.
+            // Wiring: exactOptions gate runs before stored-byte
+            // replay, and recovery re-arms stopped-after-update.
             val keepalive = java.io.File(
                 "src/main/java/com/androidharness/app/agent/CacheKeepalive.kt").readText()
-            assertTrue(keepalive.indexOf("loadForReplay(sessionId)") in
-                0 until keepalive.indexOf("!record.exactOptions"))
+            assertTrue(keepalive.indexOf("keepaliveRestartOptionsExact(record)") in
+                0 until keepalive.indexOf("loadForReplay(sessionId)"))
+            assertTrue(keepalive.contains("allowReprobe = false"))
             assertTrue(keepalive.contains(
                 "keepaliveShouldRearmExactUnavailableAfterUpdate("))
             assertTrue(keepalive.contains("keepaliveStopKeepsStoredPrefix(reason)"))
@@ -2635,7 +2661,7 @@ class CacheKeepaliveTest {
         assertEquals(0.40, CacheKeepalivePolicy.EARLY_BUDGET_FRACTION, 0.0)
         assertEquals(0.50, CacheKeepalivePolicy.BASE_BUDGET_FRACTION, 0.0)
         assertEquals(0.60, CacheKeepalivePolicy.OVERNIGHT_BUDGET_FRACTION, 0.0)
-        // Tranche boundaries: idle <=120 dense, <=240 early, else base.
+        // Tranche boundaries: idle <120 dense, 120..240 early, else base.
         assertEquals(0.25, CacheKeepalivePolicy.budgetFraction(0, 15, 0), 0.0)
         assertEquals(0.25, CacheKeepalivePolicy.budgetFraction(119, 15, 8), 0.0)
         assertEquals(0.40, CacheKeepalivePolicy.budgetFraction(120, 15, 8), 0.0)
@@ -2655,6 +2681,8 @@ class CacheKeepaliveTest {
                 provenSurvivalMinutes = 44, updatedAt = now), now), 0.0)
         // Budgets at the decision point follow the same fractions.
         assertEquals(economics.coldMissExtraUsd * 0.25,
+            CacheKeepalivePolicy.maxTotalCostUsd(economics, 119, 15, 8), 1e-12)
+        assertEquals(economics.coldMissExtraUsd * 0.40,
             CacheKeepalivePolicy.maxTotalCostUsd(economics, 120, 15, 8), 1e-12)
         assertEquals(economics.coldMissExtraUsd * 0.40,
             CacheKeepalivePolicy.maxTotalCostUsd(economics, 121, 20, 8), 1e-12)

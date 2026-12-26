@@ -353,15 +353,16 @@ internal object PromptCachePolicy {
      * caller set cacheStrip: reporting a strip there would invent a
      * routing change on a wire that never carried the fields.
      */
-    fun effectiveCacheStrip(config: ProviderConfig, options: RequestOptions): Int {
+    fun effectiveCacheStrip(config: ProviderConfig, options: RequestOptions,
+        allowReprobe: Boolean = false): Int {
         val api = if (config.type == ProviderType.OPENAI_RESPONSES) "responses" else "chat"
         return when {
             supportsMetaCacheFields(config.type, config.baseUrl) -> maxOf(
-                options.cacheStrip, downgradeLevelForClass(config.model, api, config.baseUrl, routingClass(options)),
+                options.cacheStrip, downgradeLevelForClass(config.model, api, config.baseUrl, routingClass(options), allowReprobe),
             ).coerceIn(0, 3)
             (config.type == ProviderType.OPENAI_COMPAT ||
                 config.type == ProviderType.OPENAI_RESPONSES) && isOpenAi(config.baseUrl) -> maxOf(
-                options.cacheStrip, downgradeLevelForClass(config.model, api, config.baseUrl, routingClass(options)),
+                options.cacheStrip, downgradeLevelForClass(config.model, api, config.baseUrl, routingClass(options), allowReprobe),
             ).coerceIn(0, 2)
             (config.type == ProviderType.OPENAI_COMPAT ||
                 config.type == ProviderType.OPENAI_RESPONSES) && isOpenRouter(config.baseUrl) ->
@@ -399,8 +400,9 @@ internal object PromptCachePolicy {
      * never sends does not move the hash.
      */
     /** True when the effective wire request actually carries a cache-lifetime field. */
-    fun retentionSent(config: ProviderConfig, options: RequestOptions): Boolean =
-        effectiveCacheStrip(config, options) < 1 && wantsRetention(options) &&
+    fun retentionSent(config: ProviderConfig, options: RequestOptions,
+        allowReprobe: Boolean = false): Boolean =
+        effectiveCacheStrip(config, options, allowReprobe) < 1 && wantsRetention(options) &&
             (supportsMetaCacheFields(config.type, config.baseUrl) ||
                 sendsOpenAiCacheLifetime(config.type, config.baseUrl, config.model, options.copy(cacheStrip = 0)))
 
@@ -457,10 +459,11 @@ internal object PromptCachePolicy {
      * that reminted the install secret changed the wire while identity
      * read all-same. Hash only; the identifier itself never persists.
      */
-    fun safetyHash(config: ProviderConfig, options: RequestOptions): String {
+    fun safetyHash(config: ProviderConfig, options: RequestOptions,
+        allowReprobe: Boolean = false): String {
         val sent = when {
             supportsMetaCacheFields(config.type, config.baseUrl) ->
-                effectiveCacheStrip(config, options) < 2
+                effectiveCacheStrip(config, options, allowReprobe) < 2
             config.type == ProviderType.ANTHROPIC ->
                 sendsSafetyUserId(config.baseUrl) && options.cacheStrip < 2
             else -> false
@@ -789,8 +792,9 @@ internal object PromptCachePolicy {
         options: RequestOptions,
         systemPrompt: String,
         tools: List<ToolSchema> = emptyList(),
+        allowReprobe: Boolean = false,
     ): CacheDiagnostics.RequestHashes {
-        val strip = effectiveCacheStrip(config, options)
+        val strip = effectiveCacheStrip(config, options, allowReprobe)
         val meta = supportsMetaCacheFields(config.type, config.baseUrl)
         val openAi = (config.type == ProviderType.OPENAI_COMPAT ||
             config.type == ProviderType.OPENAI_RESPONSES) && isOpenAi(config.baseUrl)
@@ -989,9 +993,11 @@ internal object PromptCachePolicy {
         downgradeLevel(model, api, baseUrl, System.currentTimeMillis())
 
     /** Reprobe after TTL only on main-class requests; aux keeps strip. */
-    fun downgradeLevelForClass(model: String, api: String, baseUrl: String, routingClass: String): Int =
+    fun downgradeLevelForClass(model: String, api: String, baseUrl: String, routingClass: String,
+        allowReprobe: Boolean = true): Int =
         downgradeLevel(model, api, baseUrl, System.currentTimeMillis(),
-            allowReprobe = routingClass.trim().lowercase() in setOf("main", "code", "chat"))
+            allowReprobe = allowReprobe &&
+                routingClass.trim().lowercase() in setOf("main", "code", "chat"))
 
     internal fun downgradeLevel(model: String, api: String, baseUrl: String, nowMs: Long,
         allowReprobe: Boolean = true): Int {
@@ -1230,7 +1236,9 @@ internal class CacheFieldFallbackProvider(private val delegate: LlmProvider) : L
         val initialStrip = maxOf(
             options.cacheStrip,
             PromptCachePolicy.downgradeLevelForClass(config.model, api, config.baseUrl,
-                PromptCachePolicy.routingClass(options)),
+                PromptCachePolicy.routingClass(options),
+                allowReprobe = options.cacheClass.trim().lowercase() in
+                    setOf("main", "code", "chat")),
         ).coerceIn(0, maxStrip)
         // Whether the first attempt carries a strippable lifetime field;
         // the OpenAI generic-400 step exists only in that case.

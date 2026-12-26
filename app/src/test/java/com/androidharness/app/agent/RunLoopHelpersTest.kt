@@ -409,19 +409,19 @@ class RunLoopHelpersTest {
             "stallKind=firstToken;stallMs=45000;stallRetry=2;" +
                 "stallIdentity=same;networkKind=none",
             RunLoopHelpers.stallDiagnosticDetail(
-                StallRetryInfo("first-token", 45_000, 2, "identity same"),
+                StallRetryInfo("first-token", 45_000, 2, "prefix=same;history=same;system=same;tools=same;model=same;wire=same;endpoint=same;params=same;routingKey=same;retention=same;keySlot=unknown;strip=unknown"),
                 NetworkFailureKind.NONE))
         assertEquals(
             "stallKind=midstream;stallMs=9000;stallRetry=1;" +
                 "stallIdentity=changed;networkKind=tcp_connect",
             RunLoopHelpers.stallDiagnosticDetail(
-                StallRetryInfo("midstream", 9_000, 1, "prefix changed"),
+                StallRetryInfo("midstream", 9_000, 1, "prefix=same;wire=changed;strip=unknown"),
                 NetworkFailureKind.TCP_CONNECT))
         assertEquals(
             "stallKind=midstream;stallMs=1000;stallRetry=3;" +
                 "stallIdentity=unknown;networkKind=dns",
             RunLoopHelpers.stallDiagnosticDetail(
-                StallRetryInfo("other", 1_000, 3, "identity unknown"),
+                StallRetryInfo("other", 1_000, 3, "prefix=same;history=unknown;strip=same"),
                 NetworkFailureKind.DNS))
     }
 
