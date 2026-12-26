@@ -83,7 +83,7 @@ class SubagentRunnerExtractionTest {
             assertTrue(literal, runner.contains(literal))
         }
         // Unknown and workspace-unavailable tools refuse identically.
-        assertEquals(2, Regex("is not available to subagents\\.").findAll(runner).count())
+        assertEquals(1, Regex("is not available to subagents\\.").findAll(runner).count())
         // Thinking is the parent's level, read for stall windows only —
         // never overridden for the subagent.
         assertTrue(runner.contains("requestOptions.thinking != ThinkingLevel.OFF"))

@@ -370,6 +370,17 @@ class FinalGuardsEventSequenceTest {
     }
 
     @Test
+    fun hiddenReasoningOnlyGetsAnswerNudge() {
+        val h = harness(listOf(
+            listOf(StreamEvent.Usage(100, 10, reasoningTokens = 5), StreamEvent.Done("stop")),
+            textRound("Here is the answer."),
+        ))
+        val events = runTurn(h, "Answer the question")
+        assertEquals("Here is the answer.", committed(events).single().text)
+        assertEquals(2, significant(events).count { it == "RequestStarted" })
+    }
+
+    @Test
     fun steeringAtTerminalKeepsTurnGoing() {
         val h = harness(listOf(
             textRound("First answer."),

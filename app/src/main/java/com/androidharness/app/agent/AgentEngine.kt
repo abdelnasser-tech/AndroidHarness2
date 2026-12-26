@@ -1055,7 +1055,7 @@ class AgentEngine(
             // Returns true when the round must continue to a reprompt.
             suspend fun finalGuardsAndCommit(): Boolean {
                 nudge = nudgeFor(failure != null, text, thinking, calls.isEmpty(), conversation.isChat, scopedSearch?.budget(),
-                    alwaysImages, firstChatAnswer, answerNudges, researchNudges, imageNudges)
+                    alwaysImages, firstChatAnswer, answerNudges, researchNudges, imageNudges, reasoningTokens)
                 todoItems = todoStore?.takeIf { it.owner.value == sessionId }?.todos?.value.orEmpty()
                 userRequest = working.lastOrNull { it.role == Role.USER }?.text.orEmpty()
                 hadPriorSubstantiveReport = priorSubstantiveReport
@@ -1861,10 +1861,11 @@ class AgentEngine(
         answerNudges: Int,
         researchNudges: Int,
         imageNudges: Int,
+        reasoningTokens: Int? = null,
     ): Nudge {
         if (failed || !noCalls) return Nudge.NONE
         // Reasoning with no answer and no calls: ask once for the actual answer.
-        if (text.isBlank()) return if (thinking.isNotBlank() && answerNudges < MAX_ANSWER_NUDGES) Nudge.ANSWER else Nudge.NONE
+        if (text.isBlank()) return if ((thinking.isNotBlank() || (reasoningTokens ?: 0) > 0) && answerNudges < MAX_ANSWER_NUDGES) Nudge.ANSWER else Nudge.NONE
         // Research levels require real page reads, not just search snippets.
         // Ask again with the shortfall named instead of committing an answer
         // that never opened a source.

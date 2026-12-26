@@ -375,7 +375,7 @@ internal object SubagentRunner {
             if (text.isBlank() && calls.isEmpty()) {
                 // One continuation nudge mirrors the main loop: reasoning models
                 // sometimes stop after thinking without emitting their answer.
-                if (subThinking.isNotBlank() && !nudged) {
+                if (failure == null && (subThinking.isNotBlank() || (subReasoningTokens ?: 0) > 0) && !nudged) {
                     nudged = true
                     history += ChatMessage(role = Role.USER, text = host.answerNudge)
                     continue
@@ -384,7 +384,7 @@ internal object SubagentRunner {
                 // stream zero answer tokens. say so instead of "no output".
                 val detail = when {
                     failure != null -> failure!!
-                    subThinking.isNotBlank() ->
+                    subThinking.isNotBlank() || (subReasoningTokens ?: 0) > 0 ->
                         "reasoning streamed but no answer was produced (token budget exhausted by thinking)"
                     else -> "no output"
                 }
@@ -394,6 +394,15 @@ internal object SubagentRunner {
                 )
             }
 
+            // Self-correct guessed names against the frozen attached set
+            // only; never widen subagent access or mutate frozen schemas.
+            val frozenNames = frozenSubTools.map { it.name }.toSet()
+            for (i in calls.indices) {
+                if (registry.get(calls[i].name) == null) {
+                    com.androidharness.app.tools.ToolNameAliases.resolve(calls[i].name, frozenNames)
+                        ?.let { calls[i] = calls[i].copy(name = it) }
+                }
+            }
             val assistant = ChatMessage(
                 role = Role.ASSISTANT, text = text.toString(), toolCalls = calls.toList(), thinking = subThinking.toString(),
                 thinkingMs = subThinkingTiming.durationMs(ThinkingTiming.now()),
@@ -434,7 +443,14 @@ internal object SubagentRunner {
                 step(describeToolCall(call))
                 val tool = registry.get(call.name)
                 val refusal = when {
-                    tool == null -> "${call.name} is not available to subagents."
+                    tool == null -> com.androidharness.app.tools.ToolNameAliases.unknownMessage(
+                        call.name,
+                        frozenSubTools.map { it.name }.filter { name ->
+                            registry.get(name)?.let { candidate ->
+                                WorkspaceToolRouting.available(candidate, ctx) &&
+                                    SubagentPrefix.refusal(name, candidate.isReadOnly, actionTools, caveman.storageAccessCards) == null
+                            } == true
+                        }.toSet())
                     !WorkspaceToolRouting.available(tool, ctx) ->
                         "${call.name} is not available to subagents."
                     else -> SubagentPrefix.refusal(

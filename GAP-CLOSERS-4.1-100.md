@@ -1,6 +1,6 @@
 # Gap closers 4.1-100, deferred report
 
-Status in 4.1-105 (versionCode 145): the 4.1-101 verifier false recheck
+Status in 4.1-106 (versionCode 146): the 4.1-101 verifier false recheck
 fix and every other implemented item below are carried forward; the
 4.1-102 max-cache keepalive HTTP 400 fix, the 4.1-103 notification
 9101 Option B static-segment change, and the 4.1-104 keepalive cadence

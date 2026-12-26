@@ -53,7 +53,7 @@ object ToolNameAliases {
 
     /** Lowercase, separators to underscores, provider namespace stripped. */
     fun normalize(name: String): String = name.trim().lowercase()
-        .substringAfterLast('.')
+        .substringAfterLast('.').substringAfterLast(':')
         .replace(Regex("[\\s\\-]+"), "_")
         .replace(Regex("_+"), "_")
         .trim('_')
@@ -97,24 +97,28 @@ object ToolNameAliases {
      * Model-facing unknown-tool error: names the exact tool to call
      * instead of a bare refusal the model can only guess past.
      */
-    fun unknownMessage(name: String, available: Set<String>): String {
+    fun unknownMessage(name: String, available: Set<String>, loadableDeferred: Set<String> = emptySet()): String {
         val target = target(name)
-        if (target != null && target !in available) {
+        if (target != null && target !in available && target !in loadableDeferred) {
             return "Unknown tool: $name. That is $target, which is not available in this " +
                 "session (mode, personalization/history settings, or agent restrictions). " +
                 "Do not retry it under another name; check env_status or tell the user."
         }
-        val near = suggestions(name, available)
+        val pkg = normalize(name)
+        val inPackage = (available + loadableDeferred).filter { it.startsWith(pkg + "_") }.sorted()
+        if (inPackage.isNotEmpty() && pkg !in available) {
+            return "Unknown tool: $name. That is a package/group name, not a tool. " +
+                "Call one exact tool instead: ${inPackage.take(5).joinToString(", ")}."
+        }
+        val near = suggestions(name, available + loadableDeferred)
         if (near.isEmpty()) {
             return "Unknown tool: $name. Use a tool from the attached list or the deferred " +
                 "index, loading deferred tools with tool_search first."
         }
         return "Unknown tool: $name. Did you mean ${near.joinToString(", ")}? " +
-            "Call ${near.first()} by that exact name" +
-            if (near.first() in setOf("search_chats", "recent_chats", "read_chat_snippet"))
-                " (conversation recall is available in Chat and Code; load it with " +
-                    "tool_search query \"select:${near.first()}\" first if it is deferred)."
-            else "."
+            if (near.first() in loadableDeferred && near.first() !in available)
+                "Load it first with tool_search query \"select:${near.first()}\", then call ${near.first()} by that exact name."
+            else "Call ${near.first()} by that exact name."
     }
 
     private fun stems(name: String): List<String> =

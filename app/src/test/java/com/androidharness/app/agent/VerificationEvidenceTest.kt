@@ -20,6 +20,13 @@ class VerificationEvidenceTest {
         assertEquals(CheckStatus.UNKNOWN, VerificationEvidence.collect(exchange("pytest tests", "All passed")).single().status)
         assertTrue(VerificationEvidence.collect(listOf(ChatMessage(Role.ASSISTANT, "All tests passed"))).isEmpty())
     }
+    @Test fun `checks carry short evidence ids`() {
+        val first = VerificationEvidence.collect(exchange("npm test", id = "run-1")).single()
+        val second = VerificationEvidence.collect(exchange("npm test", id = "run-2")).single()
+        assertTrue(first.evidenceId!!.startsWith("ev-"))
+        assertEquals(13, first.evidenceId!!.length)
+        assertTrue(first.evidenceId != second.evidenceId)
+    }
     @Test fun `rejects echo pipelines and fake test commands`() {
         for (command in listOf("echo npm test", "npm test | cat", "npm install", "git status")) {
             assertTrue(command, VerificationEvidence.collect(exchange(command)).isEmpty())

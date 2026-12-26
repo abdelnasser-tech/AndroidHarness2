@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.1-106 (versionCode 146)
+
+- Operit borrowings, zero cache penalty: hidden-reasoning-only rounds (reasoningTokens with no visible thinking) now get the same single bounded answer nudge in main and subagent loops; failure rounds never nudge. No system prompt, tool schema, description, or order bytes changed.
+- Self-correcting tool errors: colon/package-name guesses suggest exact frozen tools, loadable deferred hits carry the tool_search select instruction, subagent/side-question suggestions stay inside their allowed frozen universe, and local-model unknown tools pass through to the structured unknown-tool result instead of killing the turn.
+- Verification evidence IDs: each recorded check carries a short content-derived ev- citation shown in the verification card and PR body; IDs are not rendered into cached prefix text.
+- Device proof owed on S25 Ultra; CI green is not device proof. Keep 9101 unsnoozed.
+
 ## 4.1-105 (versionCode 145)
 
 - Cache-strip evidence is now named and param-anchored: a rejection only counts as strip evidence when the structured error param (normalized, body./request. prefixes and prompt_cache_options.*/metadata.* collapsed) or an explicit unknown/unsupported/invalid-parameter phrase names a cache field actually sent on that wire at the current strip level (Meta retention=1, key/safety=2, reasoning.summary=3; OpenAI retention/options=1, key/user=2; OpenRouter key/user/session_id=2; Anthropic metadata/user_id=2 only where the safety user id is sent). Bare mentions of a field name in an error message no longer strip cache fields. Keepalive ping retry: an unknown named param outside the known cache/temperature set stops as unknownParam instead of guessing; Anthropic max strip is 2 only when the safety user id is actually sent; remembered ping shapes are keyed keepaliveShape2 with api chat/responses/messages/gemini, and downgrade recording stays chat/responses-only.

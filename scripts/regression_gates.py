@@ -207,6 +207,16 @@ GATES = {
          (P + "llm.PromptCacheCompatibilityTest",
           "named cache field rejection strips exactly that field level")],
     ),
+    "operit-borrowings": (
+        [P + "agent.FinalGuardsEventSequenceTest",
+         P + "tools.ToolNameAliasesTest",
+         P + "agent.VerificationEvidenceTest",
+         P + "local.LocalChatCodecTest"],
+        [(P + "agent.FinalGuardsEventSequenceTest", "hiddenReasoningOnlyGetsAnswerNudge"),
+         (P + "tools.ToolNameAliasesTest", "colonPackageAndLoadableSuggestionsAreExact"),
+         (P + "agent.VerificationEvidenceTest", "checks carry short evidence ids"),
+         (P + "local.LocalChatCodecTest", "unknown tools pass through for self correction")],
+    ),
 }
 
 

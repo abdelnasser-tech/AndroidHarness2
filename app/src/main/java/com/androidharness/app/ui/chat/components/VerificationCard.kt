@@ -108,7 +108,7 @@ internal fun VerificationCard(checks: List<VerificationCheck>) {
                 )
                 checks.forEach { check ->
                     CodePanel(
-                        check.command,
+                        check.command + (check.evidenceId?.let { "  [$it]" } ?: ""),
                         label = label(check.status),
                         prompt = "$",
                         tone = if (check.status == CheckStatus.FAILED ||

@@ -253,7 +253,7 @@ internal object SideQuestionRunner {
             return DeterministicToolFailureLoop.blockedResult(call.name, previous)
         }
         val scoped = context.registry.get(call.name) ?: return withRecoveryHint(ToolResult(false,
-            com.androidharness.app.tools.ToolNameAliases.unknownMessage(call.name, context.registry.names())))
+            com.androidharness.app.tools.ToolNameAliases.unknownMessage(call.name, context.registry.names().filter { context.registry.get(it)?.let(allows) == true }.toSet())))
         if (!allows(scoped)) return ToolResult(false, refusal(call.name))
         // Chat research tools count against the main turn's source budget; side reads use the unscoped ones.
         val tool = if (call.name == "web_search" || call.name == "web_fetch") host.registry.get(call.name) ?: scoped else scoped

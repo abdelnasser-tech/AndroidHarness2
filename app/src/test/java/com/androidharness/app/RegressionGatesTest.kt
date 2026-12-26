@@ -18,7 +18,7 @@ class RegressionGatesTest {
             "verifier-false-recheck", "keyboard-ime", "cache-freeze",
             "structured-errors-anti-thrash",
             "max-cache-compaction-keepalive", "keepalive-400", "locale-resources",
-            "ffmpeg-preflight")) {
+            "ffmpeg-preflight", "operit-borrowings")) {
             assertTrue(gate, script.contains("\"$gate\""))
         }
         // Zero-executed named class fails, and so does deleting the one
@@ -83,7 +83,10 @@ class RegressionGatesTest {
             "peek pin reads without writing and empty pin is valid",
             "no retention stays dense and never earns overnight budget",
             "named cache field rejection strips exactly that field level",
-            "video note demands ffmpeg preflight and no unseen content claims")) {
+            "video note demands ffmpeg preflight and no unseen content claims",
+            "hiddenReasoningOnlyGetsAnswerNudge",
+            "colonPackageAndLoadableSuggestionsAreExact",
+            "checks carry short evidence ids")) {
             assertTrue(method, script.contains(method))
         }
         for (workflow in listOf(".github/workflows/androidharness2-build.yml",

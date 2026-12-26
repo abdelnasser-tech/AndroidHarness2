@@ -163,7 +163,9 @@ internal fun buildPullRequestBody(summary: String?, branch: PullRequestBranch, c
                 CheckStatus.UNKNOWN -> "result unconfirmed"
                 CheckStatus.STALE -> "passed before later edits; needs a recheck"
                 CheckStatus.NOT_RUN -> "not run after a tool failure; needs a check"
-            }).append('\n')
+            })
+            check.evidenceId?.let { append(" [").append(it).append("]") }
+            append('\n')
         }
     }
 }.trimEnd()

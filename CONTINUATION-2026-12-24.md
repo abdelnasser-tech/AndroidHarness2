@@ -139,3 +139,8 @@ Latest: 4.1-96 merged c793163a, summary merged 1710f5a1, PR#30 4.1-97 CI running
 - Shell per-stage verification + silent masked trivial-final note + diff/test/pidof informational attribution; ffmpeg/ffprobe missing preflight/pkg_install guidance, never claim video analyzed without frames, no native extractor claimed. Shell description unchanged.
 - Notification ShadeVisibility read-only, never suggest re-snoozing 9101, Option A since 104 not device-proven. Attach label Photo in all locales.
 - Device proof owed after installing 105 on S25 Ultra; CI green is not device proof.
+
+
+## 4.1-106 update (2026-12-25)
+
+Operit zero-cache-penalty borrowings only: hidden-reasoning pure-thinking guard, self-correcting tool errors inside tool results, verification evidence IDs. No XML tools, no mid-chat schema injection, no system prompt/tool schema/description/order changes. Cache maximization remains top priority. Device proof owed; keep 9101 unsnoozed.

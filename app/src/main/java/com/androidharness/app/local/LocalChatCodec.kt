@@ -62,10 +62,11 @@ internal object LocalChatCodec {
         val calls = if (ended) result["calls"]?.jsonArray.orEmpty().map { item ->
             val call = item.jsonObject
             val name = call.getValue("name").jsonPrimitive.content
-            require(tools.any { it.name == name }) { "Local model requested an unknown tool: $name" }
             val arguments = call.getValue("arguments").jsonObject
-            val schema = tools.first { it.name == name }.parametersJson
-            schema["required"]?.jsonArray.orEmpty().forEach {
+            // Unknown/guessed names pass through to the main loop's
+            // self-correcting unknown-tool result; execution stays gated.
+            val schema = tools.firstOrNull { it.name == name }?.parametersJson
+            schema?.get("required")?.jsonArray.orEmpty().forEach {
                 require(arguments.containsKey(it.jsonPrimitive.content)) { "Local tool call is missing ${it.jsonPrimitive.content}." }
             }
             ToolCallData(call["id"]?.jsonPrimitive?.content?.takeIf(String::isNotBlank) ?: "local-${UUID.randomUUID()}", name, arguments.toString())

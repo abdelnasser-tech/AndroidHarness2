@@ -65,8 +65,9 @@ class LocalChatCodecTest {
         assertEquals("length", (truncated.last() as StreamEvent.Done).finishReason)
     }
 
-    @Test fun `unknown tools and missing arguments cannot reach execution`() {
-        assertThrows(IllegalArgumentException::class.java) { LocalChatCodec.finish(result(true, "not_registered"), listOf(tool)) }
+    @Test fun `unknown tools pass through for self correction and missing arguments cannot reach execution`() {
+        val unknown = LocalChatCodec.finish(result(true, "not_registered"), listOf(tool))
+        assertEquals("not_registered", (unknown.first() as StreamEvent.ToolCallBatch).calls.single().name)
         assertThrows(IllegalArgumentException::class.java) { LocalChatCodec.finish(result(true, arguments = "{}"), listOf(tool)) }
     }
 }

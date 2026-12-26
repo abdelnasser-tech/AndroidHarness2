@@ -29,6 +29,13 @@ class ToolNameAliasesTest {
         assertTrue(message.contains("not available in this session"))
     }
 
+    @Test fun colonPackageAndLoadableSuggestionsAreExact() {
+        assertEquals("search_chats", ToolNameAliases.resolve("functions:chat_search", available))
+        assertTrue(ToolNameAliases.unknownMessage("search", available).contains("package/group name"))
+        val loadable = ToolNameAliases.unknownMessage("serach_chats", setOf("shell"), setOf("search_chats"))
+        assertTrue(loadable.contains("select:search_chats"))
+    }
+
     @Test fun unknownMessageNamesClosestExactTool() {
         val message = ToolNameAliases.unknownMessage("serach_chats", available)
         assertTrue(message.contains("Did you mean search_chats"))

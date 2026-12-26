@@ -12,7 +12,16 @@ import kotlinx.serialization.json.jsonPrimitive
 // NOT_RUN: a shell/mutation tool failed and no verification check
 // ran after it. Explicit flag instead of a silent "checks not run".
 internal enum class CheckStatus { PASSED, FAILED, UNKNOWN, STALE, NOT_RUN }
-internal data class VerificationCheck(val command: String, val status: CheckStatus)
+internal data class VerificationCheck(val command: String, val status: CheckStatus, val evidenceId: String? = null)
+
+/** Short stable citation for one tool result; content-derived, never prefix material. */
+internal object ToolEvidence {
+    fun id(callId: String?, toolName: String?, argumentsJson: String, output: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(listOf(callId.orEmpty(), toolName.orEmpty(), argumentsJson, output).joinToString("\u0000").toByteArray(Charsets.UTF_8))
+        return "ev-" + digest.take(5).joinToString("") { "%02x".format(it) }
+    }
+}
 
 internal object VerificationEvidence {
     private val checkCommand = Regex("^(?:(?:\\./)?gradlew?|mvnw?|npm|pnpm|yarn|bun|pytest|python3?|cargo|go|make|npx)\\s+", RegexOption.IGNORE_CASE)
@@ -79,7 +88,7 @@ internal object VerificationEvidence {
                         pendingFailures.clear()
                         val key = normalizedKey(command)
                         checks.entries.removeAll { normalizedKey(it.key) == key && it.value.status != CheckStatus.PASSED }
-                        checks.remove(command); checks[command] = VerificationCheck(command, CheckStatus.PASSED)
+                        checks.remove(command); checks[command] = VerificationCheck(command, CheckStatus.PASSED, ToolEvidence.id(call.id, call.name, call.argumentsJson, message.text))
                     }
                     continue
                 }
@@ -126,7 +135,7 @@ internal object VerificationEvidence {
                     pendingFailures.clear()
                     val key = normalizedKey(command)
                     checks.entries.removeAll { normalizedKey(it.key) == key && it.value.status != CheckStatus.PASSED }
-                    checks.remove(command); checks[command] = VerificationCheck(command, CheckStatus.PASSED)
+                    checks.remove(command); checks[command] = VerificationCheck(command, CheckStatus.PASSED, ToolEvidence.id(call.id, call.name, call.argumentsJson, message.text))
                     continue
                 }
                 // Read-only inspection after a pass does not stale it
@@ -186,7 +195,7 @@ internal object VerificationEvidence {
                         it.status == CheckStatus.PASSED }
             if (!keepPassed) {
                 checks.remove(command)
-                checks[command] = VerificationCheck(command, status)
+                checks[command] = VerificationCheck(command, status, ToolEvidence.id(call.id, call.name, call.argumentsJson, message.text))
             }
         }
         val result = checks.values.toMutableList()
