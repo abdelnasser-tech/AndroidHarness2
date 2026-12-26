@@ -12,6 +12,15 @@ object SearchControls {
     @Volatile var serpApiAiMode: Boolean = false
     @Volatile var browserAiModeSettleMs: Int = 7_200
     @Volatile var browserCleanGoogleUa: Boolean = true
+    @Volatile var browserJsEnabled: Boolean = true
+    @Volatile var browserDomStorage: Boolean = true
+    @Volatile var browserThirdPartyCookies: Boolean = true
+    /** 0 = clean mobile on Google (default), 1 = desktop Chrome, 2 = default WebView UA + AndroidHarnessAgent/1.0 */
+    @Volatile var browserUaMode: Int = 0
+    @Volatile var browserAllowPopups: Boolean = true
+    @Volatile var browserTimeoutMs: Long = 20_000L
+    @Volatile var browserReadMaxChars: Int = 20_000
+    @Volatile var browserClearCacheRequested: Boolean = false
 
     fun apply(
         engineCount: Int = trioEngineCount,
