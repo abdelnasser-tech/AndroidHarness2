@@ -266,7 +266,36 @@ class BrowserReadTool(
     override fun isReadOnlyCall(args: JsonObject): Boolean = NetCallPolicy.urlReadIsReadOnly(args)
     override fun grantKeyFor(args: JsonObject): String = NetCallPolicy.exactCallGrantKey(name, args)
 
-    private companion object { val renderedReads = kotlinx.coroutines.sync.Mutex() }
+    private companion object {
+        val renderedReads = kotlinx.coroutines.sync.Mutex()
+
+        private fun isGoogleAiModeUrl(url: String): Boolean {
+            val http = url.toHttpUrlOrNull() ?: return false
+            val host = http.host.lowercase()
+            return (host == "google.com" || host.endsWith(".google.com")) &&
+                http.encodedPath == "/search" &&
+                http.queryParameter("udm") == "50"
+        }
+
+        private suspend fun awaitGoogleAiModeSettle(controller: BrowserController) {
+            var lastLen = -1
+            var stableTicks = 0
+            for (i in 0 until 12) {
+                kotlinx.coroutines.delay(600L)
+                val probe = runCatching {
+                    controller.evalUser("return (document.body ? document.body.innerText.trim().length : 0)")
+                        .value?.trim()?.toIntOrNull()
+                }.getOrNull() ?: continue
+                if (probe > 250 && probe == lastLen) {
+                    stableTicks++
+                    if (stableTicks >= 2) return
+                } else {
+                    stableTicks = 0
+                    lastLen = probe
+                }
+            }
+        }
+    }
 
     internal fun forBudget(budget: SearchSourceBudget?): BrowserReadTool = BrowserReadTool(controller, budget, imageInputAvailable)
     internal fun forImageInput(available: () -> Boolean): BrowserReadTool = BrowserReadTool(controller, readBudget, available)
@@ -287,6 +316,9 @@ class BrowserReadTool(
             renderedReads.withLock {
             ResearchHttp.page(url) { ResearchHttp.policy.access(requireNotNull(url.toHttpUrlOrNull()), "rendered-browser") {
             val state = controller.navigate(url, ctx.workspace)
+            if (isGoogleAiModeUrl(url)) {
+                awaitGoogleAiModeSettle(controller)
+            }
             // A public URL that redirects into localhost/LAN was never
             // approved as a local read: refuse its content. (The GET itself
             // already happened in the WebView; this stops disclosure, and
