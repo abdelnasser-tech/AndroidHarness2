@@ -1557,12 +1557,16 @@ private fun ChatScreenContent(
         mainListDragged = false
         userReachedBottom = false
     }
+    // Returning to the app never scrolls. The list state kept the exact
+    // index and pixel offset across the switch; re-scrolling to the end
+    // here top-aligned a tall last message (scrollToItem offset 0) and
+    // snapped a bottom reader to its top. Restoring the pin alone lets
+    // the follow effect handle content that grew while away.
     androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_START) {
         gestureActive.value = false
         if (pinnedBeforeStop) {
             userAwayFromBottom = false
             pinnedToBottom = true
-            scope.launch { listState.scrollToEnd(liveTail()) { pinnedToBottom && !gestureActive.value } }
         }
     }
 
@@ -3741,17 +3745,34 @@ private fun LazyListState.followSnapshot(tail: Int): ChatFollowSnapshot {
 /**
  * Reaches the true bottom after pending item updates. A normal scroll mutation
  * respects the user's drag/fling; a pending requestScrollToItem would cancel it
- * on the next measure even after following was switched off. [tail] is the
- * extra bottom padding that must stay below the fold.
+ * on the next measure even after following was switched off, and top-aligns
+ * a tall last item. So when the end is already composed this scrolls by the
+ * exact remaining delta only; the jump is reserved for an uncomposed end
+ * and its snap waits for the jump's own layout, never a stale pre-jump
+ * reading. [tail] is the extra bottom padding that must stay below the fold.
  */
 private suspend fun LazyListState.scrollToEnd(tail: Int = 0, shouldScroll: () -> Boolean) {
     withFrameNanos { }
     if (!shouldScroll()) return
-    val last = layoutInfo.totalItemsCount - 1
-    if (last < 0) return
-    scrollToItem(last)
-    withFrameNanos { }
-    if (shouldScroll()) snapToEndIfDrifted(tail)
+    when (val action = ChatFollowPin.endScroll(followSnapshot(tail))) {
+        ChatEndScroll.Hold -> Unit
+        is ChatEndScroll.By -> scrollBy(action.deltaPx.toFloat())
+        is ChatEndScroll.JumpThenSnap -> {
+            scrollToItem(action.index)
+            // The jump case starts with the last item uncomposed, so only
+            // the jump's own measure can make it the last visible item.
+            var frames = 0
+            while (frames < 30 &&
+                layoutInfo.visibleItemsInfo.lastOrNull()?.index != action.index) {
+                withFrameNanos { }
+                frames++
+            }
+            if (shouldScroll()) snapToEndIfDrifted(tail)
+            // Markdown can measure taller a frame after the jump lands.
+            withFrameNanos { }
+            if (shouldScroll()) snapToEndIfDrifted(tail)
+        }
+    }
 }
 
 /** Cheap exact snap to the true bottom; a no-op unless the end is composed. */

@@ -1,5 +1,6 @@
 package com.androidharness.app.ui.chat
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -202,5 +203,80 @@ class ChatFollowPinTest {
         assertFalse(snapshot(lastVisibleOffset = 500).grewSince(before))
         assertFalse(snapshot(lastVisibleSize = 40).grewSince(before))
         assertFalse(snapshot().grewSince(before))
+    }
+
+    @Test fun `end scroll by exact delta when tall last item already composed`() {
+        // Bottom of a tall last message: composed, 300px still below.
+        // Must scrollBy, never scrollToItem(last) top-aligning the message.
+        val tall = snapshot(
+            firstVisibleIndex = 9, firstVisibleScrollOffset = 2_100,
+            lastVisibleOffset = -1_300, lastVisibleSize = 2_400,
+        )
+        assertEquals(300, tall.distanceToBottomPx)
+        assertEquals(ChatEndScroll.By(300), ChatFollowPin.endScroll(tall))
+        // Already at the true bottom: hold, position preserved exactly.
+        val atBottom = snapshot(
+            firstVisibleIndex = 9, firstVisibleScrollOffset = 2_400,
+            lastVisibleOffset = -1_600, lastVisibleSize = 2_400,
+        )
+        assertEquals(ChatEndScroll.Hold, ChatFollowPin.endScroll(atBottom))
+    }
+
+    @Test fun `end scroll jumps only when last item uncomposed`() {
+        assertEquals(
+            ChatEndScroll.JumpThenSnap(9),
+            ChatFollowPin.endScroll(snapshot(lastVisibleIndex = 6)),
+        )
+        assertEquals(
+            ChatEndScroll.JumpThenSnap(9),
+            ChatFollowPin.endScroll(snapshot(lastVisibleIndex = -1)),
+        )
+        assertEquals(
+            ChatEndScroll.Hold,
+            ChatFollowPin.endScroll(snapshot(totalItems = 0, lastVisibleIndex = -1)),
+        )
+    }
+
+    @Test fun `end scroll keeps trailing room below the fold`() {
+        // Tail room below the latest turn is not content: a negative delta
+        // with tail scrolls back up by exactly the overshoot, as before.
+        val overshot = snapshot(tail = 300)
+        assertEquals(-300, overshot.distanceToBottomPx)
+        assertEquals(ChatEndScroll.By(-300), ChatFollowPin.endScroll(overshot))
+        // Without tail, past-the-bottom is simply hold.
+        assertEquals(
+            ChatEndScroll.Hold,
+            ChatFollowPin.endScroll(snapshot(lastVisibleOffset = 500)),
+        )
+    }
+
+    @Test fun `returning to the app never scrolls and end scroll never top-aligns`() {
+        val source = File("src/main/java/com/androidharness/app/ui/chat/ChatScreen.kt")
+            .readLines()
+            .filterNot {
+                val line = it.trimStart()
+                line.startsWith("//") || line.startsWith("*")
+            }
+            .joinToString("\n")
+        // The ON_STOP/ON_START pin save/restore must contain no scroll call:
+        // app-switch return preserves index and pixel offset untouched.
+        val lifecycle = source.substring(
+            source.indexOf("var pinnedBeforeStop"),
+            source.indexOf("LaunchedEffect(pinnedToBottom, listState)"),
+        )
+        assertTrue(lifecycle.contains("ON_STOP"))
+        assertTrue(lifecycle.contains("ON_START"))
+        assertFalse(lifecycle.contains("scrollToEnd"))
+        assertFalse(lifecycle.contains("scrollToItem"))
+        assertFalse(lifecycle.contains("animateScrollToItem"))
+        // scrollToEnd delegates to the pure policy; the only jump left is
+        // the uncomposed-end case, never an unconditional scrollToItem(last).
+        val end = source.substring(
+            source.indexOf("private suspend fun LazyListState.scrollToEnd"),
+            source.indexOf("private suspend fun LazyListState.snapToEndIfDrifted"),
+        )
+        assertTrue(end.contains("ChatFollowPin.endScroll(followSnapshot(tail))"))
+        assertTrue(end.contains("is ChatEndScroll.JumpThenSnap"))
+        assertFalse(end.contains("scrollToItem(last)"))
     }
 }

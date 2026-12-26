@@ -12,6 +12,19 @@ package com.androidharness.app.ui.chat
  */
 internal enum class ChatFollowDecision { FOLLOW, HOLD, UNPIN_AND_HOLD }
 
+/**
+ * How a legitimate scroll-to-bottom (pinned follow, explicit jump) reaches
+ * the true bottom. [By] is an exact pixel delta and never re-anchors the
+ * list; [JumpThenSnap] is only for when the last item is not composed yet.
+ * There is deliberately no resume/return action: returning to the app must
+ * preserve the list state's index and pixel offset untouched.
+ */
+internal sealed interface ChatEndScroll {
+    data object Hold : ChatEndScroll
+    data class By(val deltaPx: Int) : ChatEndScroll
+    data class JumpThenSnap(val index: Int) : ChatEndScroll
+}
+
 /** One layout reading of the tail of a lazy list, in pixels. */
 internal data class ChatFollowSnapshot(
     val totalItems: Int,
@@ -140,6 +153,28 @@ internal object ChatFollowPin {
     ): Boolean = returnToQuestion && !gestureActive && !detailReading &&
         !scrollInProgress && firstVisibleIndex == anchorIndex &&
         firstVisibleScrollOffset in 1..64
+
+    /**
+     * End-scroll action for [current]. When the last item is already
+     * composed, scroll by the exact remaining distance: scrollToItem(last)
+     * top-aligns a tall last item, which is the app-switch snap-to-top bug
+     * (the corrective snap then read the pre-jump layout, saw delta 0 at
+     * the bottom the reader was already on, and never corrected). Only an
+     * uncomposed end may jump, and the caller must snap after the jump's
+     * own layout lands. [ChatFollowSnapshot.tail] room below the latest
+     * turn stays below the fold, matching the old snap.
+     */
+    fun endScroll(current: ChatFollowSnapshot): ChatEndScroll {
+        if (current.totalItems <= 0) return ChatEndScroll.Hold
+        val last = current.totalItems - 1
+        if (current.lastVisibleIndex != last) return ChatEndScroll.JumpThenSnap(last)
+        val delta = current.distanceToBottomPx
+        return if (delta > 0 || (current.tail > 0 && delta < 0)) {
+            ChatEndScroll.By(delta)
+        } else {
+            ChatEndScroll.Hold
+        }
+    }
 
     /** Pure form of the bottom check, shared by the screen and its tests. */
     fun isAtBottomPx(
