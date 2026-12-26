@@ -1,4 +1,7 @@
 # Changelog
+## 4.1-112 (versionCode 152)
+- Make **Internal browser**, **AI Mode**, **cookies**, and **User-Agent** controls searchable in Settings (routing directly to **Web search**).
+- Improve active chip contrast in **Search controls** and **Internal browser** cards (white text on primary red pill).
 ## 4.1-111 (versionCode 151)
 - Remove automatic Search Trio fan-out and card; `web_search` in `auto` mode now prioritizes providers by task type (fresh/local/exact, research/docs/code, niche/blog) and falls back automatically on errors, empty results, or off-topic results.
 - Add **Internal browser** settings card in Web search: AI Mode settle wait (`Off`–`20s`), clean Google User-Agent toggle (drops `AndroidHarnessAgent/1.0` on Google), and **Clear cookies & site data** button.
