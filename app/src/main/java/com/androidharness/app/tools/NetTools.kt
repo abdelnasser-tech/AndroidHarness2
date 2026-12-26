@@ -224,7 +224,8 @@ class WebSearchTool(
         }
         return result.copy(output = result.output + passages, research = sourceBudget?.receipt(backend = result.research?.backend) ?: result.research)
     }
-
+    private fun prioritizeSearchChain(query: String, chain: List<Pair<SearchApiConfig, SearchBackend>>): List<Pair<SearchApiConfig, SearchBackend>> { val q = query.lowercase(); val order = when { listOf("latest", "today", "news", "price", "near me", "hours", "weather", "score", "status", "2026", "2027", "release", "version", "buy", "cost").any { q.contains(it) } -> listOf("serpapi", "serper", "brave", "tavily", "exa", "linkup", "langsearch", "jina", "firecrawl", "marginalia"); listOf("how to", "docs", "documentation", "api", "compare", "vs", "why", "paper", "research", "guide", "tutorial", "error", "fix", "code").any { q.contains(it) } -> listOf("tavily", "exa", "linkup", "jina", "brave", "serpapi", "serper", "langsearch", "firecrawl", "marginalia"); listOf("blog", "essay", "indie", "personal", "forum", "opinion", "story").any { q.contains(it) } -> listOf("marginalia", "exa", "tavily", "langsearch", "brave", "serpapi", "serper", "linkup", "jina", "firecrawl"); else -> return chain }; return chain.sortedBy { order.indexOf(it.first.provider).let { idx -> if (idx < 0) Int.MAX_VALUE else idx } } }
+    
     private suspend fun search(args: JsonObject, shown: MutableList<WebSearchResult>): ToolResult {
         val rawQuery = args["query"]?.jsonPrimitive?.content
             ?: throw ToolFailure("Missing required argument: query")
@@ -287,7 +288,7 @@ class WebSearchTool(
                 "raise the research depth or search without retry_rule]")
         }
         val readyIds = trioReadyIds(current)
-        if (SearchRetryRule.applies(explicitRule, provider, requested, readyIds, depthBlocksRule)) {
+        if (explicitRule && SearchRetryRule.applies(explicitRule, provider, requested, readyIds, depthBlocksRule)) {
             return searchRetryRule(current, query, explicitQueries, options, searchClient, shown)
         }
         val available = current.providerIds
@@ -317,6 +318,9 @@ class WebSearchTool(
             return ToolResult(false, "Every web search provider is turned off in Web search settings. Turn one on, or use web_fetch with a known URL.")
         }
         val chain = apis.filter { usable(it) }.mapNotNull { config -> searchBackendFor(config)?.let { config to it } }
+        val rankedChain = if (provider == "auto" && chain.size > 1) {
+            prioritizeSearchChain(query, chain)
+        } else chain    
         val cacheKey = listOf(
             provider, chain.joinToString(",") { it.second.label }, useKeyless, query, count, options.engine,
             options.freshness, options.language, options.country, options.deep, options.readPages,
@@ -328,13 +332,16 @@ class WebSearchTool(
         }
         val failures = ArrayList<String>()
         val empty = ArrayList<String>()
-        for ((_, backend) in chain) {
+        for ((index, entry) in rankedChain.withIndex()) {
+            val (_, backend) = entry
             try {
                 val outcome = backend.fetch(searchClient, query, count, options)
                 if (outcome.results.isEmpty()) {
                     empty += backend.label
                     continue
                 }
+                if (index < rankedChain.lastIndex && SearchRetryRule.allIrrelevant(query, outcome.results)) 
+                { failures += "${backend.label} returned off-topic results"; continue }
                 WebResultCache.putSearch(cacheKey, outcome)
                 val suffix = buildString {
                     if (requested != "auto") {
