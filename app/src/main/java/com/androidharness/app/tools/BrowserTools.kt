@@ -309,7 +309,7 @@ class BrowserReadTool(
         if (!url.startsWith("http://") && !url.startsWith("https://")) {
             throw ToolFailure("Only http(s) URLs are supported.")
         }
-        val maxChars = (args["max_chars"]?.jsonPrimitive?.content?.toIntOrNull() ?: 20_000)
+        val maxChars = (args["max_chars"]?.jsonPrimitive?.content?.toIntOrNull() ?: SearchControls.browserReadMaxChars)
             .coerceIn(1_000, 60_000)
         val includeImages = args["images"]?.jsonPrimitive?.booleanOrNull == true
         val screenshot = args["screenshot"]?.jsonPrimitive?.contentOrNull ?: "none"
