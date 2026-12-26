@@ -147,17 +147,9 @@ internal fun WebSearchSettingsSection(container: AppContainer) {
         modifier = Modifier.settingsAnchor(R.string.settings_search_web_backend_label),
     )
 
-    SearchTrioCard(
-        trio = trio,
-        onGetLangSearchKey = {
-            SearchProviders.info("langsearch")?.let { info ->
-                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.keyUrl))) }
-            }
-        },
-        onAddLangSearchKey = { open = "langsearch"; addLangSearch = true },
-        onTurnOnLangSearch = { scope.launch { container.settings.setSearchProviderEnabled("langsearch", true) } },
-    )
+  
     SearchControlsCard(settings, container, scope)
+InternalBrowserCard(settings, container, scope)
     
     val groups = listOf(
         R.string.ws_group_free to listOf(SearchProviders.KEYLESS) + SearchProviders.apis.filter { it.kind == SearchProviders.Kind.FREE }.map { it.id },
@@ -591,66 +583,64 @@ private fun SearchControlsCard(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Engines per search", style = MaterialTheme.typography.bodySmall)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    listOf(1, 2, 3).forEach { n ->
-                        if (settings.searchTrioEngineCount == n) {
-                            FilledTonalButton(onClick = {}) { Text(n.toString()) }
-                        } else {
-                            OutlinedButton(onClick = { scope.launch { container.settings.setSearchTrioEngineCount(n) } }) { Text(n.toString()) }
-                        }
-                    }
-                }
+         Text(
+    "auto prioritizes engines by query type and falls back on errors or off-topic results.",
+    style = MaterialTheme.typography.bodySmall,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+)
+Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Text("Results per engine", style = MaterialTheme.typography.bodySmall)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        listOf(3, 5, 10, 15, 20).forEach { n ->
+            if (settings.searchTrioCount == n) {
+                Button(onClick = {}) { Text(n.toString()) }
+            } else {
+                OutlinedButton(onClick = { scope.launch { container.settings.setSearchTrioCount(n) } }) { Text(n.toString()) }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Results per engine", style = MaterialTheme.typography.bodySmall)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    listOf(3, 5, 10, 15, 20).forEach { n ->
-                        if (settings.searchTrioCount == n) {
-                            FilledTonalButton(onClick = {}) { Text(n.toString()) }
-                        } else {
-                            OutlinedButton(onClick = { scope.launch { container.settings.setSearchTrioCount(n) } }) { Text(n.toString()) }
-                        }
-                    }
-                }
+        }
+    }
+}
+Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Text("SerpApi mode", style = MaterialTheme.typography.bodySmall)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        listOf(false to "Google + Overview", true to "AI Mode").forEach { (v, label) ->
+            if (settings.serpApiAiMode == v) {
+                Button(onClick = {}) { Text(label) }
+            } else {
+                OutlinedButton(onClick = { scope.launch { container.settings.setSerpApiAiMode(v) } }) { Text(label) }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Attempts per slot", style = MaterialTheme.typography.bodySmall)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    listOf(1, 2, 3).forEach { n ->
-                        if (settings.searchTrioMaxAttempts == n) {
-                            FilledTonalButton(onClick = {}) { Text(n.toString()) }
-                        } else {
-                            OutlinedButton(onClick = { scope.launch { container.settings.setSearchTrioMaxAttempts(n) } }) { Text(n.toString()) }
-                        }
-                    }
-                }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("SerpApi mode", style = MaterialTheme.typography.bodySmall)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    listOf(false to "Google + Overview", true to "AI Mode").forEach { (v, label) ->
-                        if (settings.serpApiAiMode == v) {
-                            FilledTonalButton(onClick = {}) { Text(label) }
-                        } else {
-                            OutlinedButton(onClick = { scope.launch { container.settings.setSerpApiAiMode(v) } }) { Text(label) }
-                        }
-                    }
-                }
-            }
+        }
+    }
+}
+}
+}
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun InternalBrowserCard(
+    settings: AppSettings,
+    container: AppContainer,
+    scope: kotlinx.coroutines.CoroutineScope,
+) {
+    var cleanUa by remember { mutableStateOf(com.androidharness.app.tools.SearchControls.browserCleanGoogleUa) }
+    var cleared by remember { mutableStateOf("") }
+    SettingsPanel(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                "Internal browser",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("AI Mode wait", style = MaterialTheme.typography.bodySmall)
                 FlowRow(
@@ -659,13 +649,41 @@ private fun SearchControlsCard(
                 ) {
                     listOf(0 to "Off", 5000 to "5s", 8000 to "8s", 12000 to "12s", 20000 to "20s").forEach { (ms, label) ->
                         if (settings.browserAiModeSettleMs == ms) {
-                            FilledTonalButton(onClick = {}) { Text(label) }
+                            Button(onClick = {}) { Text(label) }
                         } else {
                             OutlinedButton(onClick = { scope.launch { container.settings.setBrowserAiModeSettleMs(ms) } }) { Text(label) }
                         }
                     }
                 }
             }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Google User-Agent", style = MaterialTheme.typography.bodySmall)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(true to "Clean UA", false to "Default").forEach { (v, label) ->
+                        if (cleanUa == v) {
+                            Button(onClick = {}) { Text(label) }
+                        } else {
+                            OutlinedButton(onClick = {
+                                cleanUa = v
+                                com.androidharness.app.tools.SearchControls.browserCleanGoogleUa = v
+                            }) { Text(label) }
+                        }
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedButton(onClick = {
+                    android.webkit.CookieManager.getInstance().removeAllCookies(null)
+                    android.webkit.WebStorage.getInstance().deleteAllData()
+                    cleared = "Cleared"
+                }) {
+                    Text(if (cleared.isNotEmpty()) cleared else "Clear cookies & site data")
+                }
+            }
         }
     }
 }
+           
