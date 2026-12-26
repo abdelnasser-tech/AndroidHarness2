@@ -52,6 +52,8 @@ object SearchProviders {
             "returns full page text with results when pages will be read; good for deep reading"),
         Info("serpapi", "SerpApi", Kind.ENGINE, "https://serpapi.com/manage-api-key",
             "Google results with dates; small monthly quota, so save it for queries that need Google"),
+        Info("gemini", "Gemini Grounding", Kind.AI, "https://aistudio.google.com/apikey",
+            "Google Search grounding via Gemini API; returns a Google-synthesized summary with cited sources"),
         Info("firecrawl", "Firecrawl", Kind.AI, "https://www.firecrawl.dev/app/api-keys",
             "web search from a scraping platform; limited credits, use when others come up short"),
         Info("langsearch", "LangSearch", Kind.AI, "https://langsearch.com/api-keys",
