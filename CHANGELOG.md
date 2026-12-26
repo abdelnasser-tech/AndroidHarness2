@@ -1,4 +1,9 @@
 # Changelog
+## 4.1-111 (versionCode 151)
+- Remove automatic Search Trio fan-out and card; `web_search` in `auto` mode now prioritizes providers by task type (fresh/local/exact, research/docs/code, niche/blog) and falls back automatically on errors, empty results, or off-topic results.
+- Add **Internal browser** settings card in Web search: AI Mode settle wait (`Off`–`20s`), clean Google User-Agent toggle (drops `AndroidHarnessAgent/1.0` on Google), and **Clear cookies & site data** button.
+- Fix selected chip contrast in **Search controls** using solid primary buttons.
+
 
 ## 4.1-110 (versionCode 150)
 - Add granular Search & AI Mode controls in Web search settings: engines per search (`1`–`3`), results per engine (`3`–`20`), attempts per slot (`1`–`3`), SerpApi mode (`Google + Overview` vs. multi-turn `AI Mode`), and browser AI Mode settle wait (`Off`–`20s`).
