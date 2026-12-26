@@ -160,7 +160,10 @@ class ShellTool(
             var maskedChainFailure = false
             if (!res.timedOut && !sigpipeTruncated && !noMatch) {
                 shellChainFailureNote(rawCommand, res.exitCode, res.rawStderr)
-                    ?.let { maskedChainFailure = res.exitCode == 0; sb.append(it).append('\n') }
+                    ?.let { note ->
+                        maskedChainFailure = res.exitCode == 0 && !note.contains("masked and unknown")
+                        sb.append(note).append('\n')
+                    }
             }
             val out = res.rawOutput.trimEnd()
             val err = res.rawStderr.trimEnd()
