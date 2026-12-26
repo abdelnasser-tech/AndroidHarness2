@@ -198,7 +198,7 @@ internal class GeminiGroundingBackend(keys: List<String>) : KeyedSearchBackend(k
     override val label = "Gemini Grounding"
 
     override fun request(key: String, query: String, count: Int, options: SearchOptions): Request {
-        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent".toHttpUrl().newBuilder()
+        val url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-helium:generateContent".toHttpUrl().newBuilder()
             .addQueryParameter("key", key)
             .build()
         val body = buildJsonObject {
