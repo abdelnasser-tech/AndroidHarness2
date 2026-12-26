@@ -169,7 +169,9 @@ class AppSettingsToolsTest {
             val autoLine = AgentSettingsCatalog[key]!!.describe(defaults)
             assertTrue(autoLine, autoLine.contains("only the user can set it to true"))
         }
-        val userOnly = setOf("subagents_enabled", "permission_mode", "local_model_experimental", "jadx_mcp",
+        val capabilityLine = AgentSettingsCatalog["capability_mode"]!!.describe(defaults)
+        assertTrue(capabilityLine, capabilityLine.contains("only the user can set it to WORKSPACE_WRITE or FULL"))
+        val userOnly = setOf("subagents_enabled", "permission_mode", "capability_mode", "local_model_experimental", "jadx_mcp",
             "codegraph_auto_update", "jadx_auto_update")
         assertTrue(AgentSettingsCatalog.all.filter { it.key !in userOnly }.all { it.userOnlyValues.isEmpty() })
         val mixed = tool(defaults.copy(subagentsEnabled = false)).plan(
