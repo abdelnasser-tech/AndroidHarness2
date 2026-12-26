@@ -102,7 +102,7 @@ internal object VerificationEvidence {
                 val fractions = fractionLine?.let { Regex("(\\d+)\\s*/\\s*(\\d+)").findAll(it).toList() }.orEmpty()
                 val lastFraction = fractions.lastOrNull()
                 val fractionSpoof = stages.any { stage ->
-                    Regex("^(?:echo|printf)\b").containsMatchIn(stage.trim()) } ||
+                    Regex("""^(?:echo|printf)\b""").containsMatchIn(stage.trim()) } ||
                     Regex("""\b(?:python3?|bash|sh|node)\s+-[a-z]*[cem]\b""")
                         .containsMatchIn(command)
                 val verifiedFraction = code0 && !masked && !fractionSpoof &&
