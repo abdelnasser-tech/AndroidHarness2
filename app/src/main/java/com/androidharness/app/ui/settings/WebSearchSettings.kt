@@ -658,7 +658,7 @@ private fun SearchControlsCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    listOf(0L to "Off", 5000L to "5s", 8000L to "8s", 12000L to "12s", 20000L to "20s").forEach { (ms, label) ->
+                    listOf(0 to "Off", 5000 to "5s", 8000 to "8s", 12000 to "12s", 20000 to "20s").forEach { (ms, label) ->
                         if (settings.browserAiModeSettleMs == ms) {
                             FilledTonalButton(onClick = {}) { Text(label) }
                         } else {
