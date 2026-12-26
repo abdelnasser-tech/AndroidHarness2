@@ -218,6 +218,65 @@ class CacheDiagnosticsTest {
     }
 
     @Test
+    fun `keepalive phase gap repopulation and spend diagnostics survive sanitizing`() {
+        // Producer shapes: phase label, scheduled vs actual gap
+        // minutes, repopulated flag/count, forward spend at %.6f
+        // and cap fraction at %.3f. The 6- and 3-fraction-digit
+        // decimals must survive verbatim, not drop whole.
+        val detail = "keepalivePhase=protect;keepaliveScheduledGapMin=55;" +
+            "keepaliveActualGapMin=57;keepaliveRepopulated=1;" +
+            "keepaliveRepopulations=2;keepaliveForwardSpentUsd=0.000000;" +
+            "keepaliveCapFraction=0.250"
+        assertEquals(detail, CacheDiagnostics.sanitizeIdentityDetail(detail))
+        // Other phases, the -1 unknown-gap sentinel, and nonzero
+        // spend/fraction at the same precisions survive too.
+        assertEquals(
+            "keepalivePhase=dense;keepaliveScheduledGapMin=-1;" +
+                "keepaliveActualGapMin=-1;keepaliveRepopulated=0;" +
+                "keepaliveRepopulations=0;" +
+                "keepaliveForwardSpentUsd=12.345678;keepaliveCapFraction=1.000",
+            CacheDiagnostics.sanitizeIdentityDetail(
+                "keepalivePhase=dense;keepaliveScheduledGapMin=-1;" +
+                    "keepaliveActualGapMin=-1;keepaliveRepopulated=0;" +
+                    "keepaliveRepopulations=0;" +
+                    "keepaliveForwardSpentUsd=12.345678;" +
+                    "keepaliveCapFraction=1.000"))
+        assertEquals(
+            "keepalivePhase=ladder",
+            CacheDiagnostics.sanitizeIdentityDetail("keepalivePhase=ladder"))
+        // Pre-existing decimal precisions still survive under the
+        // widened bounded arm (1 and 4 fraction digits).
+        assertEquals(
+            "keepaliveLastHit=100.0;keepaliveLastCost=0.0011",
+            CacheDiagnostics.sanitizeIdentityDetail(
+                "keepaliveLastHit=100.0;keepaliveLastCost=0.0011"))
+    }
+
+    @Test
+    fun `hostile keepalive diagnostic values drop whole`() {
+        // Raw text, URLs, hyphenated secrets, suffixed numbers, and
+        // decimals past the bounded arm (7 fraction digits, 4
+        // integer digits, signed) never persist; the truthful
+        // neighbor field stays.
+        assertEquals(
+            "system=same",
+            CacheDiagnostics.sanitizeIdentityDetail(
+                "system=same;keepalivePhase=protect now;" +
+                    "keepaliveScheduledGapMin=55min;" +
+                    "keepaliveActualGapMin=https://api.meta.ai/v1;" +
+                    "keepaliveRepopulated=sk-secret;" +
+                    "keepaliveRepopulations=two words;" +
+                    "keepaliveForwardSpentUsd=0.0000000;" +
+                    "keepaliveCapFraction=-0.250"))
+        assertNull(CacheDiagnostics.sanitizeIdentityDetail(
+            "keepaliveForwardSpentUsd=1000.000000"))
+        assertNull(CacheDiagnostics.sanitizeIdentityDetail(
+            "keepaliveCapFraction=0.2500000"))
+        assertNull(CacheDiagnostics.sanitizeIdentityDetail(
+            "keepalivePhase=secret prompt here"))
+    }
+
+    @Test
     fun `long stop reason and pending names survive verbatim, secret drops`() {
         // Device row: the stop token was cut at 48 chars
         // ("...ErrorCodeNullMessageM") and the pending-names list

@@ -44,9 +44,11 @@ chat goes idle, the app periodically replays that chat's existing context to Met
 background to keep it cached; it sends nothing new, and it stops on its
 own budget and time caps. Each ping re-uploads the full cached prefix —
 at least 100k tokens, plausibly several megabytes — first after about
-25 idle minutes and then every 30 minutes after a full hit, for up to
-about 10 idle hours and up to 3 chats. Pings run only on unmetered
-networks, never on metered mobile data. Deleting a chat — directly, by deleting its project, or by
+15 idle minutes, every 15 minutes through the first 120 idle minutes,
+then spacing longer after full hits, for up to 30 idle hours and up to
+3 chats (a selected interval of 30+ minutes is kept). Pings prefer
+unmetered networks; on metered data a ping may still run shortly after
+its due time. Deleting a chat — directly, by deleting its project, or by
 resetting the app workspace — cancels its keepalive and deletes the
 stored copy of its prefix, as does truncating or clearing its
 history; a ping already in flight at that moment may still complete. Managed

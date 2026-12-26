@@ -31,7 +31,7 @@ GATES = {
          P + "LiveUpdateShortTextTest",
          P + "ui.settings.DiagnosticReportTest"],
         [(P + "RunningNotificationTest",
-          "builder is one style per state with static red segment and no tracker"),
+          "builder is BigText only with zero progress extras"),
          (P + "RunningNotificationTest",
           "channels exist before forced post in onCreate and onStartCommand forces")],
     ),
@@ -118,10 +118,21 @@ GATES = {
          P + "agent.LoopGuardTest"],
         [],
     ),
+    # CacheEconomicsStressTest and ProofSuiteTest join at class level:
+    # their keepalive-schedule method names churn with the schedule
+    # itself, so pinning those would be brittle; the zero-executed
+    # class check still fails if either class is deleted, renamed, or
+    # skipped wholesale. Only schedule-independent compaction names
+    # are pinned.
     "max-cache-compaction-keepalive": (
         [P + "agent.HistoryCompactorTest",
-         P + "agent.CacheKeepaliveTest"],
-        [],
+         P + "agent.CacheKeepaliveTest",
+         P + "agent.CacheEconomicsStressTest",
+         P + "agent.ProofSuiteTest"],
+        [(P + "agent.CacheEconomicsStressTest",
+          "repeated folds shrink and the folded prefix is byte stable"),
+         (P + "agent.ProofSuiteTest",
+          "compactionThresholdProofPin")],
     ),
     # Cold return after keepalive ping HTTP 400 not retried: the
     # exact 72.4 percent fixture, pending count equals listed

@@ -17,7 +17,7 @@ outside the repo in CI secrets and the owner's local storage; never commit it.
   Every delivered APK must verify this signer and install over the previous
   build. Never expect an uninstall to fix a signer mismatch.
 - APK attachments keep the real filename ending in `.apk`, e.g.
-  `AndroidHarness2-4.1-102-arm64-v8a.apk`.
+  `AndroidHarness2-4.1-104-arm64-v8a.apk`.
 - Deliver a verified signed APK immediately when the release workflow goes
   green. Never wait for a full builder round, never ship a requested item
   missing without flagging it, never deliver a partial or debug APK.
@@ -42,9 +42,13 @@ outside the repo in CI secrets and the owner's local storage; never commit it.
    must auto-choose the cheapest action without asking. Meta reasoning
    summary stays Detailed for main requests.
 2. Existing chats keep the exact frozen tool list, order, and schemas across
-   updates. Pending schemas stay frozen out of existing chats; new schemas
-   only for new chats or at compaction fold. Never rewrite early history,
-   system snapshot, or tool bytes in a warm chat.
+   updates. Pending schema set/content changes stay frozen out for the
+   life of the chat; a compaction fold does not adopt them and only a new
+   chat starts from the current set (exceptions: deferral off,
+   unknown-format snapshot folded to adopt, first/empty snapshot). A gone
+   tool stays an execution-gated stub at its frozen index; new non-core
+   tools load tail-only through the deferred index. Never rewrite early
+   history, system snapshot, or tool bytes in a warm chat.
 3. The original ask_user question card only gets made reliable, compact
    vanilla form, no redesign.
 4. UI automation is last resort after direct tool, API, connector, MCP, or
@@ -53,10 +57,17 @@ outside the repo in CI secrets and the owner's local storage; never commit it.
    full-detail copy. Copy sheet stays grouped and organized.
 6. Notification: OG form plus extra info. Channel `agent_runs`,
    IMPORTANCE_LOW, id 9101, title AndroidHarness, Stop action, ongoing
-   service card, promoted indeterminate ProgressStyle on Android 16+ while
-   active, red accent, no white circle, no group, no companion, no channel
-   or id rotation, no Samsung automation extras. The app never snoozes its
-   own notification.
+   service card, Option A BigText-only with zero progress style,
+   segments, or progress extras, promoted only while active, red accent,
+   no white circle, no group, no companion, no channel or id rotation,
+   no Samsung automation extras. Option B (static segment) FAILED on
+   device in 4.1-103: unsnoozed 60s active-shade logcat counted 851
+   progressSegments lines (14.18/s). Option A is implemented in 4.1-104,
+   not pending: idle explicitly setRequestPromotedOngoing(false),
+   active-to-idle forced repost. Idle readback had PROMOTED_ONGOING plus
+   progressSegments x1 with mIsPromotion=false despite the Now Bar chip;
+   never gate on mIsPromotion. Do not re-snooze 9101; device retest
+   after installing 4.1-104 is owed, so Option A is not device-proven yet.
 7. Keyboard: Compose `imePadding()` is the single IME displacement owner,
    `adjustResize`, composer anchored, no double lift. Yandex suggestions
    and autocorrect must work in the composer; password fields skip shortcut
@@ -85,6 +96,28 @@ outside the repo in CI secrets and the owner's local storage; never commit it.
   `60c29810f2c6c932ade1a6c7391b05c0d022e152` and was read back from GitHub
   byte-identical (16,271 bytes at first landing). Keep updating it with
   every discovery.
+- 4.1-104 (versionCode 144) is in flight on top of 4.1-103; do not claim
+  it landed, released, or device-proven until verified. Final semantics:
+  keepalive auto cadence fixed dense 15m through the first 120 idle
+  minutes, then ladder 20/25/30/45/60/90/120 evidence-capped with a 10m
+  floor (proven 0 under a learned ceiling gives 10); no 22m TTL claimed.
+  Nominal 16th ping at 630m, not overnight/1,570m. First eviction
+  repopulates and protects max 8 pings/2h, one repopulation per idle
+  period, second eviction stops. Forward budget only (sunk repopulation
+  excluded, reserve cached price) at 0.25 dense / 0.40 early / 0.50 base
+  / 0.60 proven overnight only. Pre-fire likely-cold skip costs $0.
+  Metered fallback due+5 dense/protect (spacing 45m or less), due+30
+  wider ladder. Stored legacy 25 auto-migrates to 15; sparse 30m+ kept
+  exact. Legacy repopulate-stop re-arms once after update only within
+  2h of the repopulate ping. Telemetry: phase, scheduledGapMin,
+  actualGapMin, repopulated, repopulations, forwardSpentUsd,
+  capFraction. Tool schemas frozen out for the chat (stub/tail-only,
+  fold does not adopt). Scroll jump wait re-checks shouldScroll() each
+  frame. Notification 9101 Option B failed on device (851
+  progressSegments/60s, 14.18/s); Option A BigText-only implemented in
+  104 (zero progress extras, idle setRequestPromotedOngoing(false),
+  active-to-idle forced repost), do not re-snooze, retest after install
+  owed; mIsPromotion=false despite Now Bar chip, never gate on it.
 
 ### Why 4.1-102 exists: the 2026-12-25 cache report
 
@@ -203,7 +236,15 @@ signed APK had not assembled when each arrived:
 
 ## Device proof still owed
 
-Nothing in 4.1-102 is device-proven until the owner installs over 4.1-101
+4.1-104 proof is owed first: install over 4.1-103, dense-phase hits,
+first-eviction protection/second-eviction stop, pre-fire $0 skip,
+metered due+5/+30, stored-25 migration, sparse 30m+ exact, legacy
+re-arm within 2h only, telemetry fields, scroll grab, frozen-out
+schemas across a fold, and notification 9101 Option A retest after
+install: idle/active dumpsys plus 60-second logcat expecting zero
+progressSegments and idle not PROMOTED_ONGOING (do not re-snooze;
+Option B already failed at 851 lines/60s; implemented, not yet
+device-proven). Nothing in 4.1-102 is device-proven until the owner installs over 4.1-101
 and reports. Priority order:
 
 1. Keepalive ping succeeds without HTTP 400; Request 1 cache hit after
@@ -237,9 +278,10 @@ and reports. Priority order:
 4. Remembered ping shape re-probes after the 6 hour TTL. Watch for a
    recurring 400 at that boundary.
 5. Keepalive retry enqueue network policy: future nextPingAt means
-   unmetered primary plus metered fallback at +30m, so a metered-only
-   backoff retry may wait about 35m. Decide CONNECTED versus current
-   policy from device evidence.
+   unmetered primary plus metered fallback at due+5m for dense/protect
+   spacing (45m or less) and due+30m at wider ladder spacing, so a
+   metered-only backoff retry waits accordingly. Decide CONNECTED versus
+   current policy from device evidence.
 6. GAP-CLOSERS-4.1-100.md deferred list remains deferred unless promoted:
    stage-status shell wrapper, full shell grammar, structured errors
    across process death, MCP/plugin error protocol fields, provider
@@ -286,7 +328,7 @@ and reports. Priority order:
 1. Read this file, CHANGELOG.md head, CONTINUATION-2026-12-24.md, and
    GAP-CLOSERS-4.1-100.md.
 2. Check remote main head and the latest release workflow run before
-   acting. Verify, do not assume, whether 4.1-102 landed.
+   acting. Verify, do not assume, whether 4.1-104 landed.
 3. If a build is in CI, watch it and fix failures from job logs, root
    cause first. Deliver the signed APK immediately when green, with the
    verification list above.

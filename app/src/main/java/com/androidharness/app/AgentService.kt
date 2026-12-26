@@ -152,7 +152,7 @@ object RuntimeNotifier {
     }
 }
 
-/** Exact OG red accent, shared by setColor and the progress segment. */
+/** Exact OG red accent for setColor. No progress style is emitted. */
 internal val RUNNING_NOTIFICATION_ACCENT: Int = 0xFFFF0000.toInt()
 
 /** Minimum spacing between text/extra-only reposts of 9101. */
@@ -164,8 +164,9 @@ internal const val RUNNING_NOTIFICATION_THROTTLE_MS: Long = 1_000L
  * when the OS/user still allows promoted notifications for this
  * app ([canPostPromotedNotifications], from
  * NotificationManagerCompat.canPostPromotedNotifications()).
- * False always means the plain BigText ongoing card: no promotion
- * request, no short critical text, no ProgressStyle.
+ * False always means the plain BigText ongoing card: promotion
+ * explicitly not requested, no short critical text, no progress
+ * style or progress extras in either branch (Option A).
  */
 internal fun shouldPromoteRunningNotification(
     alertsEnabled: Boolean,
@@ -625,12 +626,16 @@ class AgentService : Service() {
     private fun postRunningNotification(status: AgentRunStatus, force: Boolean = false) {
         val built = buildNotification(status)
         val nowMs = SystemClock.elapsedRealtime()
+        // Active -> idle must repost immediately and explicitly
+        // clear promotion; never let a promoted card linger idle.
+        val forcePost = force ||
+            (lastPostedKey?.promoted == true && !built.key.promoted)
         when (runningNotificationPostDecision(
             lastPostedKey = lastPostedKey,
             nextKey = built.key,
             lastPostedAtMs = lastPostedAtMs,
             nowMs = nowMs,
-            force = force,
+            force = forcePost,
         )) {
             RunningNotificationPostDecision.POST_NOW -> {
                 startForegroundWithType(built.notification)
@@ -855,29 +860,20 @@ class AgentService : Service() {
                 PendingPrompt.Kind.QUESTION -> Unit
             }
         }
-        // One style per state, set exactly once. Idle and
-        // non-promoted: plain ongoing BigText card. Active and
-        // promoted: Android 16 Live Update (Now Bar on One UI) with
-        // a static determinate red segment. No indeterminate
-        // animation (that per-frame rendering is what One UI logged
-        // as progressSegments spam), no tracker/start/end icon, no
-        // white progress circle.
+        // Option A, device-proven necessary: 4.1-103 Option B
+        // static segment still produced progressSegments SystemUI
+        // spam (851 lines/60s active on S25 Ultra). BigText-only in
+        // both branches: zero progress style/segments/extras.
+        // Promoted+shortCriticalText only while active; idle
+        // explicitly requests no promotion and sets no short text.
+        builder.setStyle(
+            NotificationCompat.BigTextStyle().bigText(displayedText),
+        )
         if (promoted) {
             builder.setRequestPromotedOngoing(true)
             shortText?.let { builder.setShortCriticalText(it) }
-            builder.setStyle(
-                NotificationCompat.ProgressStyle()
-                    .setStyledByProgress(false)
-                    .setProgress(100)
-                    .addProgressSegment(
-                        NotificationCompat.ProgressStyle.Segment(100)
-                            .setColor(RUNNING_NOTIFICATION_ACCENT),
-                    ),
-            )
         } else {
-            builder.setStyle(
-                NotificationCompat.BigTextStyle().bigText(displayedText),
-            )
+            builder.setRequestPromotedOngoing(false)
         }
         return RunningNotificationPost(key, builder.build())
     }

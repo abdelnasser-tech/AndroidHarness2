@@ -11,12 +11,33 @@ turn it off)?
 Rows understood:
   ping log row   event=ping idleSinceLastTouchMin=N prefixTokens=N
                  cachedTokens=N ... hitPercent=H costUsd=C
-  stop log row   event=stop ... stopReason=<token>   (context only)
+                 phase=dense|ladder|protect scheduledGapMin=N
+                 actualGapMin=N repopulated=0|1 repopulations=N
+                 forwardSpentUsd=C capFraction=F
+  stop log row   event=stop ... same fields, stopReason=<token>
+                 (context only; phase at stop time, last ping's
+                 gaps/repopulated repeated)
   return row     telemetryEvent=return;idleSinceLastTouchMin=N;
                  keepalivePings=N;keepaliveLastAgeMin=N;
-                 divergenceClass=appendOnly;... plus cached/input
-                 tokens when the report line carries them
-                 (cachedTokens=/prefixTokens= or "X of Y cached").
+                 keepalivePhase=...;keepaliveScheduledGapMin=N;
+                 keepaliveActualGapMin=N;keepaliveRepopulated=0|1;
+                 keepaliveRepopulations=N;keepaliveForwardSpentUsd=C;
+                 keepaliveCapFraction=F;divergenceClass=appendOnly;...
+                 plus cached/input tokens when the report line
+                 carries them (cachedTokens=/prefixTokens= or
+                 "X of Y cached"). Diagnostic fields are a snapshot
+                 read at return time, not phase-at-send.
+
+Phase handling: ping rows carry phase-at-send, so the evicting
+ping that triggers protection logs dense|ladder with
+repopulated=1 and stays in the cliff fit -- it is the eviction
+observation. phase=protect rows are excluded from buckets/fit:
+they guard an already-repopulated prefix at tight spacing after
+a known eviction, so their short gaps and near-full hits do not
+measure the natural eviction curve. Repopulation total and
+scheduler lateness (actualGapMin - scheduledGapMin) count ping
+rows only; stop/return rows repeat the last ping and would
+double-count.
 
 Effective gap: a return row's idleSinceLastTouchMin counts from the
 last MAIN request, not the last ping touch, so when pings ran the
@@ -35,6 +56,35 @@ import sys
 
 FIELD = re.compile(r"([A-Za-z][A-Za-z0-9]*)=([A-Za-z0-9._%+-]+)")
 CACHED_OF = re.compile(r"([\d,]+)\s+of\s+([\d,]+)\s+(?:headline\s+)?(?:input\s+)?tokens?\s+cached", re.I)
+
+
+PHASES = ("dense", "ladder", "protect")
+
+
+def _int_field(f, *names):
+    for name in names:
+        if name in f:
+            try:
+                return int(float(f[name]))
+            except ValueError:
+                return None
+    return None
+
+
+def _float_field(f, *names):
+    for name in names:
+        if name in f:
+            try:
+                return float(f[name])
+            except ValueError:
+                return None
+    return None
+
+
+def _gap_field(f, *names):
+    # Diagnostic gaps are -1 before any ping; that is "none", not a gap.
+    v = _int_field(f, *names)
+    return v if v is not None and v >= 0 else None
 
 
 def parse_rows(text):
@@ -69,13 +119,54 @@ def parse_rows(text):
             m = CACHED_OF.search(line)
             if m and int(m.group(2).replace(",", "")) > 0:
                 hit = 100.0 * int(m.group(1).replace(",", "")) / int(m.group(2).replace(",", ""))
+        phase = f.get("phase") or f.get("keepalivePhase")
+        extra = {
+            "phase": phase if phase in PHASES else None,
+            "scheduled_gap": _gap_field(f, "scheduledGapMin", "keepaliveScheduledGapMin"),
+            "actual_gap": _gap_field(f, "actualGapMin", "keepaliveActualGapMin"),
+            "repopulated": _int_field(f, "repopulated", "keepaliveRepopulated"),
+            "repopulations": _int_field(f, "repopulations", "keepaliveRepopulations"),
+            "forward_spent_usd": _float_field(f, "forwardSpentUsd", "keepaliveForwardSpentUsd"),
+            "cap_fraction": _float_field(f, "capFraction", "keepaliveCapFraction"),
+        }
         if event == "stop":
             rows.append({"event": event, "gap": gap, "hit": hit,
-                         "stop": f.get("stopReason", "none")})
+                         "stop": f.get("stopReason", "none"), **extra})
         elif hit is not None:
             rows.append({"event": event, "gap": gap, "hit": min(max(hit, 0.0), 100.0),
-                         "app_changed": f.get("appVersionChanged") == "1"})
+                         "app_changed": f.get("appVersionChanged") == "1", **extra})
     return rows
+
+
+def fit_points(rows):
+    """(gap, hit) points for buckets/cliff fit: usable ping/return
+    rows except phase=protect. A repopulated=1 dense/ladder row is
+    kept -- exclusion is by phase-at-send, never by the flag."""
+    return [(r["gap"], r["hit"]) for r in rows
+            if r["event"] in ("ping", "return") and r.get("phase") != "protect"]
+
+
+def phase_counts(rows):
+    from collections import Counter
+    return Counter(r["phase"] for r in rows if r.get("phase") in PHASES)
+
+
+def repopulation_total(rows):
+    """Ping rows only: stop/return rows repeat the last ping."""
+    return sum(1 for r in rows
+               if r["event"] == "ping" and r.get("repopulated") == 1)
+
+
+def lateness(rows):
+    """(n, mean, max) scheduler lateness in minutes, ping rows with
+    both gaps; early pings count as 0 late, not negative."""
+    late = [max(0, r["actual_gap"] - r["scheduled_gap"]) for r in rows
+            if r["event"] == "ping"
+            and r.get("scheduled_gap") is not None
+            and r.get("actual_gap") is not None]
+    if not late:
+        return (0, None, None)
+    return (len(late), sum(late) / len(late), max(late))
 
 
 def sse(points, predict):
@@ -125,9 +216,21 @@ def analyze(points):
 
 
 def report(rows):
-    pts = [(r["gap"], r["hit"]) for r in rows if r["event"] in ("ping", "return")]
+    usable = [r for r in rows if r["event"] in ("ping", "return")]
+    pts = fit_points(rows)
     stops = [r for r in rows if r["event"] == "stop"]
-    print(f"usable gap rows: {len(pts)}  stop rows: {len(stops)}")
+    print(f"usable gap rows: {len(usable)}  fit rows: {len(pts)} "
+          f"(phase=protect excluded: {len(usable) - len(pts)})  "
+          f"stop rows: {len(stops)}")
+    counts = phase_counts(rows)
+    if counts:
+        print("  phases (all rows): " +
+              " ".join(f"{ph}={counts.get(ph, 0)}" for ph in PHASES))
+    print(f"  repopulations (ping rows repopulated=1): {repopulation_total(rows)}")
+    n_late, mean_late, max_late = lateness(rows)
+    if n_late:
+        print(f"  lateness actual-scheduled (ping rows): n={n_late} "
+              f"mean={mean_late:.1f}m max={max_late}m")
     buckets = [(0, 30), (30, 60), (60, 120), (120, 240), (240, 480), (480, 10**9)]
     for lo, hi in buckets:
         ys = [y for x, y in pts if lo <= x < hi]
@@ -148,8 +251,9 @@ def report(rows):
               f"{a['hit_above']:.1f}% above, R2={a['cliff_r2']:.2f}")
     print(f"verdict: {a['verdict']}")
     if a["verdict"].startswith("CLIFF"):
-        print(f"action: set keepalive interval just under {a['cliff_at']}m; "
-              "Option C 25->30m only pays if the cliff is beyond ~30m.")
+        print(f"action: keep spacing just under {a['cliff_at']}m; "
+              "the dense 15m cadence only pays if the cliff is beyond ~15m, "
+              "and ladder rungs past it are protect-backed probes, not coverage.")
     elif a["verdict"].startswith("SMOOTH"):
         print("action: keepalive cannot reset pressure eviction; expected value "
               "is negative — turn keepalive off and re-measure returns.")
@@ -177,6 +281,64 @@ def self_test():
     assert rows[0]["gap"] == 30 and abs(rows[0]["hit"] - 99.8) < 1e-9, rows
     assert rows[1]["gap"] == 25, rows  # effective gap = last ping touch
     assert len(rows) == 3, rows  # toolsChanged return excluded
+    assert rows[0]["phase"] is None and rows[0]["repopulated"] is None, rows
+    assert fit_points(rows) == [(30, 99.8), (25, 0.0)], rows  # legacy rows fit
+
+    # Phase fields: evicting dense ping (repopulated=1) stays in the
+    # fit; the protect ping after it is excluded; stop/return rows
+    # repeat last-ping state and must not double-count repopulations
+    # or lateness.
+    rows = parse_rows(
+        "event=ping idleSinceLastTouchMin=17 prefixTokens=400000 cachedTokens=399000 "
+        "intervalMin=15 hitPercent=99.8 phase=dense scheduledGapMin=15 actualGapMin=17 "
+        "repopulated=0 repopulations=0 forwardSpentUsd=0.000800 capFraction=0.250 stopReason=none\n"
+        "event=ping idleSinceLastTouchMin=47 prefixTokens=400000 cachedTokens=0 "
+        "intervalMin=15 hitPercent=0.0 phase=ladder scheduledGapMin=45 actualGapMin=47 "
+        "repopulated=1 repopulations=1 forwardSpentUsd=0.000000 capFraction=0.400 stopReason=none\n"
+        "event=ping idleSinceLastTouchMin=15 prefixTokens=400000 cachedTokens=400000 "
+        "intervalMin=15 hitPercent=100.0 phase=protect scheduledGapMin=15 actualGapMin=15 "
+        "repopulated=0 repopulations=1 forwardSpentUsd=0.000800 capFraction=0.400 stopReason=none\n"
+        "event=stop idleSinceLastTouchMin=15 prefixTokens=400000 cachedTokens=0 "
+        "intervalMin=15 hitPercent=0.0 phase=protect scheduledGapMin=15 actualGapMin=15 "
+        "repopulated=1 repopulations=1 forwardSpentUsd=0.001600 capFraction=0.400 "
+        "stopReason=cacheEvictedAgainAfterRepopulation\n"
+        "telemetryEvent=return;idleSinceLastTouchMin=300;keepalivePings=3;"
+        "keepaliveLastAgeMin=20;divergenceClass=appendOnly;keepalivePhase=ladder;"
+        "keepaliveScheduledGapMin=15;keepaliveActualGapMin=15;keepaliveRepopulated=0;"
+        "keepaliveRepopulations=1;keepaliveForwardSpentUsd=0.002400;"
+        "keepaliveCapFraction=0.400 399000 of 400000 tokens cached\n"
+        "telemetryEvent=return;idleSinceLastTouchMin=60;keepalivePings=0;"
+        "keepaliveLastAgeMin=-1;divergenceClass=appendOnly;keepalivePhase=dense;"
+        "keepaliveScheduledGapMin=-1;keepaliveActualGapMin=-1;keepaliveRepopulated=0;"
+        "keepaliveRepopulations=0;keepaliveForwardSpentUsd=0.000000;"
+        "keepaliveCapFraction=0.000 400000 of 400000 tokens cached\n"
+        "event=ping idleSinceLastTouchMin=15 prefixTokens=400000 cachedTokens=400000 "
+        "hitPercent=100.0 phase=bogus scheduledGapMin=15 actualGapMin=14 stopReason=none\n")
+    assert len(rows) == 7, rows
+    dense, evict, protect, stop, ret, fresh, bogus = rows
+    assert (dense["phase"], dense["scheduled_gap"], dense["actual_gap"]) == ("dense", 15, 17)
+    assert dense["repopulated"] == 0 and dense["repopulations"] == 0
+    assert abs(dense["forward_spent_usd"] - 0.0008) < 1e-12
+    assert abs(dense["cap_fraction"] - 0.25) < 1e-12
+    assert evict["phase"] == "ladder" and evict["repopulated"] == 1
+    assert evict["repopulations"] == 1 and evict["forward_spent_usd"] == 0.0
+    assert protect["phase"] == "protect" and stop["phase"] == "protect"
+    assert stop["repopulated"] == 1 and stop["repopulations"] == 1
+    assert ret["phase"] == "ladder" and ret["gap"] == 20, ret  # diagnostic names
+    assert ret["scheduled_gap"] == 15 and ret["repopulations"] == 1
+    assert abs(ret["forward_spent_usd"] - 0.0024) < 1e-12
+    assert abs(ret["cap_fraction"] - 0.4) < 1e-12
+    assert fresh["scheduled_gap"] is None and fresh["actual_gap"] is None, fresh
+    assert bogus["phase"] is None, bogus  # unknown phase is not stored
+    # Fit keeps the repopulated=1 ladder row, drops only protect.
+    assert fit_points(rows) == [(17, 99.8), (47, 0.0), (20, 99.75),
+                                (60, 100.0), (15, 100.0)], fit_points(rows)
+    assert phase_counts(rows) == {"dense": 2, "ladder": 2, "protect": 2}
+    assert repopulation_total(rows) == 1, rows  # stop repeat not counted
+    n_late, mean_late, max_late = lateness(rows)
+    assert (n_late, max_late) == (4, 2), (n_late, mean_late, max_late)
+    assert abs(mean_late - 1.0) < 1e-12  # 2,2,0,0 (early clamps to 0)
+    assert lateness([]) == (0, None, None)
     print("self-test OK")
 
 

@@ -1505,7 +1505,7 @@
     <string name="restore_everything_merge">合併</string>
     <string name="restore_everything_replace">取代</string>
     <string name="cache_keepalive_title">Meta 快取保活</string>
-    <string name="cache_keepalive_on">開啟：當大型 Ember 1.1 聊天變為閒置時，為最多 3 個最大的符合條件聊天重放確切的快取前綴，首次 ping 在閒置 25 分鐘後，之後在完全命中後逐步拉長間隔探測（30、45、60、90，最多 120 分鐘），前提是 24h 保留證明能維持前綴；驅逐後則以已證明的最大間隔為上限（保留更長的所選間隔）。需要開啟上方的 Meta 24h 快取保留；保留關閉時不會傳送任何 ping。驅逐和路由是機率性的，因此這能提高機會，但不保證命中。僅限 Ember，適用上限。</string>
+    <string name="cache_keepalive_on">開啟：當大型 Ember 1.1 聊天變為閒置時，為最多 3 個最大的符合條件聊天重放確切的快取前綴，首次 ping 在閒置 15 分鐘後，之後在完全命中後逐步拉長間隔探測（20、25、30、45、60、90，最多 120 分鐘），前提是 24h 保留證明能維持前綴；驅逐後則以已證明的最大間隔為上限（保留更長的所選間隔）。需要開啟上方的 Meta 24h 快取保留；保留關閉時不會傳送任何 ping。驅逐和路由是機率性的，因此這能提高機會，但不保證命中。僅限 Ember，適用上限。</string>
     <string name="cache_keepalive_off">關閉：不傳送背景快取 ping。閒置的 Meta 快取可能被驅逐，下一輪將按無快取計費。</string>
     <string name="cache_keepalive_interval">閒置間隔</string>
     <string name="cache_keepalive_max_pings">每個閒置期間的最大 ping 數</string>

@@ -3761,8 +3761,11 @@ private suspend fun LazyListState.scrollToEnd(tail: Int = 0, shouldScroll: () ->
             scrollToItem(action.index)
             // The jump case starts with the last item uncomposed, so only
             // the jump's own measure can make it the last visible item.
+            // Re-check shouldScroll() each frame so a user grab mid-wait
+            // exits early instead of holding for up to 30 frames; the
+            // snap guards below still gate the actual snap.
             var frames = 0
-            while (frames < 30 &&
+            while (frames < 30 && shouldScroll() &&
                 layoutInfo.visibleItemsInfo.lastOrNull()?.index != action.index) {
                 withFrameNanos { }
                 frames++

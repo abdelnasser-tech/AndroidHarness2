@@ -1,14 +1,32 @@
 # Gap closers 4.1-100, deferred report
 
-Status in 4.1-103: the 4.1-101 verifier false recheck fix (a recheck
-is no longer owed when the recorded check evidence already proves the
-result) and every other implemented item below are carried forward
-unchanged in behavior. The 4.1-102 max-cache keepalive HTTP 400 fix
-does not promote any item below, and the deferred list below remains
-accurate and deferred in 4.1-102: no deferred item is promoted by
-4.1-102, and the device proof owed at the end of the list is still
-owed, plus the false recheck case and the keepalive HTTP 400 case on
-device.
+Status in 4.1-104 (versionCode 144): the 4.1-101 verifier false recheck
+fix and every other implemented item below are carried forward; the
+4.1-102 max-cache keepalive HTTP 400 fix, the 4.1-103 notification
+9101 Option B static-segment change, and the 4.1-104 keepalive cadence
+redesign (dense 15m fixed through 120 idle minutes, ladder
+20/25/30/45/60/90/120 with a 10m evidence floor, first-eviction
+protection max 8 pings/2h with one repopulation per idle period and a
+second-eviction stop, forward budget at 0.25/0.40/0.50 and 0.60 only
+for proven overnight, pre-fire likely-cold $0 skip, metered due+5
+dense/protect and due+30 wider ladder, stored-25 auto-migration to 15
+with sparse 30m+ kept exact, legacy repopulate-stop re-arm once after
+update only within 2h, telemetry phase/gap/repopulated/forward-spend/
+cap-fraction fields, scroll polish, and tool schemas frozen out for
+the chat with stub/tail-only loading) promote no item below. The
+deferred list remains accurate and deferred in 4.1-104. Nominal
+keepalive coverage is the 16th ping at 630 idle minutes, not overnight
+at 1,570; no 22-minute TTL is claimed. Notification 9101 Option B
+FAILED on device (4.1-103 unsnoozed, 60-second active-shade logcat:
+851 progressSegments lines, 14.18/s; idle readback PROMOTED_ONGOING
+plus progressSegments x1, mIsPromotion=false despite the Now Bar
+chip, and nothing gates on mIsPromotion). Option A BigText-only is
+implemented in 4.1-104, not pending: zero progress extras, idle
+explicitly setRequestPromotedOngoing(false), active-to-idle forced
+repost. Do not re-snooze 9101; device retest after install is owed. Device proof owed at
+the end of the list is still owed, plus the false recheck case, the
+keepalive HTTP 400 case, the 4.1-104 keepalive/tool-freeze/scroll
+cases, and the 9101 Option A retest on device after install.
 
 Implemented in 4.1-100: exit honesty (device-owner masked chain veto,
 logcat partial output not ok, single bg_list failed/missing not ok,
@@ -53,5 +71,8 @@ Deferred, with reason:
 - Whole-turn copy completeness manifest and missing-result markers,
   provider debug provenance header, embedded head in every export.
 - Device proof owed: keyboard, question scale, notification snooze
-  readback on the snoozed device, cache keepalive coverage, breaker
-  behavior on real repeated failures.
+  readback plus 9101 Option A retest after install: idle/active
+  dumpsys and 60-second logcat expecting zero progressSegments and
+  idle not PROMOTED_ONGOING (do not re-snooze 9101; Option B already
+  failed at 851 lines/60s, 14.18/s), cache keepalive coverage, breaker behavior on real
+  repeated failures.

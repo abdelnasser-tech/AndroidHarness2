@@ -139,9 +139,9 @@ data class AppSettings(
     /**
      * Exact-prefix cache keepalive for recently active large Ember chats.
      * Default on only because policy gates it to exact Meta Ember 1.1,
-     * at least 100k context tokens, a first ping at 25 idle minutes
-     * (a longer configured interval is kept), then retention-probe
-     * spacing (30/45/60/90/120m after full hits, evidence-capped),
+     * at least 100k context tokens, a first ping at 15 idle minutes
+     * by default (a longer configured interval is kept), then spacing
+     * probes (30/45/60/90/120m after full hits, evidence-capped),
      * 24 pings, 30 hours, a budget of half the cold-miss saving
      * (rising to 60 percent after 7 idle hours only at 45m or
      * shorter spacing with a full-hit streak, so short proven
@@ -149,7 +149,7 @@ data class AppSettings(
      * total cap. Other models never ping.
      */
     val cacheKeepaliveEnabled: Boolean = true,
-    val cacheKeepaliveIntervalMinutes: Int = 25,
+    val cacheKeepaliveIntervalMinutes: Int = 15,
     val cacheKeepaliveMaxPings: Int = 24,
     /**
      * Provider model auto-refresh: catalogs refresh on app start and
@@ -523,6 +523,11 @@ class SettingsRepository(private val context: Context) {
         val META_REASONING_SUMMARY = stringPreferencesKey("meta_reasoning_summary")
         val CACHE_KEEPALIVE_ENABLED = booleanPreferencesKey("cache_keepalive_enabled")
         val CACHE_KEEPALIVE_INTERVAL = intPreferencesKey("cache_keepalive_interval_minutes")
+        // One-time 4.1-104 migration: a stored 25 was the old default, so it
+        // reads as the new 15 default until the user explicitly picks an
+        // interval (setter/restore set this, so re-selecting 25 sticks).
+        val CACHE_KEEPALIVE_INTERVAL_15M_MIGRATED =
+            booleanPreferencesKey("cache_keepalive_interval_15m_migrated")
         val CACHE_KEEPALIVE_MAX_PINGS = intPreferencesKey("cache_keepalive_max_pings")
         val MODEL_AUTO_REFRESH_ENABLED = booleanPreferencesKey("model_auto_refresh_enabled")
         val MODEL_AUTO_REFRESH_INTERVAL = intPreferencesKey("model_auto_refresh_interval_hours")
@@ -708,7 +713,9 @@ class SettingsRepository(private val context: Context) {
                 ?: MetaReasoningSummary.DETAILED,
             cacheKeepaliveEnabled = prefs[Keys.CACHE_KEEPALIVE_ENABLED] ?: true,
             cacheKeepaliveIntervalMinutes = prefs[Keys.CACHE_KEEPALIVE_INTERVAL]
-                ?.takeIf { it in setOf(10, 15, 25, 30, 45, 60) } ?: 10,
+                ?.takeIf { it in setOf(15, 25, 30, 45, 60) }
+                ?.let { if (it == 25 && prefs[Keys.CACHE_KEEPALIVE_INTERVAL_15M_MIGRATED] != true) 15 else it }
+                ?: 15,
             cacheKeepaliveMaxPings = prefs[Keys.CACHE_KEEPALIVE_MAX_PINGS]
                 ?.takeIf { it in setOf(4, 8, 12, 24, 36) } ?: 24,
             modelAutoRefreshEnabled = prefs[Keys.MODEL_AUTO_REFRESH_ENABLED] ?: true,
@@ -948,7 +955,8 @@ class SettingsRepository(private val context: Context) {
             p[Keys.META_REASONING_SUMMARY] = s.metaReasoningSummary.name
             p[Keys.CACHE_KEEPALIVE_ENABLED] = s.cacheKeepaliveEnabled
             p[Keys.CACHE_KEEPALIVE_INTERVAL] = s.cacheKeepaliveIntervalMinutes
-                .takeIf { it in setOf(10, 15, 25, 30, 45, 60) } ?: 10
+                .takeIf { it in setOf(15, 25, 30, 45, 60) } ?: 15
+            p[Keys.CACHE_KEEPALIVE_INTERVAL_15M_MIGRATED] = true
             p[Keys.CACHE_KEEPALIVE_MAX_PINGS] = s.cacheKeepaliveMaxPings
                 .takeIf { it in setOf(4, 8, 12, 24, 36) } ?: 24
             p[Keys.MODEL_AUTO_REFRESH_ENABLED] = s.modelAutoRefreshEnabled
@@ -1288,8 +1296,11 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setCacheKeepaliveIntervalMinutes(minutes: Int) {
-        val value = minutes.takeIf { it in setOf(10, 15, 25, 30, 45, 60) } ?: 10
-        context.settingsStore.edit { it[Keys.CACHE_KEEPALIVE_INTERVAL] = value }
+        val value = minutes.takeIf { it in setOf(15, 25, 30, 45, 60) } ?: 15
+        context.settingsStore.edit {
+            it[Keys.CACHE_KEEPALIVE_INTERVAL] = value
+            it[Keys.CACHE_KEEPALIVE_INTERVAL_15M_MIGRATED] = true
+        }
     }
 
     suspend fun setCacheKeepaliveMaxPings(maxPings: Int) {

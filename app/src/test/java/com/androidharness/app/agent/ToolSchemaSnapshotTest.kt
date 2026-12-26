@@ -695,14 +695,14 @@ class ToolSchemaSnapshotTest {
         val index = names(first.attached).indexOf("mcp__gone__tool")
         assertTrue(index >= 0)
         // Plugin vanishes (missing/slow MCP): schema stays at its
-        // index, call is gated with the frozen-until-fold error.
+        // index, call is gated with the frozen-for-this-chat error.
         val gone = resolve(ToolSchemaSnapshotStore(dir),
             candidates = listOf(schema("read_file"), schema("shell")))
         assertEquals(first.attached, gone.attached)
         assertEquals(index, names(gone.attached).indexOf("mcp__gone__tool"))
         val error = gone.blockedTools.getValue("mcp__gone__tool")
         assertTrue(error.contains("unavailable"))
-        assertTrue(error.contains("frozen index until the next compaction fold"))
+        assertTrue(error.contains("frozen index for this chat"))
     }
 
     @Test

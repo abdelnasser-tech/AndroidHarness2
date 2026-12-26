@@ -17,15 +17,12 @@ import org.junit.Test
  * through postRunningNotification, and the watchdog no longer
  * cancels/reposts or polls while idle.
  *
- * Option B tradeoff, deliberate: while promoted, the style is a
- * static determinate ProgressStyle at progress 100 with one red
- * segment of length 100, i.e. a full static red bar/squiggly, not
- * fractional progress. That keeps the squiggly shape without the
- * per-frame indeterminate animation. If the 60-second S25 Ultra
- * logcat still shows progressSegments spam on bind, Option A
- * (BigText-only promoted, zero progressSegments) is the immediate
- * next commit and the squiggly is traded away; do not reintroduce
- * indeterminate plus a segment without device evidence. CI green
+ * Option B failed on device: 4.1-103 unsnoozed, 60s active shade
+ * logcat on S25 Ultra showed progressSegments 851 lines
+ * (14.18/s, SystemUI Bundle Parcelable[]/ArrayList). Option A is
+ * now pinned: BigText-only promoted and idle, zero progress
+ * style/segments/extras, promoted+shortCriticalText active only,
+ * idle explicitly not promoted. Do not re-snooze 9101. CI green
  * is not One UI device proof.
  *
  * Scope: notification only. Nothing here touches cache identity,
@@ -137,7 +134,7 @@ class RunningNotificationTest {
     }
 
     @Test
-    fun `builder is one style per state with static red segment and no tracker`() {
+    fun `builder is BigText only with zero progress extras`() {
         val build = build
         assertTrue(build.contains("NotificationCompat.Builder(this, CHANNEL_ID)"))
         assertTrue(build.contains(".setContentTitle(\"AndroidHarness\")"))
@@ -153,44 +150,33 @@ class RunningNotificationTest {
         assertTrue(build.contains("PendingPrompt.Kind.ENVIRONMENT"))
         assertTrue(build.contains("PendingPrompt.Kind.QUESTION"))
 
-        // One style per state, set once per branch: the old
-        // unconditional BigTextStyle silently overwritten by a second
-        // promoted setStyle cannot come back. Branch order pins it:
-        // if (promoted) ProgressStyle, else BigTextStyle.
-        assertTrue(occurrences(build, ".setStyle(") in 1..2)
-        // Promoted branch: static determinate full red segment.
-        assertTrue(build.contains("if (promoted)"))
-        assertTrue(build.contains("NotificationCompat.ProgressStyle()"))
-        assertTrue(build.contains(".setStyledByProgress(false)"))
-        assertTrue(build.contains(".setProgress(100)"))
-        assertEquals(1, occurrences(build, "addProgressSegment("))
-        assertEquals(1, occurrences(build, "Segment(100)"))
-        // Accent used exactly twice in the builder: setColor + segment.
-        assertEquals(2, occurrences(build, "RUNNING_NOTIFICATION_ACCENT"))
-        // Non-promoted (idle or canPost false): plain BigText card,
-        // in the else branch after the promoted ProgressStyle.
-        val progressAt = build.indexOf("NotificationCompat.ProgressStyle()")
-        val elseAt = build.indexOf("else", progressAt)
-        assertTrue(progressAt >= 0 && elseAt > progressAt)
-        assertTrue(
-            elseAt <
-                build.indexOf(
-                    "NotificationCompat.BigTextStyle().bigText(displayedText)",
-                ),
-        )
-        // Promotion request and short text only under promoted.
-        assertEquals(1, occurrences(build, ".setRequestPromotedOngoing(true)"))
-        assertEquals(1, occurrences(build, ".setShortCriticalText("))
-        assertTrue(
-            build.indexOf("if (promoted)") <
-                build.indexOf(".setRequestPromotedOngoing(true)"),
-        )
-
-        // The bug, pinned absent everywhere, not just in the builder.
+        // Option A: exactly one BigText style, zero progress
+        // style/segment/progress calls anywhere in source.
+        assertEquals(1, occurrences(build, ".setStyle("))
+        assertTrue(build.contains(
+            "NotificationCompat.BigTextStyle().bigText(displayedText)"))
+        assertFalse(source.contains("ProgressStyle"))
+        assertFalse(source.contains("addProgressSegment"))
+        assertFalse(source.contains("Segment("))
+        assertFalse(source.contains("setProgress"))
         assertFalse(source.contains("setProgressIndeterminate"))
+        assertFalse(source.contains("progressSegments"))
+        assertFalse(source.contains("setStyledByProgress"))
         assertFalse(build.contains("TrackerIcon"))
-        assertFalse(build.contains("setProgressStartIcon"))
-        assertFalse(build.contains("setProgressEndIcon"))
+        // Accent once in builder: setColor only.
+        assertEquals(1, occurrences(build, "RUNNING_NOTIFICATION_ACCENT"))
+        // Promoted active only; idle explicitly not promoted.
+        assertEquals(1, occurrences(build, ".setRequestPromotedOngoing(true)"))
+        assertEquals(1, occurrences(build, ".setRequestPromotedOngoing(false)"))
+        assertEquals(1, occurrences(build, ".setShortCriticalText("))
+        assertTrue(build.indexOf("if (promoted)") <
+            build.indexOf(".setRequestPromotedOngoing(true)"))
+        assertTrue(build.indexOf(".setRequestPromotedOngoing(true)") <
+            build.indexOf(".setRequestPromotedOngoing(false)"))
+        // Active -> idle forced repost clears promotion promptly.
+        assertTrue(post.contains(
+            "lastPostedKey?.promoted == true && !built.key.promoted"))
+        assertTrue(post.contains("force = forcePost"))
         assertFalse(build.contains("setGroup("))
         assertFalse(build.contains("ongoingActivityNoti"))
         assertFalse(build.contains("setPriority("))
@@ -206,8 +192,7 @@ class RunningNotificationTest {
         assertFalse(build.contains("listOfNotNull"))
         assertFalse(build.contains("joinToString"))
 
-        // One named accent constant, exact red, used by both the
-        // builder color and the segment; the literal occurs once.
+        // One named accent constant, exact red; literal once.
         assertEquals(0xFFFF0000.toInt(), RUNNING_NOTIFICATION_ACCENT)
         assertEquals(1, occurrences(source, "0xFFFF0000"))
         assertTrue(build.contains(".setColor(RUNNING_NOTIFICATION_ACCENT)"))
@@ -226,12 +211,12 @@ class RunningNotificationTest {
 
     @Test
     fun `promoted decision requires every gate including canPost`() {
-        // All gates open, canPost true: promoted (ProgressStyle path).
+        // All gates open, canPost true: promoted (BigText path).
         assertTrue(promotedDecision())
         // canPost false: not promoted, even with everything else open.
         // Combined with the builder pin above (else-branch BigText,
         // single setStyle), this is the plain BigText ongoing card
-        // with no promotion request and no ProgressStyle.
+        // with explicit no-promotion and no progress extras.
         assertFalse(promotedDecision(canPostPromotedNotifications = false))
         // Every other gate independently blocks promotion.
         assertFalse(promotedDecision(alertsEnabled = false))

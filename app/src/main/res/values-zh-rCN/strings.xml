@@ -1538,7 +1538,7 @@
     <string name="restore_everything_merge">合并</string>
     <string name="restore_everything_replace">替换</string>
     <string name="cache_keepalive_title">Meta 缓存保活</string>
-    <string name="cache_keepalive_on">开启：当大型 Ember 1.1 聊天变为空闲时，为最多 3 个最大的符合条件聊天重放确切的缓存前缀，首次 ping 在空闲 25 分钟后，之后在完全命中后逐步拉长间隔探测（30、45、60、90，最多 120 分钟），前提是 24h 保留证明能维持前缀；驱逐后则以已证明的最大间隔为上限（保留更长的所选间隔）。需要开启上方的 Meta 24h 缓存保留；保留关闭时不会发送任何 ping。驱逐和路由是概率性的，因此这能提高机会，但不保证命中。仅限 Ember，适用上限。</string>
+    <string name="cache_keepalive_on">开启：当大型 Ember 1.1 聊天变为空闲时，为最多 3 个最大的符合条件聊天重放确切的缓存前缀，首次 ping 在空闲 15 分钟后，之后在完全命中后逐步拉长间隔探测（20、25、30、45、60、90，最多 120 分钟），前提是 24h 保留证明能维持前缀；驱逐后则以已证明的最大间隔为上限（保留更长的所选间隔）。需要开启上方的 Meta 24h 缓存保留；保留关闭时不会发送任何 ping。驱逐和路由是概率性的，因此这能提高机会，但不保证命中。仅限 Ember，适用上限。</string>
     <string name="cache_keepalive_off">关闭：不发送后台缓存 ping。空闲的 Meta 缓存可能被驱逐，下一轮将按无缓存计费。</string>
     <string name="cache_keepalive_interval">空闲间隔</string>
     <string name="cache_keepalive_max_pings">每个空闲期间的最大 ping 数</string>

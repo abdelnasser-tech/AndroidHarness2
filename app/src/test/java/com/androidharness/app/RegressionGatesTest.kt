@@ -24,8 +24,17 @@ class RegressionGatesTest {
         // pinned regression method while its class keeps running.
         assertTrue(script.contains("executed 0 tests"))
         assertTrue(script.contains("required regression method not executed"))
+        // Max-cache gate carries the economics stress and proof-suite
+        // classes (class-level; their schedule method names churn),
+        // not just the compactor/keepalive classes.
+        for (cls in listOf("agent.HistoryCompactorTest",
+            "agent.CacheKeepaliveTest",
+            "agent.CacheEconomicsStressTest",
+            "agent.ProofSuiteTest")) {
+            assertTrue(cls, script.contains(cls))
+        }
         for (method in listOf(
-            "builder is one style per state with static red segment and no tracker",
+            "builder is BigText only with zero progress extras",
             "channels exist before forced post in onCreate and onStartCommand forces",
             "card shell and header stay vanilla",
             "exact upstream render and no summary or redesign",
@@ -45,7 +54,9 @@ class RegressionGatesTest {
             "chain recheck recovers and read only shell does not stale",
             "keepalive 400 cold return exact fixture names cause pending and stop",
             "keepalive stop reason token is not truncated at 48 chars",
-            "long stop reason and pending names survive verbatim, secret drops")) {
+            "long stop reason and pending names survive verbatim, secret drops",
+            "repeated folds shrink and the folded prefix is byte stable",
+            "compactionThresholdProofPin")) {
             assertTrue(method, script.contains(method))
         }
         for (workflow in listOf(".github/workflows/androidharness2-build.yml",

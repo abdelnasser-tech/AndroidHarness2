@@ -360,7 +360,15 @@ data class CacheDiagnostics(
             "keepaliveStopErrorCode", "keepaliveStopErrorParam",
             "keepaliveStopMessage",
             "keepaliveIntervalMin", "keepaliveFullHitStreak",
-            "keepaliveOverdueMin", "keepaliveLastMainAgeMin", "tailEffect",
+            "keepaliveOverdueMin", "keepaliveLastMainAgeMin",
+            // Repopulation/forward-spend diagnostics (dense/ladder/
+            // protect phase, scheduled vs actual gap, forward spend
+            // and cap fraction). Diagnostic only: these names enter
+            // identityDetail storage, never the wire or prompt.
+            "keepalivePhase", "keepaliveScheduledGapMin",
+            "keepaliveActualGapMin", "keepaliveRepopulated",
+            "keepaliveRepopulations", "keepaliveForwardSpentUsd",
+            "keepaliveCapFraction", "tailEffect",
             "stallKind", "stallMs", "stallRetry", "stallIdentity", "networkKind",
             "responsesDedupe", "msgMutation", "msgTailDistance",
             "tailAdjacentCandidate", "requestClass",
@@ -382,9 +390,14 @@ data class CacheDiagnostics(
         // the old 48-char bound cut a ping-failed HTTP 400 reason
         // off at the status code, hiding the provider detail after
         // it. Still a bounded label, never free text with separators.
+        // Decimal arm is bounded at 3 integer and 6 fraction digits:
+        // wide enough for keepaliveForwardSpentUsd (%.6f, e.g.
+        // 0.000000) and keepaliveCapFraction (%.3f, e.g. 0.250),
+        // which the old 1-or-4-fraction-digit arms dropped whole,
+        // while overlong or signed decimals still fail closed.
         private val IDENTITY_VALUE = Regex(
             "same|changed|unknown|append\\(\\+\\d{1,6}\\)|sent|notSent|" +
-                "-?\\d{1,9}|\\d{1,3}\\.\\d|\\d{1,3}\\.\\d{4}|" +
+                "-?\\d{1,9}|\\d{1,3}\\.\\d{1,6}|" +
                 "[a-z][a-zA-Z0-9]{0,95}|\\d{1,9}->\\d{1,9}|" +
                 "\\d{1,6}:[a-zA-Z]{1,32}:chars[\\d?]{1,9}->[\\d?]{1,9}:count\\d{1,6}->\\d{1,6}"
         )

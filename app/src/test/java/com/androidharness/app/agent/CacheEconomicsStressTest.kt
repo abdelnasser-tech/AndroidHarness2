@@ -2,16 +2,20 @@ package com.androidharness.app.agent
 
 import com.androidharness.app.core.Role
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.random.Random
 
 /**
  * Stress matrix for keepalive economics and compaction sizing.
- * Mirrors the manager loop (reserve pricing, backoff, eviction stop,
- * duration/ping/budget caps) over prefix sizes, hit rates, and idle
- * spans, and fuzzes retained-tail selection. Ember prices pinned
- * here match ModelsDev.metaCachePrices for muse-ember-1.1.
+ * The ping loop routes through the production seams
+ * ([CacheKeepalivePolicy.nextIntervalMinutes] for spacing and
+ * [keepaliveAfterPingDecision] for stop/protect/budget decisions)
+ * instead of mirroring the manager logic, so a policy change that
+ * breaks coverage or spend fails here. Ember prices pinned here
+ * match ModelsDev.metaCachePrices for muse-ember-1.1: cached
+ * $0.002/1M, uncached $0.07/1M, output $0.35/1M.
  */
 class CacheEconomicsStressTest {
     private data class Run(
@@ -20,101 +24,396 @@ class CacheEconomicsStressTest {
         val lastPingMinute: Int,
         val budgetUsd: Double,
         val coldMissExtraUsd: Double,
+        val gaps: List<Int>,
+        val repopulations: Int,
+        val budgetBaselineUsd: Double,
+        val forwardSpentUsd: Double,
+        val stopDetail: String?,
     )
 
     private fun simulate(
         tokens: Int,
         hitRate: Double,
-        baseInterval: Int = 10,
+        baseInterval: Int = CacheKeepalivePolicy.START_INTERVAL_MINUTES,
         maxPings: Int = 24,
         idleMinutes: Int = 24 * 60,
         finalTurnBoundTokens: Int = 0,
         outputTokens: Int = CacheKeepalivePolicy.PING_MAX_OUTPUT_TOKENS,
+        hitRateForPing: ((Int) -> Double)? = null,
     ): Run? {
         val economics = CacheKeepalivePolicy.economics(
             "muse-ember-1.1", tokens, finalTurnBoundTokens) ?: return null
-        val budget = CacheKeepalivePolicy.maxTotalCostUsd(economics)
         var spent = 0.0
-        var lastCost = 0.0
         var pings = 0
         var minute = 0
         var streak = 0
-        var gap = CacheKeepalivePolicy.startingIntervalMinutes(baseInterval)
+        var evidence = CacheKeepalivePolicy.Evidence()
+        var gap = CacheKeepalivePolicy.nextIntervalMinutes(
+            baseInterval, 0, 0, evidence, 0L)
+        var currentInterval = gap
         var lastPing = 0
-        while (true) {
-            val reserve = CacheKeepalivePolicy.nextPingReserveUsd(economics, lastCost)
-            if (CacheKeepalivePolicy.shouldContinueReason(
-                    pings, maxPings, 0L,
-                    (minute + gap).toLong() * 60_000L,
-                    spent, reserve, budget,
-                ) != null) break
+        val gaps = mutableListOf<Int>()
+        var repopulations = 0
+        var budgetBaseline = 0.0
+        var protectionEndsAt = 0L
+        var protectionRemaining = 0
+        var stopDetail: String? = null
+        while (pings < 200) {
             if (minute + gap > idleMinutes) break
             minute += gap
             pings++
             lastPing = minute
-            val cost = tokens * hitRate * 0.002 / 1_000_000.0 +
-                tokens * (1.0 - hitRate) * 0.07 / 1_000_000.0 +
+            gaps += gap
+            val hit = hitRateForPing?.invoke(pings) ?: hitRate
+            val cost = tokens * hit * 0.002 / 1_000_000.0 +
+                tokens * (1.0 - hit) * 0.07 / 1_000_000.0 +
                 outputTokens * 0.35 / 1_000_000.0
             spent += cost
-            lastCost = cost
             streak = CacheKeepalivePolicy.nextFullHitStreak(
-                streak, (tokens * hitRate).toInt(), tokens)
-            if (hitRate * 100.0 < CacheKeepalivePolicy.EVICTION_STOP_HIT_PERCENT) break
-            gap = CacheKeepalivePolicy.backoffIntervalMinutes(baseInterval, streak)
+                streak, (tokens * hit).toInt(), tokens)
+            val provenBefore = evidence.provenSurvivalMinutes
+            evidence = CacheKeepalivePolicy.recordEvidence(
+                evidence, gap, hit * 100.0, minute * 60_000L)
+            // Same protection-interval derivation as the manager:
+            // a first eviction protects at 10m (gap <= 20m) or 15m,
+            // protection keeps its interval, otherwise no override.
+            val protectionInterval = when {
+                hit * 100.0 < CacheKeepalivePolicy.EVICTION_STOP_HIT_PERCENT &&
+                    repopulations == 0 ->
+                    if (gap <= 20) CacheKeepalivePolicy.DENSE_FALLBACK_MINUTES
+                    else CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES
+                repopulations > 0 -> currentInterval
+                    .takeIf { it in 10..15 }
+                    ?: CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES
+                else -> 0
+            }
+            val nextInterval = CacheKeepalivePolicy.nextIntervalMinutes(
+                baseInterval, minute, streak, evidence,
+                minute * 60_000L, protectionInterval)
+            val decision = keepaliveAfterPingDecision(
+                measured = true,
+                hitPercent = hit * 100.0,
+                idleGapMinutes = gap,
+                evidence = evidence,
+                provenSurvivalMinutesBefore = provenBefore,
+                pingsSentAfter = pings,
+                maxPingsSetting = maxPings,
+                startedAt = 0L,
+                now = minute * 60_000L,
+                totalCostUsdAfter = spent,
+                lastCostUsd = cost,
+                economics = economics,
+                nextIntervalMinutes = nextInterval,
+                fullHitStreak = streak,
+                priorRepopulations = repopulations,
+                priorBudgetBaselineUsd = budgetBaseline,
+                priorProtectionEndsAt = protectionEndsAt,
+                priorProtectionPingsRemaining = protectionRemaining,
+                globalEntries = emptyList(),
+                pingDetail = "ping",
+            )
+            repopulations = decision.repopulations
+            budgetBaseline = decision.budgetBaselineUsd
+            protectionEndsAt = decision.protectionEndsAt
+            protectionRemaining = decision.protectionPingsRemaining
+            stopDetail = decision.stopDetail
+            if (stopDetail != null) break
+            gap = nextInterval
+            currentInterval = nextInterval
         }
-        return Run(pings, spent, lastPing, budget,
-            economics.coldMissExtraUsd)
+        return Run(
+            pings, spent, lastPing,
+            CacheKeepalivePolicy.maxTotalCostUsd(economics),
+            economics.coldMissExtraUsd, gaps, repopulations,
+            budgetBaseline,
+            CacheKeepalivePolicy.forwardSpentUsd(spent, budgetBaseline),
+            stopDetail,
+        )
     }
 
-    @Test fun `option C matrix spends within half the saving or stops on eviction`() {
+    @Test fun `dense matrix spends within the dense tranche or protects then stops`() {
         for (tokens in listOf(50_000, 100_000, 200_000, 365_854, 443_820, 650_000, 850_000, 900_000)) {
             for (hit in listOf(1.0, 0.995, 0.95, 0.90, 0.75, 0.50, 0.0)) {
                 val run = simulate(tokens, hit)
                 if (tokens < CacheKeepalivePolicy.MIN_CONTEXT_TOKENS) {
-                    assertEquals("below minimum must be ineligible", null, run)
+                    assertNull("below minimum must be ineligible", run)
                     continue
                 }
                 run!!
+                // Break-even is exactly 34 at every size: the cold
+                // extra (0.07 - 0.002) is 34x the cached price.
+                val economics = CacheKeepalivePolicy.economics(
+                    "muse-ember-1.1", tokens, 0)!!
+                assertEquals("$tokens break-even", 34.0,
+                    economics.breakEvenPings, 1e-9)
+                assertEquals(34.0 * economics.cachedPingCostUsd,
+                    economics.coldMissExtraUsd, 1e-9)
                 if (hit >= 0.95) {
-                    // Continuing pings stay within the 50 percent
-                    // budget (plus the 16-token ping output per
-                    // ping, which the input-only reserve does not
-                    // price on the first ping).
-                    assertTrue("$tokens/$hit spent ${run.spentUsd} > budget ${run.budgetUsd}",
-                        run.spentUsd <= run.budgetUsd +
-                            run.pings * CacheKeepalivePolicy.PING_MAX_OUTPUT_TOKENS *
-                            0.35 / 1_000_000.0 + 1e-9)
+                    // No eviction: spend stays inside the base
+                    // 50 percent budget and well under one cold
+                    // miss. Exact counts are scale-invariant.
+                    assertTrue("$tokens/$hit spent ${run.spentUsd} over base budget",
+                        run.spentUsd <=
+                            CacheKeepalivePolicy.BASE_BUDGET_FRACTION *
+                            run.coldMissExtraUsd + 1e-9)
                     assertTrue(run.spentUsd < run.coldMissExtraUsd)
+                    assertEquals(0, run.repopulations)
+                    when (hit) {
+                        1.0 -> {
+                            assertEquals("$tokens pings", 16, run.pings)
+                            assertEquals(630, run.lastPingMinute)
+                        }
+                        0.995 -> {
+                            assertEquals("$tokens pings", 7, run.pings)
+                            assertEquals(105, run.lastPingMinute)
+                        }
+                        else -> {
+                            assertEquals("$tokens pings", 3, run.pings)
+                            assertEquals(45, run.lastPingMinute)
+                        }
+                    }
+                } else {
+                    // First eviction (<95%) repopulates and protects
+                    // instead of stopping; the second eviction at
+                    // the 10m protection interval stops the period.
+                    assertEquals("$tokens/$hit pings", 2, run.pings)
+                    assertEquals(listOf(15, 10), run.gaps)
+                    assertEquals(25, run.lastPingMinute)
+                    assertEquals(1, run.repopulations)
+                    assertTrue(run.stopDetail!!.contains("evicted again"))
+                    // Forward spend excludes the sunk first
+                    // repopulation: only the second ping counts.
+                    assertTrue(run.budgetBaselineUsd > 0.0)
+                    assertEquals(run.spentUsd - run.budgetBaselineUsd,
+                        run.forwardSpentUsd, 1e-9)
+                    assertTrue(run.forwardSpentUsd < run.spentUsd)
                 }
-                if (hit < 0.95) assertEquals("$tokens/$hit must stop after eviction proof",
-                    1, run.pings)
             }
         }
     }
 
-    @Test fun `option C coverage is 16 pings to 475 minutes at default base`() {
-        // Scale-invariant: 50 percent of a 34x saving buys 16
-        // full-hit pings at every prefix size once the 16-token
-        // output is reserved; 25m then 30m spacing lands the last
-        // at 475 idle minutes (7.9h) on the old backoff spacing
-        // this simulation mirrors, at half the old budget spend.
-        // (The live probe ladder stretches the same 16 pings to
-        // 1,570m; pinned in CacheKeepaliveTest.)
+    @Test fun `dense phase then probe ladder spacing covers 16 pings to 630 minutes`() {
+        assertEquals(15, CacheKeepalivePolicy.START_INTERVAL_MINUTES)
+        assertEquals(15, CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES)
+        assertEquals(120, CacheKeepalivePolicy.DENSE_PHASE_MINUTES)
+        assertEquals(listOf(20, 25, 30, 45, 60, 90, 120),
+            CacheKeepalivePolicy.PROBE_LADDER_MINUTES)
+        // Stored 10/15/25 are auto (dense 15); >=30 is the user's
+        // sparse opt-out and is kept exact, even in the dense phase.
+        for (stored in listOf(10, 15, 25)) {
+            assertEquals(15, CacheKeepalivePolicy.startingIntervalMinutes(stored))
+            assertEquals(15, CacheKeepalivePolicy.nextIntervalMinutes(
+                stored, 0, 0, CacheKeepalivePolicy.Evidence(), 0L))
+        }
+        for (sparse in listOf(30, 45, 60)) {
+            assertEquals(sparse, CacheKeepalivePolicy.startingIntervalMinutes(sparse))
+            assertEquals(sparse, CacheKeepalivePolicy.nextIntervalMinutes(
+                sparse, 0, 0, CacheKeepalivePolicy.Evidence(), 0L))
+            assertEquals(sparse, CacheKeepalivePolicy.nextIntervalMinutes(
+                sparse, 300, 12, CacheKeepalivePolicy.Evidence(), 0L))
+        }
+        // A protection interval wins over every other rule.
+        assertEquals(10, CacheKeepalivePolicy.nextIntervalMinutes(
+            60, 0, 0, CacheKeepalivePolicy.Evidence(), 0L,
+            protectionIntervalMinutes = 10))
+        // Simulate the spacing seam itself: dense 15m through the
+        // first 120 idle minutes (8 pings), then the ladder
+        // 20/25/30/45/60/90/120/120 lands ping 16 at 630m.
+        val gaps = mutableListOf(CacheKeepalivePolicy.START_INTERVAL_MINUTES)
+        var minute = gaps[0]
+        for (ping in 1 until 16) {
+            val gap = CacheKeepalivePolicy.nextIntervalMinutes(
+                15, minute, ping, CacheKeepalivePolicy.Evidence(), 0L)
+            gaps += gap
+            minute += gap
+        }
+        assertEquals(
+            listOf(15, 15, 15, 15, 15, 15, 15, 15,
+                20, 25, 30, 45, 60, 90, 120, 120), gaps)
+        assertEquals(630, minute)
+        assertEquals(630, CacheKeepalivePolicy.probeCoverageMinutes(16))
+        assertEquals(0, CacheKeepalivePolicy.probeCoverageMinutes(0))
+        assertEquals(15, CacheKeepalivePolicy.probeCoverageMinutes(1))
+        assertEquals(120, CacheKeepalivePolicy.probeCoverageMinutes(8))
+        assertEquals(140, CacheKeepalivePolicy.probeCoverageMinutes(9))
+        // Evidence caps the ladder at the proven gap once a ceiling
+        // is known, and proven survival jumps straight to it.
+        val now = 1_000_000L
+        val capped = CacheKeepalivePolicy.Evidence(
+            provenSurvivalMinutes = 30, evictionCeilingMinutes = 45,
+            updatedAt = now)
+        assertEquals(30, CacheKeepalivePolicy.nextIntervalMinutes(
+            15, 300, 12, capped, now))
+        val proven90 = CacheKeepalivePolicy.Evidence(
+            provenSurvivalMinutes = 90, updatedAt = now)
+        assertEquals(90, CacheKeepalivePolicy.nextIntervalMinutes(
+            15, 300, 9, proven90, now))
+    }
+
+    @Test fun `budget gated runs bind on tranches and proven overnight extension`() {
+        // Dense tranche binds through 120m; at exactly 120 the
+        // 0.40 tranche unlocks, so the auto cadence reaches the
+        // ladder and ping 16 lands at 630m within 0.50.
         for (tokens in listOf(100_000, 443_820, 850_000)) {
             val run = simulate(tokens, 1.0)!!
             assertEquals("$tokens pings", 16, run.pings)
-            assertEquals(475, run.lastPingMinute)
-            assertTrue(run.spentUsd <= run.budgetUsd + 1e-9)
+            assertEquals(630, run.lastPingMinute)
+            assertEquals(listOf(15,15,15,15,15,15,15,15,20,25,30,45,60,90,120,120), run.gaps)
         }
+        val stored25 = simulate(443_820, 1.0, baseInterval = 25)!!
+        assertEquals(16, stored25.pings)
+        assertEquals(630, stored25.lastPingMinute)
         // Short idle spans only buy the pings that fit.
-        assertEquals(0, simulate(443_820, 1.0, idleMinutes = 10)!!.pings)
-        assertEquals(1, simulate(443_820, 1.0, idleMinutes = 35)!!.pings)
-        assertEquals(16, simulate(443_820, 1.0, idleMinutes = 604)!!.pings)
-        // A longer configured base is kept, never shortened.
+        assertEquals(0, simulate(443_820, 1.0, idleMinutes = 14)!!.pings)
+        assertEquals(1, simulate(443_820, 1.0, idleMinutes = 15)!!.pings)
+        assertEquals(2, simulate(443_820, 1.0, idleMinutes = 35)!!.pings)
+        // Sparse opt-outs record proven survival at their spacing,
+        // which unlocks the 0.60 overnight tranche at 30/45m:
+        // 20 full-hit pings (20/34 = 58.8 percent of the saving),
+        // past the 0.50 base budget but inside 0.60.
+        for ((base, lastMinute) in listOf(30 to 600, 45 to 900)) {
+            val run = simulate(443_820, 1.0, baseInterval = base)!!
+            assertEquals("base $base pings", 20, run.pings)
+            assertEquals(lastMinute, run.lastPingMinute)
+            assertTrue(run.spentUsd > run.budgetUsd)
+            assertTrue(run.spentUsd <=
+                CacheKeepalivePolicy.OVERNIGHT_BUDGET_FRACTION *
+                run.coldMissExtraUsd + 1e-9)
+        }
+        // At 60m spacing there is no overnight tranche (spacing
+        // over 45m): the 0.50 base budget buys 16 pings to 960m.
         val base60 = simulate(850_000, 1.0, baseInterval = 60)!!
-        assertEquals(60, CacheKeepalivePolicy.backoffCoverageMinutes(60, 1))
-        assertTrue(base60.lastPingMinute % 60 == 0)
-        assertEquals(475, CacheKeepalivePolicy.backoffCoverageMinutes(10, 16))
+        assertEquals(16, base60.pings)
+        assertEquals(960, base60.lastPingMinute)
+        assertEquals(List(16) { 60 }, base60.gaps)
+        assertTrue(base60.spentUsd <= base60.budgetUsd + 1e-9)
+    }
+
+    @Test fun `budget fractions step 25 40 50 and 60 only when proven overnight`() {
+        assertEquals(0.25, CacheKeepalivePolicy.DENSE_BUDGET_FRACTION, 0.0)
+        assertEquals(0.40, CacheKeepalivePolicy.EARLY_BUDGET_FRACTION, 0.0)
+        assertEquals(0.50, CacheKeepalivePolicy.BASE_BUDGET_FRACTION, 0.0)
+        assertEquals(0.60, CacheKeepalivePolicy.OVERNIGHT_BUDGET_FRACTION, 0.0)
+        val now = 420L * 60_000L
+        fun fraction(idle: Int, spacing: Int, streak: Int,
+                     evidence: CacheKeepalivePolicy.Evidence =
+                         CacheKeepalivePolicy.Evidence()) =
+            CacheKeepalivePolicy.budgetFraction(idle, spacing, streak, evidence, now)
+        assertEquals(0.25, fraction(0, 15, 0), 0.0)
+        assertEquals(0.40, fraction(120, 15, 8), 0.0)
+        assertEquals(0.40, fraction(121, 20, 8), 0.0)
+        assertEquals(0.40, fraction(240, 25, 9), 0.0)
+        assertEquals(0.50, fraction(241, 30, 10), 0.0)
+        assertEquals(0.50, fraction(419, 45, 16), 0.0)
+        // Overnight 0.60 needs proven survival at the spacing: the
+        // same state without evidence stays at the 0.50 base.
+        assertEquals(0.50, fraction(420, 45, 8), 0.0)
+        assertEquals(0.50, fraction(720, 30, 16), 0.0)
+        val proven45 = CacheKeepalivePolicy.Evidence(
+            provenSurvivalMinutes = 45, updatedAt = now)
+        val proven30 = CacheKeepalivePolicy.Evidence(
+            provenSurvivalMinutes = 30, updatedAt = now)
+        assertEquals(0.60, fraction(420, 45, 8, proven45), 0.0)
+        assertEquals(0.60, fraction(720, 30, 16, proven30), 0.0)
+        // A ceiling at or below the proven gap, wide spacing, or a
+        // short streak each block the extension.
+        assertEquals(0.50, fraction(720, 30, 16,
+            proven30.copy(evictionCeilingMinutes = 30)), 0.0)
+        assertEquals(0.50, fraction(720, 60, 16,
+            CacheKeepalivePolicy.Evidence(
+                provenSurvivalMinutes = 60, updatedAt = now)), 0.0)
+        assertEquals(0.50, fraction(720, 45, 7, proven45), 0.0)
+        // The dollar budget follows the fraction (under the $0.05
+        // absolute cap at this size).
+        val economics = CacheKeepalivePolicy.economics(
+            "muse-ember-1.1", 400_000, 0)!!
+        assertEquals(economics.coldMissExtraUsd * 0.25,
+            CacheKeepalivePolicy.maxTotalCostUsd(economics, 60, 15, 4, now = now),
+            1e-9)
+        assertEquals(economics.coldMissExtraUsd * 0.40,
+            CacheKeepalivePolicy.maxTotalCostUsd(economics, 180, 20, 8, now = now),
+            1e-9)
+        assertEquals(economics.coldMissExtraUsd * 0.50,
+            CacheKeepalivePolicy.maxTotalCostUsd(economics), 1e-9)
+        assertEquals(economics.coldMissExtraUsd * 0.60,
+            CacheKeepalivePolicy.maxTotalCostUsd(
+                economics, 420, 45, 8, proven45, now), 1e-9)
+    }
+
+    @Test fun `first eviction protects and forward budget excludes the sunk repopulation`() {
+        val tokens = 443_820
+        val economics = CacheKeepalivePolicy.economics(
+            "muse-ember-1.1", tokens, 0)!!
+        val coldCost = tokens * 0.07 / 1_000_000.0 +
+            CacheKeepalivePolicy.PING_MAX_OUTPUT_TOKENS * 0.35 / 1_000_000.0
+        val now = 15L * 60_000L
+        val evidence = CacheKeepalivePolicy.recordEvidence(
+            CacheKeepalivePolicy.Evidence(), 15, 0.0, now)
+        fun decision(priorRepopulations: Int, total: Double,
+                     baseline: Double, remaining: Int, at: Long) =
+            keepaliveAfterPingDecision(
+                measured = true, hitPercent = 0.0, idleGapMinutes = 15,
+                evidence = evidence, provenSurvivalMinutesBefore = 0,
+                pingsSentAfter = priorRepopulations + 1,
+                maxPingsSetting = 24, startedAt = 0L, now = at,
+                totalCostUsdAfter = total, lastCostUsd = coldCost,
+                economics = economics, nextIntervalMinutes = 10,
+                fullHitStreak = 0,
+                priorRepopulations = priorRepopulations,
+                priorBudgetBaselineUsd = baseline,
+                priorProtectionEndsAt = 0L,
+                priorProtectionPingsRemaining = remaining,
+                globalEntries = emptyList(), pingDetail = "ping")
+        // First eviction: repopulated, NOT a stop. Protection is
+        // armed (8 pings, 2h window, 10m interval after a 15m gap)
+        // and the sunk cold cost becomes the budget baseline.
+        val first = decision(0, coldCost, 0.0, 0, now)
+        assertNull(first.stopDetail)
+        assertEquals(1, first.repopulations)
+        assertEquals(coldCost, first.budgetBaselineUsd, 1e-9)
+        assertEquals(CacheKeepalivePolicy.PROTECT_MAX_PINGS,
+            first.protectionPingsRemaining)
+        assertEquals(now + CacheKeepalivePolicy.PROTECTION_WINDOW_MS,
+            first.protectionEndsAt)
+        assertEquals(CacheKeepalivePolicy.DENSE_FALLBACK_MINUTES,
+            first.protectionIntervalMinutes)
+        assertTrue(first.detail.contains("protecting repopulated prefix"))
+        assertEquals(0.0, CacheKeepalivePolicy.forwardSpentUsd(
+            coldCost, first.budgetBaselineUsd), 0.0)
+        // Second eviction stops, even with protection pings left.
+        val second = decision(1, coldCost * 2, first.budgetBaselineUsd,
+            first.protectionPingsRemaining, now + 10L * 60_000L)
+        assertTrue(second.stopDetail!!.contains("evicted again"))
+        assertEquals(1, second.repopulations)
+
+        // End to end: evict once, then full hits ride the whole
+        // protection tranche (8 pings at 10m) although total spend
+        // already exceeds the base budget — the sunk repopulation
+        // is excluded from the forward budget that gates them.
+        val protected = simulate(tokens, 0.0,
+            hitRateForPing = { ping -> if (ping == 1) 0.0 else 1.0 })!!
+        assertEquals(9, protected.pings)
+        assertEquals(listOf(15) + List(8) { 10 }, protected.gaps)
+        assertEquals(95, protected.lastPingMinute)
+        assertEquals(1, protected.repopulations)
+        assertTrue(protected.stopDetail!!.contains("protection exhausted"))
+        assertEquals(coldCost, protected.budgetBaselineUsd, 1e-9)
+        assertEquals(8 * economics.worstCachedPingCostUsd,
+            protected.forwardSpentUsd, 1e-9)
+        assertTrue(protected.spentUsd > protected.budgetUsd)
+        assertEquals(protected.spentUsd - coldCost,
+            protected.forwardSpentUsd, 1e-9)
+        // Evicting again mid-protection stops at that ping.
+        val evictAgain = simulate(tokens, 0.0,
+            hitRateForPing = { ping -> if (ping == 2) 1.0 else 0.0 })!!
+        assertEquals(3, evictAgain.pings)
+        assertEquals(listOf(15, 10, 10), evictAgain.gaps)
+        assertTrue(evictAgain.stopDetail!!.contains("evicted again"))
+        // A first eviction after a gap over 20m protects at 15m.
+        val sparseProtect = simulate(tokens, 0.0, baseInterval = 30,
+            hitRateForPing = { ping -> if (ping == 1) 0.0 else 1.0 })!!
+        assertEquals(listOf(30) + List(8) { 15 }, sparseProtect.gaps)
+        assertEquals(150, sparseProtect.lastPingMinute)
     }
 
     @Test fun `global spend ledger survives record replacement and prunes by window`() {

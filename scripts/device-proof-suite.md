@@ -71,16 +71,57 @@ unchanged chat — that was the 113→118 hash-format bug; do not accept
 
 ### G3 keepalive timing and budget
 
-Leave a long chat idle with keepalive on; check Privacy & security
-after ~30 minutes, again after ~1 hour. PASS: first ping at ~25 idle
-minutes, next ~30 minutes after a full hit, ping output ≤1 token,
-spend inside 50% of the cold-miss extra, stop below 95% hit or at
-the 10h cap. FAIL: 10/15-minute warmup pings, multi-token ping
-output, or pinging past the budget. (CI pins the constants and the
-475-minute/16-ping coverage arithmetic; only the device proves the
-provider's eviction behavior — TTL-reset vs pressure-only is still
-unproven, and if telemetry ever shows pressure-only, keepalive off
-saves money.)
+Leave a long chat idle with keepalive on (auto spacing: a stored
+10/15/25 is auto, a configured ≥30m is a sparse opt-out kept exact
+and is not this check); check Privacy & security after ~15 minutes,
+again through the first 2 idle hours, and once on the ladder after.
+PASS, in order:
+
+- **First ping ~15 idle minutes**, then **dense 15-minute spacing
+  through 120 idle minutes**; after 120, the **retention-probe
+  ladder** (20/25/30/45/60/90/120m, capped by proven-survival /
+  eviction-ceiling evidence) takes over. A first ping at ~25m or
+  30m-after-full-hit spacing inside the dense phase is the old
+  schedule — FAIL, not close enough.
+- Ping output **≤16 tokens** (the cap is 16, not 1; multi-token
+  output up to 16 is expected, >16 is FAIL), spend inside the
+  budget tranches (25% of the cold-miss extra in the dense phase,
+  50% base after), and no pinging past the **30h** idle-period
+  duration wall (not 10h).
+- **First eviction protects, second stops:** a measured ping below
+  95% cached repopulates the prefix and enters protection (up to
+  8 pings over a 2h window at 10m spacing after a ≤20m gap, else
+  15m) instead of ending coverage; a second below-95% ping in the
+  same idle period stops keepalive for that period. FAIL: stopping
+  outright on the first eviction, or continuing after the second.
+- **Metered fallback:** future pings stay unmetered-first; on a
+  metered-only connection the fallback fires at **due+5 minutes**
+  in the dense/protect phase (any spacing ≤45m) and **due+30
+  minutes** at wider ladder spacing. FAIL: a metered ping before
+  its fallback time, or no fallback ping after it.
+
+(CI pins the constants and the dense/ladder/protect/metered
+arithmetic — `CacheEconomicsStressTest` and `ProofSuiteTest` ride
+the `max-cache-compaction-keepalive` regression gate; only the
+device proves the provider's eviction behavior — TTL-reset vs
+pressure-only is still unproven, and if telemetry ever shows
+pressure-only, keepalive off saves money.)
+
+**Notification 9101 (same device session, still owed):** unsnooze
+9101 once, by its exact key — read the key from
+`cmd notification snoozed` (a snoozed 9101 may not appear in
+`cmd notification list`), uid from
+`pm list packages -U com.androidharness.app2`, then
+`adb shell "cmd notification unsnooze '0|com.androidharness.app2|9101|null|<uid>'"`.
+Never re-snooze it as a workaround. PASS: 9101 stays unsnoozed and
+visible in the shade while the service runs, idle included, with
+the promoted pill/Now Bar only during an active run; during an
+active run, capture **60 seconds of logcat** and confirm no
+repeated `progressSegments` spam. FAIL: 9101 absent/snoozed again,
+or the `progressSegments` spam returns — then flip immediately to
+**Option A** (BigText-only promoted, zero `progressSegments`),
+trading away the red squiggly; do not re-snooze and do not
+reintroduce the indeterminate style.
 
 ### G4 compaction threshold
 

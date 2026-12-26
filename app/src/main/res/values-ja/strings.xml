@@ -1505,7 +1505,7 @@
     <string name="restore_everything_merge">マージ</string>
     <string name="restore_everything_replace">置換</string>
     <string name="cache_keepalive_title">Meta キャッシュ keepalive</string>
-    <string name="cache_keepalive_on">オン: 大きな Ember 1.1 チャットがアイドルになると、対象となる最大 3 件のチャットについて正確なキャッシュ済みプレフィックスを再生します。最初の ping はアイドル 25 分後、その後は完全ヒットのたびに間隔プローブが長くなります（30、45、60、90、最大 120 分）。これは 24h 保持がプレフィックスを維持すると証明される間であり、追い出し後は証明済みの最大間隔が上限になります（より長い選択間隔は保持されます）。上記の Meta 24h キャッシュ保持がオンである必要があります。保持がオフの場合、ping は送信されません。追い出しとルーティングは確率的なので、これは確率を上げるもので、ヒットを保証しません。Ember のみ、上限が適用されます。</string>
+    <string name="cache_keepalive_on">オン: 大きな Ember 1.1 チャットがアイドルになると、対象となる最大 3 件のチャットについて正確なキャッシュ済みプレフィックスを再生します。最初の ping はアイドル 15 分後、その後は完全ヒットのたびに間隔プローブが長くなります（20、25、30、45、60、90、最大 120 分）。これは 24h 保持がプレフィックスを維持すると証明される間であり、追い出し後は証明済みの最大間隔が上限になります（より長い選択間隔は保持されます）。上記の Meta 24h キャッシュ保持がオンである必要があります。保持がオフの場合、ping は送信されません。追い出しとルーティングは確率的なので、これは確率を上げるもので、ヒットを保証しません。Ember のみ、上限が適用されます。</string>
     <string name="cache_keepalive_off">オフ: バックグラウンドのキャッシュ ping は送信されません。アイドルな Meta キャッシュは追い出され、次のターンはキャッシュなしで課金される場合があります。</string>
     <string name="cache_keepalive_interval">アイドル間隔</string>
     <string name="cache_keepalive_max_pings">アイドル期間あたりの最大 ping 数</string>

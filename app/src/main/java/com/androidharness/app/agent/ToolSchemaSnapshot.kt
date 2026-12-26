@@ -41,8 +41,9 @@ import kotlinx.serialization.json.putJsonObject
  *   builds stay attached; nothing is ever removed or reordered.
  * - App updates, plugin or MCP catalog changes, and changed live schemas
  *   never mutate an existing attached list. They are reported as pending
- *   fold changes and adopt only at a compaction fold or in a new chat.
- *   A chat already changed by an older build keeps that last-sent list;
+ *   schema changes, frozen out for this chat: a compaction fold does not
+ *   adopt them, and only a new chat starts from the current set. A chat
+ *   already changed by an older build keeps that last-sent list;
  *   nothing changes it back. Turning deferral off is the one explicit
  *   user setting change that still appends every available tool;
  *   turning it back on never removes the ones that attached while off.
@@ -104,7 +105,7 @@ class ToolSchemaSnapshotStore(
         /** Execution gating for stub tools, by name, with refusal text. */
         val blockedTools: Map<String, String>,
         val deferralActive: Boolean,
-        /** Live schema changes held for the next compaction fold. */
+        /** Live schema changes frozen out for this chat; a fold does not adopt them. */
         val pendingSchemaChanges: List<String> = emptyList(),
         /**
          * Where the attached list came from, for cache diagnostics:
@@ -116,8 +117,10 @@ class ToolSchemaSnapshotStore(
          * from live candidates and may differ from last sent),
          * unknownVersionPending (newer format on disk: no silent
          * rebuild, see [snapshotError]), deferOff (explicit setting
-         * appends), fold (inline auto-compaction adoption),
-         * foldManual (manual /compact mark adopted on this resolve).
+         * appends), fold (inline auto-compaction fold resolve),
+         * foldManual (manual /compact mark consumed on this resolve).
+         * Neither fold source adopts pending schemas into a readable
+         * non-empty attached list; they stay frozen out for this chat.
          * A persist
          * suffix (PersistFailed/PersistOversized/MemoryOnly) names a
          * snapshot that will not survive process death.
@@ -127,9 +130,10 @@ class ToolSchemaSnapshotStore(
          * Explicit snapshot error state, never a silent rebuild: set
          * when the on-disk snapshot is a newer format this build
          * cannot read. Attached is empty and every candidate is
-         * pending/blocked until the user folds (explicit adoption)
-         * or a build that reads the format returns; the file is
-         * preserved byte-identical either way.
+         * pending/blocked until the user folds (the explicit
+         * unknown-format adoption exception) or a build that reads
+         * the format returns; the file is preserved byte-identical
+         * either way.
          */
         val snapshotError: String? = null,
     )
@@ -144,28 +148,32 @@ class ToolSchemaSnapshotStore(
     private val oversizedKnown = LinkedHashSet<String>()
     private val resolvedKeys = HashSet<String>()
     // Sessions whose history just rewrote at a manual /compact fold.
-    // Automatic compaction adopts pending schemas inline (adoptAtFold)
+    // Automatic compaction runs the fold path inline (adoptAtFold)
     // because it runs inside the request loop with a live registry;
     // manual compaction runs in the UI layer with no registry, so it
-    // only marks here and the next resolve adopts, mirroring
-    // FrozenSystemCache.markFoldAdoption. Without this the manual
-    // fold rewrote history (the cheap adoption point) yet pending
-    // schemas kept waiting for an auto fold or a cold head that a
-    // short post-fold chat may never produce, and the unknown-format
-    // snapshotError text ("compact to adopt") promised a recovery
-    // manual /compact could not perform. Memory-only on purpose: if
-    // the process dies before the next turn, deferral simply resumes
-    // and the next fold marks again, which is the safe direction.
+    // only marks here and the next resolve runs that path, mirroring
+    // FrozenSystemCache.markFoldAdoption. For a readable non-empty
+    // snapshot the fold path preserves the exact attached schemas:
+    // pending live changes stay frozen out for this chat, fold or no
+    // fold. The mark still routes the next resolve through the fold
+    // path so the explicit exceptions in mergeFold can run — above
+    // all the unknown-format recovery the snapshotError text
+    // ("compact to adopt") promises, which manual /compact otherwise
+    // could not perform. Memory-only on purpose: if the process dies
+    // before the next turn, deferral simply resumes and the next fold
+    // marks again, which is the safe direction.
     private val foldAdoptionPending = mutableSetOf<String>()
 
     /**
      * Mark [sessionId] as just folded by manual /compact: the next
-     * [resolve] with a complete catalog adopts pending live schema
-     * changes instead of holding them for a later fold. No-op cost
-     * when nothing is pending (the fold rebuild of an unchanged
-     * catalog is byte-identical). An incomplete catalog keeps the
-     * mark for the next round instead of adopting a half-connected
-     * MCP catalog as removals.
+     * [resolve] with a complete catalog runs the fold path instead of
+     * the ordinary merge. Pending live schema changes stay frozen out
+     * for this chat; only the explicit exceptions in mergeFold (an
+     * unknown-format snapshot, deferral switched off, a first/empty
+     * snapshot) rebuild or adopt. No-op cost when nothing is pending
+     * (preserving an unchanged catalog is byte-identical). An
+     * incomplete catalog keeps the mark for the next round instead of
+     * consuming it against a half-connected MCP catalog.
      */
     fun markFoldAdoption(sessionId: String) {
         synchronized(lock) { foldAdoptionPending += sessionId }
@@ -249,12 +257,13 @@ class ToolSchemaSnapshotStore(
                 load.source == "disk" -> "disk"
                 else -> "memory"
             }
-            // Manual-fold adoption: history just rewrote, so pending
-            // schema changes adopt on this first post-fold request
-            // while the prefix behind the tools is short. Only a
-            // complete catalog adopts; an incomplete one keeps the
-            // mark so a still-connecting MCP server is not adopted
-            // as a removed tool.
+            // Manual-fold mark: history just rewrote, so consume the
+            // mark on this first post-fold request and run the fold
+            // path, which preserves the exact attached list — pending
+            // schema changes stay frozen out for this chat. Only a
+            // complete catalog consumes the mark; an incomplete one
+            // keeps it so a still-connecting MCP server is not read
+            // as a removed tool by an explicit-exception rebuild.
             val foldAdopt = catalogComplete && sessionId in foldAdoptionPending
             if (foldAdopt) foldAdoptionPending -= sessionId
             val merged = if (foldAdopt) {
@@ -277,11 +286,15 @@ class ToolSchemaSnapshotStore(
 
 
     /**
-     * Adopt pending live schema changes at a compaction fold. The fold
-     * already rewrites history, so rebuilding the attached list here
-     * does not discard a warm prefix the way a mid-chat promotion does.
-     * With an incomplete catalog nothing adopts: a still-connecting MCP
-     * server must not look like a removed tool.
+     * Fold-time resolve (the name predates the frozen-out rule). A
+     * compaction fold rewrites history, but it does not adopt pending
+     * live schema changes into a readable non-empty attached list:
+     * the exact frozen schemas and order are preserved, pending
+     * changes stay frozen out for this chat, and newly appearing
+     * tools join the deferred set. Only the explicit exceptions in
+     * mergeFold rebuild or adopt. With an incomplete catalog the fold
+     * rebuild never runs — the ordinary merge applies — so a
+     * still-connecting MCP server does not look like a removed tool.
      */
     suspend fun adoptAtFold(
         sessionId: String,
@@ -295,10 +308,10 @@ class ToolSchemaSnapshotStore(
         var persistFailure: String? = null
         val outcome = synchronized(lock) {
             val key = memoryKey(sessionId, chat)
-            // An inline fold adoption satisfies a manual-fold mark;
-            // leaving it set would re-adopt on the next resolve and
-            // could pull a tool that appeared after the fold into
-            // the attached list mid-chat.
+            // An inline fold resolve satisfies a manual-fold mark;
+            // leaving it set would rerun the fold path (and its
+            // explicit-exception rebuilds) on the next resolve and
+            // mislabel that resolve as the post-fold one.
             if (catalogComplete) foldAdoptionPending -= sessionId
             val fromDisk = if (key in memory) null else loadDisk(sessionId, chat)
             val existing = memory[key] ?: fromDisk?.also { putMemory(key, it) }
@@ -511,10 +524,12 @@ class ToolSchemaSnapshotStore(
 
 
     /**
-     * Live changes held for the fold: a changed schema for a known tool,
-     * a core tool that is not attached in this chat, or an attached tool
-     * that is gone from a complete catalog. New non-core tools are not
-     * pending; they already joined the deferred index and load at the
+     * Live changes frozen out for this chat: a changed schema for a
+     * known tool, a core tool that is not attached in this chat, or an
+     * attached tool that is gone from a complete catalog. A compaction
+     * fold does not adopt them; only a new chat starts from the
+     * current set. New non-core tools are not pending; they
+     * already joined the deferred index and load at the
      * history tail through tool_search.
      */
     internal fun pendingSchemaChanges(
@@ -772,7 +787,7 @@ class ToolSchemaSnapshotStore(
 
         fun stubMessage(name: String): String =
             "$name is unavailable in this session right now and cannot run. Its schema " +
-                "stays attached at its frozen index until the next compaction fold, so " +
+                "stays attached at its frozen index for this chat, so " +
                 "the cached prefix is not rewritten. Use another tool, or tell the user " +
                 "it is unavailable."
 
@@ -826,8 +841,9 @@ class ToolSchemaSnapshotStore(
             // Return the sentinel unchanged: attached stays empty,
             // candidates read as pending/blocked with an explicit
             // snapshotError, and the file is preserved. Adoption is
-            // explicit only — a compaction fold (mergeFold) or a
-            // build that reads the format.
+            // the explicit unknown-format exception only — a
+            // compaction fold (mergeFold) or a build that reads the
+            // format; readable snapshots stay frozen out (above).
             if (existing?.unknownVersion != null) return existing
             // A valid empty snapshot rebuilds the split: an empty
             // attached list was what was sent, so rebuilding cannot
@@ -886,9 +902,11 @@ class ToolSchemaSnapshotStore(
                 // before either was core keeps its exact last-sent list;
                 // the deterministic ask_user card needs no schema, a
                 // direct ask_user call executes by name, and every other
-                // new or changed schema is pending until a compaction
-                // fold or a new chat. A chat an older build already
-                // promoted keeps the promoted list; nothing changes back.
+                // new or changed schema is pending, frozen out for
+                // this chat: a compaction fold does not adopt it, and
+                // only a new chat starts from the current set. A chat
+                // an older build already promoted keeps the promoted
+                // list; nothing changes back.
                 // Loaded tools never append to the attached list. Their
                 // exact schema is remembered in the deferred index set so
                 // tool_search can return it again after compaction, and a
@@ -920,21 +938,23 @@ class ToolSchemaSnapshotStore(
 
 
         /**
-         * Fold-time adoption. A compaction fold rewrites history, but
+         * Fold-time merge. A compaction fold rewrites history, but
          * the system+tools head ahead of it can still hit the cache,
-         * so a fold is NOT a free adoption point for the tool SET:
-         * adding, removing, or reordering attached schemas (a new
-         * core tool, a gone tool, a preload-threshold flip) changes
+         * so a fold is NOT an adoption point for the tool set or for
+         * schema content: adding, removing, reordering, or rewriting
+         * attached schemas (a new core tool, a gone tool, a
+         * preload-threshold flip, a changed description) changes
          * bytes at tools[i] and re-bills everything behind it.
          * On device a fold rebuild changed tools[10] on a 586k-token
          * request, and inferred cold points (restart, idle, routing
-         * change) proved not free on device either. Set changes
-         * therefore never adopt in an existing chat. At a plain fold only
-         * schema CONTENT adopts, in place at its frozen index; set
-         * changes stay pending (new tools load through the deferred
-         * index, gone tools stay execution-gated stubs) for the life
-         * of the chat; a new chat adopts the current set. Explicit exceptions keep
-         * the full rebuild: deferral switched off by the user, an
+         * change) proved not free on device either. Pending set and
+         * content changes therefore never adopt in an existing chat:
+         * at a plain fold the exact attached schemas are preserved,
+         * and the changes stay pending, frozen out for this chat
+         * (new tools load through the deferred index, gone tools
+         * stay execution-gated stubs); only a new chat starts from
+         * the current set. Explicit exceptions keep the full
+         * rebuild: deferral switched off by the user, an
          * unknown-format snapshot the user folds to adopt, and a
          * first/empty snapshot with no frozen set to protect.
          */
@@ -993,22 +1013,24 @@ class ToolSchemaSnapshotStore(
                 knownNames += schema.name
                 distinctCount++
             }
-            // Explicit fold adoption clears the unknown-version pending
-            // state (persistable stays false: the newer-format file is
-            // still never overwritten by this build).
+            // The explicit unknown-format fold adoption clears the
+            // unknown-version pending state (persistable stays false:
+            // the newer-format file is still never overwritten by
+            // this build).
             return rebuilt.copy(knownDeferred = known, unknownVersion = null)
         }
 
         /**
-         * Plain-fold adoption preserving the attached set and order:
-         * live schema content replaces in place at the frozen index,
-         * gone tools keep their attached schema as gated stubs, and
-         * tools the rebuilt split would newly attach (new core,
-         * preload flip) join/stay in the deferred set instead, so
-         * they remain loadable through tool_search while the set
-         * change stays pending for a cold point. Known-deferred
-         * order is likewise preserved (first-seen) so the deferred
-         * index bytes do not churn at the fold either.
+         * Plain-fold preservation of the attached set, order, and
+         * exact schema content: live content changes do not replace
+         * the frozen schema at its index, gone tools keep their
+         * attached schema as gated stubs, and tools the rebuilt
+         * split would newly attach (new core, preload flip)
+         * join/stay in the deferred set instead, so they remain
+         * loadable through tool_search while the change stays
+         * pending, frozen out for this chat. Known-deferred order
+         * is likewise preserved (first-seen) so the deferred index
+         * bytes do not churn at the fold either.
          */
         private fun mergeFoldPreservingSet(
             existing: State,
@@ -1016,7 +1038,7 @@ class ToolSchemaSnapshotStore(
             candidateByName: Map<String, ToolSchema>,
             maxTools: Int,
         ): State {
-            // Exact frozen schemas: content adoption at tools[i]
+            // Exact frozen schemas: rewriting content at tools[i]
             // re-bills everything behind it (tools[10] on device).
             val attached = existing.attached
             val attachedNames = attached.mapTo(HashSet()) { it.name }

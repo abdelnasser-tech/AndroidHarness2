@@ -278,5 +278,9 @@ class ChatFollowPinTest {
         assertTrue(end.contains("ChatFollowPin.endScroll(followSnapshot(tail))"))
         assertTrue(end.contains("is ChatEndScroll.JumpThenSnap"))
         assertFalse(end.contains("scrollToItem(last)"))
+        // The jump wait re-checks shouldScroll() each frame so a user grab
+        // exits early; the snap itself stays behind its own guard.
+        assertTrue(end.contains("while (frames < 30 && shouldScroll() &&"))
+        assertTrue(end.contains("if (shouldScroll()) snapToEndIfDrifted(tail)"))
     }
 }
