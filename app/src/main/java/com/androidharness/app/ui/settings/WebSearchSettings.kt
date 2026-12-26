@@ -158,7 +158,8 @@ internal fun WebSearchSettingsSection(container: AppContainer) {
         onAddLangSearchKey = { open = "langsearch"; addLangSearch = true },
         onTurnOnLangSearch = { scope.launch { container.settings.setSearchProviderEnabled("langsearch", true) } },
     )
-
+    SearchControlsCard(settings, container, scope)
+    
     val groups = listOf(
         R.string.ws_group_free to listOf(SearchProviders.KEYLESS) + SearchProviders.apis.filter { it.kind == SearchProviders.Kind.FREE }.map { it.id },
         R.string.ws_group_engines to SearchProviders.apis.filter { it.kind == SearchProviders.Kind.ENGINE }.map { it.id },
@@ -569,6 +570,102 @@ private fun SearchTrioCard(
                     Text(stringResource(R.string.ws_trio_turn_on_langsearch))
                 }
                 else -> Unit
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SearchControlsCard(
+    settings: AppSettings,
+    container: AppContainer,
+    scope: kotlinx.coroutines.CoroutineScope,
+) {
+    SettingsPanel(Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                "Search controls",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Engines per search", style = MaterialTheme.typography.bodySmall)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(1, 2, 3).forEach { n ->
+                        if (settings.searchTrioEngineCount == n) {
+                            FilledTonalButton(onClick = {}) { Text(n.toString()) }
+                        } else {
+                            OutlinedButton(onClick = { scope.launch { container.settings.setSearchTrioEngineCount(n) } }) { Text(n.toString()) }
+                        }
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Results per engine", style = MaterialTheme.typography.bodySmall)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(3, 5, 10, 15, 20).forEach { n ->
+                        if (settings.searchTrioCount == n) {
+                            FilledTonalButton(onClick = {}) { Text(n.toString()) }
+                        } else {
+                            OutlinedButton(onClick = { scope.launch { container.settings.setSearchTrioCount(n) } }) { Text(n.toString()) }
+                        }
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Attempts per slot", style = MaterialTheme.typography.bodySmall)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(1, 2, 3).forEach { n ->
+                        if (settings.searchTrioMaxAttempts == n) {
+                            FilledTonalButton(onClick = {}) { Text(n.toString()) }
+                        } else {
+                            OutlinedButton(onClick = { scope.launch { container.settings.setSearchTrioMaxAttempts(n) } }) { Text(n.toString()) }
+                        }
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("SerpApi mode", style = MaterialTheme.typography.bodySmall)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(false to "Google + Overview", true to "AI Mode").forEach { (v, label) ->
+                        if (settings.serpApiAiMode == v) {
+                            FilledTonalButton(onClick = {}) { Text(label) }
+                        } else {
+                            OutlinedButton(onClick = { scope.launch { container.settings.setSerpApiAiMode(v) } }) { Text(label) }
+                        }
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("AI Mode wait", style = MaterialTheme.typography.bodySmall)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(0L to "Off", 5000L to "5s", 8000L to "8s", 12000L to "12s", 20000L to "20s").forEach { (ms, label) ->
+                        if (settings.browserAiModeSettleMs == ms) {
+                            FilledTonalButton(onClick = {}) { Text(label) }
+                        } else {
+                            OutlinedButton(onClick = { scope.launch { container.settings.setBrowserAiModeSettleMs(ms) } }) { Text(label) }
+                        }
+                    }
+                }
             }
         }
     }
