@@ -272,9 +272,10 @@ class BrowserReadTool(
         private fun isGoogleAiModeUrl(url: String): Boolean {
             val http = url.toHttpUrlOrNull() ?: return false
             val host = http.host.lowercase()
+            val path = http.encodedPath.trimEnd('/') 
             return (host == "google.com" || host.endsWith(".google.com")) &&
-                http.encodedPath == "/search" &&
-                http.queryParameter("udm") == "50"
+                ((path == "/search" && http.queryParameter("udm") == "50") ||
+                    path == "/aimode" || path == "/ai")
         }
 
         private suspend fun awaitGoogleAiModeSettle(controller: BrowserController) {
