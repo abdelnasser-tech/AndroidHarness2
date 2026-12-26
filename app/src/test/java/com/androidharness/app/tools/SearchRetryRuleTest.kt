@@ -219,7 +219,7 @@ class SearchRetryRuleTest {
         }
         val result = tool(http, trioSetup).execute(buildJsonObject {
             put("query", JsonPrimitive("What is hypertrophy training " + tag + "?"))
-            put("count", JsonPrimitive(6))
+            put("count", JsonPrimitive(6)); put("retry_rule", true)
         }, ctx)
         assertTrue(result.output, result.ok)
         assertEquals(3, seen.size)
@@ -307,7 +307,7 @@ class SearchRetryRuleTest {
             }
         }
         val result = tool(http, keylessTavilySetup).execute(buildJsonObject {
-            put("query", JsonPrimitive("What is hypertrophy training " + tag + " keyless?"))
+            put("query", JsonPrimitive("What is hypertrophy training " + tag + " keyless?")); put("retry_rule", true)
         }, ctx)
         assertTrue(result.output, result.ok)
         assertEquals(listOf("keyless/no-auth"), tavilyModes.toList())
