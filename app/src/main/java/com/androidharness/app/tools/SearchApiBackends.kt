@@ -143,12 +143,12 @@ internal class SerpApiBackend(keys: List<String>) : KeyedSearchBackend(keys) {
 
     override fun request(key: String, query: String, count: Int, options: SearchOptions): Request {
         val url = "https://serpapi.com/search.json".toHttpUrl().newBuilder()
-            .addQueryParameter("engine", "google")
+            .addQueryParameter("engine",if (SearchControls.serpApiAiMode) "google_ai_mode" else  "google")
             .addQueryParameter("q", query)
             .addQueryParameter("api_key", key)
         lowerOption(options.country)?.let { url.addQueryParameter("gl", it) }
         lowerOption(options.language)?.let { url.addQueryParameter("hl", it) }
-        googleRange(options.freshness)?.let { url.addQueryParameter("tbs", it) }
+       if (!SearchControls.serpApiAiMode)  googleRange(options.freshness)?.let { url.addQueryParameter("tbs", it) }
         return Request.Builder().url(url.build()).header("Accept", "application/json").build()
     }
 
@@ -161,7 +161,7 @@ internal object SerpApiSearchParser {
         val organic = root["organic_results"].arr()
             ?.mapNotNull { it.obj()?.result("title", "link", "snippet", date = "date") }
             .orEmpty()
-        val aiOverview = parseAiOverview(root["ai_overview"].obj())
+        val aiOverview = parseAiOverview(root["ai_overview"].obj() ?: root.takeIf { it["text_blocks"] != null })
         return if (aiOverview != null) listOf(aiOverview) + organic else organic
     }
 
