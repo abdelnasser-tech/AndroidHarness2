@@ -17,7 +17,7 @@ outside the repo in CI secrets and the owner's local storage; never commit it.
   Every delivered APK must verify this signer and install over the previous
   build. Never expect an uninstall to fix a signer mismatch.
 - APK attachments keep the real filename ending in `.apk`, e.g.
-  `AndroidHarness2-4.1-104-arm64-v8a.apk`.
+  `AndroidHarness2-4.1-105-arm64-v8a.apk`.
 - Deliver a verified signed APK immediately when the release workflow goes
   green. Never wait for a full builder round, never ship a requested item
   missing without flagging it, never deliver a partial or debug APK.
@@ -254,7 +254,7 @@ and reports. Priority order:
    squiggly and numbers, no white circle, Stop action. If still absent,
    read Troubleshooting notification diagnostics: diagnostic enum, app
    allowed, channel importance and user-set flag, 9101 in active list,
-   service running, shade heal attempts and result, start error.
+   service running, shade visibility check result, start error.
 3. Reply quote chip, send, queued/steered reply, dismiss, quote-only.
 4. Verifier card after a failed shell followed by a piped check and by a
    script fraction: no false recheck, no red Work summary.
@@ -293,7 +293,7 @@ and reports. Priority order:
    verification, external-edit tree-hash, directory binding, gating MET
    on any FAILED check without a named checkCommand, turn-scoped
    total-send budget, cold-send repricing with summary model, notification
-   id rotation, companion, cancel-repost beyond the bounded shade heal.
+   id rotation, companion, cancel-repost/healing beyond the read-only shade-visibility check.
 7. Repo hardening: secret scanning, Dependabot, branch protection,
    SHA-pin actions, redact operational detail in public continuation
    docs, prune stale branches.

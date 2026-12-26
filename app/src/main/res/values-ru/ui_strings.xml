@@ -284,7 +284,7 @@
     <string name="ui_recording_release_to_send_slide_left_to">"Идёт запись. Отпустите для отправки, сдвиньте влево для отмены или вверх для фиксации"</string>
     <string name="ui_tap_to_lock_recording_hold_to_record">"Нажмите для записи без удержания или удерживайте для записи голосового сообщения"</string>
     <string name="ui_message_actions">"Действия с сообщением"</string>
-    <string name="ui_photo_or_image">"Фото или изображение"</string>
+    <string name="ui_photo_or_image">"Фото"</string>
     <string name="ui_any_file">"Любой файл"</string>
     <string name="ui_schedule_message">"Запланировать сообщение"</string>
     <string name="ui_discard_recording">"Удалить запись"</string>

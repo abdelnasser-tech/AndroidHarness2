@@ -286,7 +286,7 @@
     <string name="ui_recording_release_to_send_slide_left_to">"Pagre-record. I-release para mag-transcribe, i-slide pakaliwa para kanselahin, i-slide pataas para i-lock"</string>
     <string name="ui_tap_to_lock_recording_hold_to_record">"I-tap para i-lock ang pag-record, pindutin nang matagal para mag-record ng voice message"</string>
     <string name="ui_message_actions">"Mga aksyon ng mensahe"</string>
-    <string name="ui_photo_or_image">"Larawan o larawan"</string>
+    <string name="ui_photo_or_image">"Larawan"</string>
     <string name="ui_any_file">"Anumang file"</string>
     <string name="ui_schedule_message">"Mag-iskedyul ng mensahe"</string>
     <string name="ui_discard_recording">"Itapon ang pag-record"</string>

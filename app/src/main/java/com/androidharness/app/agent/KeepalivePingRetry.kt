@@ -86,9 +86,15 @@ internal fun classifyKeepalivePingFailure(
     val errorCode = failure.errorCode.orEmpty().lowercase()
         .replace('-', '_').replace(' ', '_')
     val haystack = "$errorCode $text"
-    val param = Regex(""""param"\s*:\s*"([^"]+)"|\bparam\s*=\s*([a-z0-9_.\[\]]+)""")
+    val rawParam = Regex(""""param"\s*:\s*"([^"]+)"|\bparam\s*=\s*([a-z0-9_.\[\]]+)""")
         .find(text)?.let { it.groupValues[1].ifBlank { it.groupValues[2] } }
         .orEmpty()
+    val param = rawParam.removePrefix("body.").removePrefix("request.")
+        .let { value -> when {
+            value.startsWith("prompt_cache_options.") -> "prompt_cache_options"
+            value.startsWith("metadata.") -> "metadata"
+            else -> value
+        } }
 
     // Classes a field drop cannot fix. Checked before any field
     // mapping so, e.g., a quota message that mentions retention
@@ -205,8 +211,11 @@ internal fun classifyKeepalivePingFailure(
                 ),
                 "thinking${nextThinking.name.lowercase()}")
         }
-        "prompt_cache_retention" in named || "prompt_cache_options" in named ||
-            param == "retention" ->
+        param.isNotBlank() && param !in setOf(
+            "prompt_cache_retention", "prompt_cache_options", "prompt_cache_key",
+            "safety_identifier", "session_id", "user", "metadata", "user_id",
+            "reasoning.summary", "temperature") -> noRetry("unknownParam")
+        "prompt_cache_retention" in named || "prompt_cache_options" in named ->
             stripRetry(1, "dropRetention")
         "prompt_cache_key" in named || "safety_identifier" in named ||
             "session_id" in named || param == "user" ->
@@ -246,7 +255,8 @@ internal fun keepalivePingMaxStrip(
     PromptCachePolicy.supportsMetaCacheFields(type, baseUrl) -> 3
     PromptCachePolicy.isOpenAi(baseUrl) ||
         PromptCachePolicy.isOpenRouter(baseUrl) ||
-        type == com.androidharness.app.llm.ProviderType.ANTHROPIC -> 2
+        type == com.androidharness.app.llm.ProviderType.ANTHROPIC &&
+            PromptCachePolicy.sendsSafetyUserId(baseUrl) -> 2
     else -> 0
 }
 
@@ -330,7 +340,7 @@ private fun keepalivePingShapeKey(model: String, api: String, baseUrl: String): 
     val digest = MessageDigest.getInstance("SHA-256").digest(
         (baseUrl.trim().trimEnd('/') + "\u0000" + api + "\u0000" + model)
             .toByteArray(Charsets.UTF_8))
-    return "keepaliveShape|" + digest.joinToString("") { "%02x".format(it) }
+    return "keepaliveShape2|" + digest.joinToString("") { "%02x".format(it) }
 }
 
 /**
@@ -365,11 +375,12 @@ internal fun rememberKeepalivePingShape(
         ?.mergedWith(shape) ?: shape
     CacheStateStore.put(
         keepalivePingShapeKey(model, api, baseUrl), merged.encode(), nowMs)
-    if (merged.cacheStrip > 0) {
+    if (merged.cacheStrip > 0 && api in setOf("chat", "responses")) {
         PromptCachePolicy.recordDowngrade(model, api, baseUrl, merged.cacheStrip)
     }
 }
 
 /** Test-only: clear every remembered ping shape. */
 internal fun clearKeepalivePingShapesForTest() =
-    CacheStateStore.removePrefix("keepaliveShape|")
+    CacheStateStore.removePrefix("keepaliveShape2|")
+        .also { CacheStateStore.removePrefix("keepaliveShape|") }

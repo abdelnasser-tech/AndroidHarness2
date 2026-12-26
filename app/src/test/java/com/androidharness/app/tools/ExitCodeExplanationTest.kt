@@ -49,7 +49,6 @@ class ExitCodeExplanationTest {
             "grep -rn needle src" to 1,
             "grep -rn needle src" to 2,
             "ls -la; grep needle file.txt" to 2,
-            "./build.sh && rg needle src" to 1,
             "cat file.txt | grep needle" to 2,
             "false || grep needle file.txt" to 1,
             "grep 'a; b' file.txt" to 1,
@@ -119,10 +118,14 @@ class ExitCodeExplanationTest {
             .contains("condition is false"))
         assertTrue(exitCodeExplanation(2, "test -f", "test: argument expected")!!
             .contains("syntax/usage"))
-        // diff/test results are explained, never flipped to success
-        // by the no-match path.
-        assertFalse(shellExitNoMatchInformational("diff a.txt b.txt", 1, "", false))
-        assertFalse(shellExitNoMatchInformational("test -f file.txt", 1, "", false))
+        // diff/test/pidof exit 1 is informational when attributable.
+        assertTrue(shellExitNoMatchInformational("diff a.txt b.txt", 1, "", false))
+        assertTrue(shellExitNoMatchInformational("test -f file.txt", 1, "", false))
+        assertTrue(shellExitNoMatchInformational("pidof com.example", 1, "", false))
+        assertFalse(shellExitNoMatchInformational("diff a.txt b.txt", 2, "", false))
+        assertFalse(shellExitNoMatchInformational("false; diff a.txt b.txt", 1, "", false))
+        assertFalse(shellExitNoMatchInformational("./build.sh && rg needle src", 1, "", false))
+        assertFalse(shellExitNoMatchInformational("false | grep needle", 1, "", false))
     }
 
     @Test fun contextualGitAndSshCodes() {
@@ -221,5 +224,37 @@ class ExitCodeExplanationTest {
         assertTrue(note.contains("Preflight"))
         assertTrue(note.contains("built-in"))
         assertTrue(note.contains("do not retry"))
+    }
+
+    @Test fun silentTrailingEchoTrueColonExitZeroMaskUnknownStage() {
+        for (command in listOf(
+            "false; echo ok", "python3 gen.py; true", "make; :",
+            "make; exit 0", "false & echo ok",
+        )) {
+            val note = shellChainFailureNote(command, 0, "")!!
+            assertTrue(command, note.contains("masked"))
+            assertTrue(command, note.contains("unknown"))
+        }
+        assertNull(shellChainFailureNote("ls; echo done", 0, ""))
+        assertNull(shellChainFailureNote("make && echo done", 0, ""))
+        assertNull(shellChainFailureNote("make; echo exit:\$?", 0, ""))
+    }
+
+    @Test fun ffmpegMissingPreflightGuidance() {
+        val note = exitCodeExplanation(
+            0, "python3 frames.py video.mp4; echo SHELL_DONE",
+            "FileNotFoundError: [Errno 2] No such file or directory: 'ffprobe'")!!
+        assertTrue(note.contains("pkg_install"))
+        assertTrue(note.contains("shutil.which"))
+        assertTrue(note.contains("without extracted frames"))
+    }
+    @Test fun unicodeDecodeErrorsReplaceGuidance() {
+        val note = exitCodeExplanation(
+            0, "python3 probe.py; echo SHELL_DONE",
+            "UnicodeDecodeError: 'utf-8' codec can't decode byte 0xc0 in position 1644895: invalid start byte")!!
+        assertTrue(note.contains("errors='replace'"))
+        assertTrue(note.contains("decode('utf-8', 'replace')"))
+        assertTrue(note.contains("before decoding"))
+        assertTrue(note.contains("logcat -d -t"))
     }
 }

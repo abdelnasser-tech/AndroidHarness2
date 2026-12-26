@@ -127,28 +127,27 @@ object RuntimeNotifier {
      * persisted OS snooze and forced SystemUI teardown/re-bind
      * churn on One UI). AgentService now only records, once per
      * active period, whether 9101 was visible in Android's active
-     * list. [ShadeHeal.lastAttemptAtMs] is a
+     * list. [ShadeVisibility.lastCheckedAtMs] is a
      * SystemClock.elapsedRealtime() reading (diagnostic spacing
-     * only), not wall-clock time; [ShadeHeal.attempts] is retained
-     * for diagnostics compatibility and no longer increments.
+     * only), not wall-clock time. Read-only: never snoozes,
+     * cancels, or reposts 9101.
      */
-    data class ShadeHeal(
-        val attempts: Int = 0,
-        val lastAttemptAtMs: Long = 0,
-        val lastResult: String = "not attempted",
+    data class ShadeVisibility(
+        val lastCheckedAtMs: Long = 0,
+        val lastResult: String = "not checked yet",
         val lastStartError: String? = null,
     )
 
-    private val _shadeHeal = MutableStateFlow(ShadeHeal())
-    val shadeHeal: StateFlow<ShadeHeal> = _shadeHeal
+    private val _shadeVisibility = MutableStateFlow(ShadeVisibility())
+    val shadeVisibility: StateFlow<ShadeVisibility> = _shadeVisibility
 
-    fun recordShadeHeal(attempts: Int, atMs: Long, result: String) {
-        _shadeHeal.value = _shadeHeal.value.copy(
-            attempts = attempts, lastAttemptAtMs = atMs, lastResult = result)
+    fun recordShadeVisibility(atMs: Long, result: String) {
+        _shadeVisibility.value = _shadeVisibility.value.copy(
+            lastCheckedAtMs = atMs, lastResult = result)
     }
 
     fun recordStartError(error: String?) {
-        _shadeHeal.value = _shadeHeal.value.copy(lastStartError = error)
+        _shadeVisibility.value = _shadeVisibility.value.copy(lastStartError = error)
     }
 }
 
@@ -555,7 +554,7 @@ class AgentService : Service() {
             // record whether 9101 is in Android's active list.
             // Never cancels/reposts 9101 and never snoozes, rotates,
             // or regroups it; NotificationDiagnostics reads the
-            // recorded ShadeHeal state.
+            // recorded ShadeVisibility state.
             RuntimeNotifier.active.collect { active ->
                 if (!active) return@collect
                 delay(15_000)
@@ -566,8 +565,7 @@ class AgentService : Service() {
                     val visible = nm.activeNotifications.any {
                         it.id == NOTIFICATION_ID && it.packageName == packageName
                     }
-                    RuntimeNotifier.recordShadeHeal(
-                        attempts = RuntimeNotifier.shadeHeal.value.attempts,
+                    RuntimeNotifier.recordShadeVisibility(
                         atMs = SystemClock.elapsedRealtime(),
                         result = if (visible) "visible" else
                             "absent while active; likely snoozed or blocked, see diagnostics",

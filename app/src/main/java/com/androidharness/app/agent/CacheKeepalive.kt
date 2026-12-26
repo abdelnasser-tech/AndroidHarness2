@@ -503,13 +503,14 @@ internal object CacheKeepalivePolicy {
         evidence: Evidence,
         now: Long,
         protectionIntervalMinutes: Int = 0,
+        noRetention: Boolean = false,
     ): Int {
         if (protectionIntervalMinutes > 0) return minOf(
             protectionIntervalMinutes, evidenceCapMinutes(evidence, now))
             .coerceAtLeast(1)
         val configured = intervalMinutes(configuredIntervalMinutes)
         if (configured >= USER_SPARSE_MIN_MINUTES) return configured
-        if (idleElapsedMinutes.coerceAtLeast(0) < DENSE_PHASE_MINUTES) {
+        if (noRetention || idleElapsedMinutes.coerceAtLeast(0) < DENSE_PHASE_MINUTES) {
             val cap = evidenceCapMinutes(evidence, now)
             return minOf(DENSE_INTERVAL_MINUTES, cap).coerceAtLeast(1)
         }
@@ -640,9 +641,11 @@ internal object CacheKeepalivePolicy {
         fullHitStreak: Int,
         evidence: Evidence = Evidence(),
         now: Long = 0L,
+        noRetention: Boolean = false,
     ): Double {
         val current = evidence.fresh(now)
-        val overnightProven = current.provenSurvivalMinutes >= spacingMinutes &&
+        val overnightProven = !noRetention &&
+            current.provenSurvivalMinutes >= spacingMinutes &&
             spacingMinutes > 0 &&
             current.evictionCeilingMinutes !in 1..current.provenSurvivalMinutes
         return when {
@@ -652,6 +655,7 @@ internal object CacheKeepalivePolicy {
                 overnightProven -> OVERNIGHT_BUDGET_FRACTION
             // Boundary: at exactly 120 the next (ladder) ping unlocks .40
             idleMinutes < DENSE_PHASE_MINUTES -> DENSE_BUDGET_FRACTION
+            noRetention -> BASE_BUDGET_FRACTION
             idleMinutes <= 240 -> EARLY_BUDGET_FRACTION
             else -> BASE_BUDGET_FRACTION
         }
@@ -668,10 +672,11 @@ internal object CacheKeepalivePolicy {
         fullHitStreak: Int,
         evidence: Evidence = Evidence(),
         now: Long = 0L,
+        noRetention: Boolean = false,
     ): Double = minOf(
         MAX_TOTAL_COST_USD,
         economics.coldMissExtraUsd *
-            budgetFraction(idleMinutes, spacingMinutes, fullHitStreak, evidence, now),
+            budgetFraction(idleMinutes, spacingMinutes, fullHitStreak, evidence, now, noRetention),
     )
 
     /**
@@ -777,6 +782,7 @@ internal fun keepalivePreFireGateReason(
     protectionEndsAt: Long,
     protectionPingsRemaining: Int,
     appVersionChanged: Boolean,
+    noRetention: Boolean = false,
 ): String? {
     if (repopulations > 0 && (protectionPingsRemaining <= 0 ||
             (protectionEndsAt > 0 && now > protectionEndsAt))) {
@@ -789,7 +795,7 @@ internal fun keepalivePreFireGateReason(
         return "likely cold past learned eviction ceiling; awaiting next main turn"
     }
     if (appVersionChanged &&
-        idleGapMinutes > maxOf(current.provenSurvivalMinutes,
+        idleGapMinutes > maxOf(if (noRetention) 0 else current.provenSurvivalMinutes,
             CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES)) {
         return "likely cold after app update; awaiting next main turn"
     }
@@ -797,12 +803,12 @@ internal fun keepalivePreFireGateReason(
     val forward = CacheKeepalivePolicy.forwardSpentUsd(totalCostUsd, budgetBaselineUsd)
     val budget = CacheKeepalivePolicy.maxTotalCostUsd(
         economics, ((now - startedAt).coerceAtLeast(0L) / 60_000L).toInt(),
-        spacingMinutes, fullHitStreak, evidence, now)
+        spacingMinutes, fullHitStreak, evidence, now, noRetention)
     val affordable = if (economics.worstCachedPingCostUsd > 0.0) {
         ((budget - forward) / economics.worstCachedPingCostUsd).toInt()
     } else 0
     if (repopulations == 0 &&
-        idleGapMinutes > maxOf(current.provenSurvivalMinutes, spacingMinutes) + 30 &&
+        idleGapMinutes > maxOf(if (noRetention) 0 else current.provenSurvivalMinutes, spacingMinutes) + 30 &&
         affordable < 4) {
         return "likely cold and protection unaffordable; awaiting next main turn"
     }
@@ -856,10 +862,11 @@ internal fun keepaliveAfterPingDecision(
     priorProtectionPingsRemaining: Int,
     globalEntries: List<Pair<Long, Double>>,
     pingDetail: String,
+    noRetention: Boolean = false,
 ): KeepaliveAfterPingDecision {
     val idleElapsed = ((now - startedAt).coerceAtLeast(0L) / 60_000L).toInt()
     val capFraction = CacheKeepalivePolicy.budgetFraction(
-        idleElapsed, nextIntervalMinutes, fullHitStreak, evidence, now)
+        idleElapsed, nextIntervalMinutes, fullHitStreak, evidence, now, noRetention)
     fun done(stop: String?, detail: String, repop: Int, baseline: Double,
              ends: Long, remaining: Int, interval: Int, retry: Long? = null) =
         KeepaliveAfterPingDecision(stop, detail, repop, baseline, ends,
@@ -891,7 +898,7 @@ internal fun keepaliveAfterPingDecision(
                 CacheKeepalivePolicy.DENSE_FALLBACK_MINUTES
             } else CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES,
             CacheKeepalivePolicy.evidenceCapMinutes(evidence, now))
-        detail = if (evidence.evictionCeilingMinutes > 0 &&
+        detail = if (!noRetention && evidence.evictionCeilingMinutes > 0 &&
             idleGapMinutes > provenSurvivalMinutesBefore) {
             "retention probe evicted at ${idleGapMinutes}m idle, ping repopulated it; " +
                 "protecting repopulated prefix, future pings capped at " +
@@ -909,7 +916,7 @@ internal fun keepaliveAfterPingDecision(
     }
     val forward = CacheKeepalivePolicy.forwardSpentUsd(totalCostUsdAfter, baseline)
     val budget = CacheKeepalivePolicy.maxTotalCostUsd(
-        economics, idleElapsed, nextIntervalMinutes, fullHitStreak, evidence, now)
+        economics, idleElapsed, nextIntervalMinutes, fullHitStreak, evidence, now, noRetention)
     val stop = if (repopulations > 0) {
         val protectBudget = minOf(budget,
             CacheKeepalivePolicy.PROTECT_MAX_PINGS * economics.worstCachedPingCostUsd)
@@ -942,11 +949,14 @@ internal fun keepaliveAfterPingDecision(
     return done(stop, stop ?: detail, repopulations, baseline, ends, remaining, interval)
 }
 
-internal fun keepalivePhase(record: KeepaliveRecord, now: Long): String = when {
+internal fun keepalivePhase(
+    record: KeepaliveRecord, now: Long,
+    noRetention: Boolean = record.noRetention,
+): String = when {
     record.repopulations > 0 && record.protectionPingsRemaining > 0 &&
         (record.protectionEndsAt <= 0 || now <= record.protectionEndsAt) -> "protect"
-    record.startedAt > 0 && now - record.startedAt <
-        CacheKeepalivePolicy.DENSE_PHASE_MINUTES * 60_000L -> "dense"
+    noRetention || (record.startedAt > 0 && now - record.startedAt <
+        CacheKeepalivePolicy.DENSE_PHASE_MINUTES * 60_000L) -> "dense"
     else -> "ladder"
 }
 
@@ -1621,6 +1631,7 @@ internal fun keepaliveTelemetryRow(
     repopulations: Int? = null,
     forwardSpentUsd: Double? = null,
     capFraction: Double? = null,
+    noRetention: Boolean? = null,
 ): String = "event=${when (event) { "return", "stop" -> event else -> "ping" }}" +
     " idleSinceLastTouchMin=${idleSinceLastTouchMin.coerceAtLeast(0)}" +
     " prefixTokens=${prefixTokens.coerceAtLeast(0)}" +
@@ -1646,6 +1657,7 @@ internal fun keepaliveTelemetryRow(
     (capFraction?.takeIf { it.isFinite() }?.let {
         " capFraction=${"%.3f".format(java.util.Locale.US, it.coerceAtLeast(0.0))}"
     } ?: "") +
+    (noRetention?.let { " noRetention=${if (it) 1 else 0}" } ?: "") +
     (stopReason?.let { " stopReason=${keepaliveStopReasonToken(it)}" } ?: "")
 
 internal fun cacheKeepaliveOptions(
@@ -2065,6 +2077,7 @@ internal data class KeepaliveRecord(
     val temperature: Float = 0f,
     val forceThinkingOff: Boolean = false,
     val cacheStrip: Int = 0,
+    val noRetention: Boolean = false,
     val exactOptions: Boolean = false,
     val chat: Boolean = false,
     val systemHash: String? = null,
@@ -2157,6 +2170,7 @@ internal data class KeepaliveRecord(
         put("cacheClass", cacheClass); put("cacheRoutingClass", cacheRoutingClass)
         put("hasTemperature", hasTemperature); put("temperature", temperature.toDouble())
         put("forceThinkingOff", forceThinkingOff); put("cacheStrip", cacheStrip)
+        put("noRetention", noRetention)
         put("exactOptions", exactOptions); put("chat", chat)
         put("systemHash", systemHash ?: org.json.JSONObject.NULL)
         put("systemSha256", systemSha256 ?: org.json.JSONObject.NULL)
@@ -2207,6 +2221,7 @@ internal data class KeepaliveRecord(
                 cacheRoutingClass = rawOr("cacheRoutingClass", "main"),
                 hasTemperature = o.optBoolean("hasTemperature"), temperature = o.optDouble("temperature", 0.0).toFloat(),
                 forceThinkingOff = o.optBoolean("forceThinkingOff"), cacheStrip = o.optInt("cacheStrip"),
+                noRetention = o.optBoolean("noRetention", o.optInt("cacheStrip") >= 1),
                 exactOptions = o.optBoolean("exactOptions"), chat = o.optBoolean("chat"),
                 systemHash = str("systemHash"), systemSha256 = str("systemSha256"), toolsHash = str("toolsHash"),
                 messageHashes = raw("messageHashes"),
@@ -2642,6 +2657,7 @@ class CacheKeepaliveManager(
                         outputTokens = 0,
                         intervalMin = record.currentIntervalMinutes,
                         appVersionChanged = appVersionChanged(record),
+                        noRetention = record.noRetention,
                         hitPercent = record.status().lastHitPercent
                             .takeIf { record.lastInputTokens > 0 },
                         costUsd = record.lastCostUsd
@@ -3269,12 +3285,13 @@ class CacheKeepaliveManager(
         // First ping waits the proven retention gap when fresh
         // evidence covers it; a captured strip level that removes
         // the retention field voids that proof for this prefix.
+        val armNoRetention = !PromptCachePolicy.retentionSent(
+            config, cacheKeepaliveOptions(side.options,
+                registryStrip = PromptCachePolicy.effectiveCacheStrip(
+                    config, side.options)))
         val interval = CacheKeepalivePolicy.nextIntervalMinutes(
             settings.cacheKeepaliveIntervalMinutes, 0, 0,
-            if (side.options.cacheStrip >= 1) {
-                CacheKeepalivePolicy.Evidence()
-            } else loadEvidence(),
-            now)
+            loadEvidence(), now, noRetention = armNoRetention)
         val record = KeepaliveRecord(
             sessionId = sessionId,
             generation = generation,
@@ -3296,6 +3313,7 @@ class CacheKeepaliveManager(
             temperature = side.options.temperature?.toFloat() ?: 0f,
             forceThinkingOff = side.options.forceThinkingOff,
             cacheStrip = side.options.cacheStrip,
+            noRetention = armNoRetention,
             exactOptions = reconstructable,
             chat = prefixRecord.chat,
             systemHash = prefixRecord.systemHash,
@@ -3313,7 +3331,7 @@ class CacheKeepaliveManager(
             detail = "waiting for idle interval",
             currentIntervalMinutes = interval,
             capFraction = CacheKeepalivePolicy.budgetFraction(
-                0, interval, 0, loadEvidence(), now),
+                0, interval, 0, loadEvidence(), now, armNoRetention),
             appVersionCode = CachePrefixLogger.currentAppVersionCode(),
         )
         // Record + exact prefix land atomically under the lock, so a
@@ -3525,6 +3543,7 @@ class CacheKeepaliveManager(
             protectionEndsAt = record.protectionEndsAt,
             protectionPingsRemaining = record.protectionPingsRemaining,
             appVersionChanged = appVersionChanged(record),
+            noRetention = record.noRetention,
         )?.let { return stop(it, sessionId, record.generation) }
         val persisted = container.sessions.messages(sessionId)
         val capturedAt = if (record.capturedAt > 0) record.capturedAt else record.lastMainAt
@@ -3708,6 +3727,7 @@ class CacheKeepaliveManager(
             protectionEndsAt = record.protectionEndsAt,
             protectionPingsRemaining = record.protectionPingsRemaining,
             appVersionChanged = false,
+            noRetention = record.noRetention,
         )?.let { return stop(it, sessionId, record.generation) }
         val globalEntries = loadGlobalSpend()
         val globalSpent = keepaliveGlobalSpendUsd(
@@ -3770,9 +3790,12 @@ class CacheKeepaliveManager(
             // otherwise resend the rejected field set.
             record.cacheStrip,
         )
-        val pingApi = if (current.type == ProviderType.OPENAI_RESPONSES) {
-            "responses"
-        } else "chat"
+        val pingApi = when (current.type) {
+            ProviderType.OPENAI_RESPONSES -> "responses"
+            ProviderType.ANTHROPIC -> "messages"
+            ProviderType.GEMINI -> "gemini"
+            else -> "chat"
+        }
         // Working shape a previous ping's 400 fallback proved for
         // this model + api + baseUrl, sent first so the ping does
         // not re-buy the rejection. Non-prefix fields only.
@@ -3847,7 +3870,7 @@ class CacheKeepaliveManager(
                 record.currentIntervalMinutes, record.consecutiveFullHits,
                 evidenceSnapshot, idleGapMinutes, record.repopulations,
                 record.protectionEndsAt, record.protectionPingsRemaining,
-                false) == null &&
+                false, record.noRetention) == null &&
                 keepaliveGlobalSpendUsd(
                     loadGlobalSpend(), System.currentTimeMillis()) +
                     CacheKeepalivePolicy.globalReserveUsd(
@@ -3998,7 +4021,7 @@ class CacheKeepaliveManager(
                     record.currentIntervalMinutes, record.consecutiveFullHits,
                     evidenceSnapshot, idleGapMinutes,
                     record.repopulations, record.protectionEndsAt,
-                    record.protectionPingsRemaining, false,
+                    record.protectionPingsRemaining, false, record.noRetention,
                 ) == null) {
                 if (updateRecord(record.copy(
                         state = "scheduled",
@@ -4101,7 +4124,8 @@ class CacheKeepaliveManager(
         val measured = CacheKeepalivePolicy.isMeasuredPing(
             observed.cacheReported, observed.inputTokens,
             observed.cachedInputTokens, observed.cacheWriteTokens)
-        val evidence = if (measured && PromptCachePolicy.retentionSent(current, options)) {
+        val noRetention = !PromptCachePolicy.retentionSent(current, options)
+        val evidence = if (measured && !noRetention) {
             recordEvidence(idleGapMinutes, hit)
         } else evidenceBefore
         val idleElapsedMinutes =
@@ -4120,7 +4144,7 @@ class CacheKeepaliveManager(
         }
         val nextInterval = CacheKeepalivePolicy.nextIntervalMinutes(
             settings.cacheKeepaliveIntervalMinutes, idleElapsedMinutes,
-            fullHitStreak, evidence, pingFinishedAt, protectInterval)
+            fullHitStreak, evidence, pingFinishedAt, protectInterval, noRetention)
         val pingDetail = keepalivePingDetail(
             status.pingsSent + 1, idleGapMinutes, hit, dedupedCount, recoveredDuplicate,
             nextIntervalMinutes = nextInterval,
@@ -4148,7 +4172,7 @@ class CacheKeepaliveManager(
             priorBudgetBaselineUsd = record.budgetBaselineUsd,
             priorProtectionEndsAt = record.protectionEndsAt,
             priorProtectionPingsRemaining = record.protectionPingsRemaining,
-            globalEntries = loadGlobalSpend(), pingDetail = pingDetail)
+            globalEntries = loadGlobalSpend(), pingDetail = pingDetail, noRetention = noRetention)
         val stopDetail = decision.stopDetail
         val globalRetryAt = decision.globalRetryAt
         val deferredForGlobalCap = globalRetryAt != null
@@ -4194,6 +4218,7 @@ class CacheKeepaliveManager(
             // Session-persisted working strip: survives even if the
             // shared registry entry expires mid-idle-period.
             cacheStrip = maxOf(record.cacheStrip, options.cacheStrip),
+            noRetention = noRetention,
             // This ping ran under the current build; stamp it so
             // upgrade re-arm/telemetry do not fire again for the
             // same version change.
@@ -4203,7 +4228,7 @@ class CacheKeepaliveManager(
         updateRecord(record, onlyIfGeneration = true)
         val effectiveBudgetUsd = CacheKeepalivePolicy.maxTotalCostUsd(
             economics, idleElapsedMinutes, nextInterval, fullHitStreak,
-            evidence, pingFinishedAt)
+            evidence, pingFinishedAt, noRetention)
         runCatching {
             android.util.Log.i(
                 "HarnessCache",
@@ -4222,6 +4247,7 @@ class CacheKeepaliveManager(
                         outputTokens = observed.outputTokens,
                         intervalMin = nextInterval,
                         appVersionChanged = appVersionChanged(record),
+                        noRetention = noRetention,
                         hitPercent = hit,
                         costUsd = cost,
                         phase = phaseAtSend,

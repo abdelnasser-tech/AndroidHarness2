@@ -34,8 +34,18 @@ object FileAttachments {
 
     /** One-line note for a binary attachment copied into the workspace. */
     fun workspaceNote(name: String, mime: String, sizeLabel: String, path: String): String =
-        "${header(name, mime, sizeLabel)} saved into the workspace at $path; " +
-            "inspect it with shell tools (file, unzip, python) as needed."
+        if (mime.startsWith("video/")) {
+            "${header(name, mime, sizeLabel)} saved into the workspace at $path; " +
+                "this is a video and no frames have been extracted or seen yet. " +
+                "Before analyzing it, preflight ffmpeg/ffprobe " +
+                "(shutil.which / command -v); if missing, pkg_install " +
+                "packages=[\"ffmpeg\"] rather than probing repeatedly, then " +
+                "extract frames and view them. Do not describe the video's " +
+                "content from its filename or metadata alone."
+        } else {
+            "${header(name, mime, sizeLabel)} saved into the workspace at $path; " +
+                "inspect it with shell tools (file, unzip, python) as needed."
+        }
 
     /** Appends every attachment as model-readable blocks after the user's text. */
     fun buildMessageSuffix(files: List<FileAttachment>): String = files.joinToString("\n\n", transform = ::block)

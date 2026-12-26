@@ -3027,4 +3027,39 @@ class CacheKeepaliveTest {
                 repopulated = false, repopulations = 0,
                 forwardSpentUsd = 0.000806, capFraction = 0.25))
     }
+    @Test
+    fun `no retention stays dense and never earns overnight budget`() {
+        val none = CacheKeepalivePolicy.Evidence()
+        for (idle in listOf(0, 119, 120, 500)) {
+            for (streak in listOf(0, 8, 26)) {
+                assertEquals(15, CacheKeepalivePolicy.nextIntervalMinutes(
+                    15, idle, streak, none, 0L, noRetention = true))
+            }
+        }
+        // Sparse opt-out still exact; protection still wins.
+        assertEquals(45, CacheKeepalivePolicy.nextIntervalMinutes(
+            45, 500, 26, none, 0L, noRetention = true))
+        assertEquals(10, CacheKeepalivePolicy.nextIntervalMinutes(
+            15, 500, 26, none, 0L,
+            protectionIntervalMinutes = 10, noRetention = true))
+        // Budget: .25 dense, then .50 base, never .40/.60.
+        assertEquals(0.25, CacheKeepalivePolicy.budgetFraction(
+            119, 15, 8, noRetention = true), 0.0)
+        assertEquals(0.50, CacheKeepalivePolicy.budgetFraction(
+            120, 15, 8, noRetention = true), 0.0)
+        val now = 1_000_000L
+        val proven = CacheKeepalivePolicy.Evidence(
+            provenSurvivalMinutes = 45, updatedAt = now)
+        assertEquals(0.50, CacheKeepalivePolicy.budgetFraction(
+            420, 15, 8, proven, now, noRetention = true), 0.0)
+        // Telemetry names the regime.
+        val row = keepaliveTelemetryRow(
+            event = "ping", idleSinceLastTouchMin = 200,
+            prefixTokens = 1000, cachedTokens = 900, outputTokens = 1,
+            intervalMin = 15, appVersionChanged = false,
+            phase = "dense", noRetention = true)
+        assertTrue(row.contains("noRetention=1"))
+        assertTrue(row.contains("phase=dense"))
+    }
+
 }

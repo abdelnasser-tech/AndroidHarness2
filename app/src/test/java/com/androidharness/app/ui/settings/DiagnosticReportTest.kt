@@ -53,7 +53,8 @@ class DiagnosticReportTest {
         // Discipline rules travel with the export, not the frozen prompt.
         for (rule in listOf("incident memory first", "caller chain", "UNPROVEN",
             "mount namespace", "monkey", "am start", "accelerometer_rotation",
-            "logcat shell loops", "service.d", "explicit approval")) {
+            "logcat shell loops", "service.d", "explicit approval",
+            "re-snoozing notification 9101", "Option A BigText-only")) {
             assertTrue("missing discipline rule: $rule", report.contains(rule))
         }
     }
@@ -68,6 +69,10 @@ class DiagnosticReportTest {
         assertEquals(NotificationDiagnostic.APP_BLOCKED, snap(allowed = false).diagnostic)
         assertEquals(NotificationDiagnostic.NOT_RUNNING, snap(running = false).diagnostic)
         assertTrue(snap().detail.contains("most likely snoozed"))
+        assertTrue(snap().detail.contains("Shade visibility check: last result: "))
+        assertFalse(snap().detail.contains("Shade heal"))
+        assertFalse(snap().reportSummary.contains("shadeHeal"))
+        assertFalse(snap().reportSummary.contains("attempts"))
         val report = diagnosticReport("4.1-100", 36, emptyMap(), 1, 0,
             "Provenance: versionCode=140 head=abc123", "POSTED_NOT_VISIBLE")
         assertTrue(report.contains("head=abc123"))
@@ -100,7 +105,7 @@ class DiagnosticReportTest {
         assertTrue(unknown.contains("Background restriction: unknown"))
         assertTrue(snap(false, true).reportSummary.startsWith(
             "VISIBLE appAllowed=true channelImportance=2 userSetImportance=true " +
-                "runningVisible=true serviceRunning=true shadeHeal=attempts="))
+                "runningVisible=true serviceRunning=true shadeVisibility=result="))
         assertTrue(snap(false, true).reportSummary.endsWith(
             "batteryOptimizationExempt=false backgroundRestricted=true"))
         assertTrue(snap(null, null).reportSummary.endsWith(

@@ -286,7 +286,7 @@
     <string name="ui_recording_release_to_send_slide_left_to">"Recording. Release to transcribe, slide left to cancel, slide up to lock"</string>
     <string name="ui_tap_to_lock_recording_hold_to_record">"Tap to lock recording, hold to record a voice message"</string>
     <string name="ui_message_actions">"Message actions"</string>
-    <string name="ui_photo_or_image">"Photo or image"</string>
+    <string name="ui_photo_or_image">"Photo"</string>
     <string name="ui_any_file">"Any file"</string>
     <string name="ui_schedule_message">"Schedule message"</string>
     <string name="ui_discard_recording">"Discard recording"</string>

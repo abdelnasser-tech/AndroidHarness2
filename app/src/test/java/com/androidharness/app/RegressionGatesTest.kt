@@ -17,7 +17,8 @@ class RegressionGatesTest {
             "shell-masked-failures", "memory-search-empty", "pil-preflight",
             "verifier-false-recheck", "keyboard-ime", "cache-freeze",
             "structured-errors-anti-thrash",
-            "max-cache-compaction-keepalive", "keepalive-400")) {
+            "max-cache-compaction-keepalive", "keepalive-400", "locale-resources",
+            "ffmpeg-preflight")) {
             assertTrue(gate, script.contains("\"$gate\""))
         }
         // Zero-executed named class fails, and so does deleting the one
@@ -30,7 +31,9 @@ class RegressionGatesTest {
         for (cls in listOf("agent.HistoryCompactorTest",
             "agent.CacheKeepaliveTest",
             "agent.CacheEconomicsStressTest",
-            "agent.ProofSuiteTest")) {
+            "agent.ProofSuiteTest", "data.SettingsRepositoryKeepaliveTest",
+            "ui.settings.LocalizationResourcesTest",
+            "llm.PromptCacheCompatibilityTest", "tools.LogcatToolTest")) {
             assertTrue(cls, script.contains(cls))
         }
         for (method in listOf(
@@ -56,7 +59,31 @@ class RegressionGatesTest {
             "keepalive stop reason token is not truncated at 48 chars",
             "long stop reason and pending names survive verbatim, secret drops",
             "repeated folds shrink and the folded prefix is byte stable",
-            "compactionThresholdProofPin")) {
+            "compactionThresholdProofPin",
+            "shade visibility check is read only and app never snoozes 9101",
+            "notificationSnoozeClassifierAndProvenance",
+            "exact schema bytes survive restart despite live schema changes",
+            "new tools join the deferred index and never append to the attached list",
+            "retranslationDebtStringsAreTranslatedInEveryLocale",
+            "keepaliveProbeStringsAreCurrentInEveryLocale",
+            "androidLanguageListDeclaresAllSupportedLanguages",
+            "dense interval is fixed 15 through the dense phase then ladders",
+            "first eviction repopulates and protects second eviction stops",
+            "pre-fire gate skips likely cold and unaffordable pings",
+            "budget fractions tranche by idle and overnight is proven only",
+            "storedLegacy25ReadsAs15UntilExplicitWrite",
+            "sparse30_45_60AreKeptExact",
+            "silentTrailingEchoTrueColonExitZeroMaskUnknownStage",
+            "ffmpegMissingPreflightGuidance",
+            "unicodeDecodeErrorsReplaceGuidance",
+            "large requests report the cap and invalid levels never become verbose",
+            "read only chain failure later generic passes no recheck and producer rerun clears masked",
+            "per stage check position mutation after and trailing and echo",
+            "masked fraction inline echo and mutation after never pass",
+            "peek pin reads without writing and empty pin is valid",
+            "no retention stays dense and never earns overnight budget",
+            "named cache field rejection strips exactly that field level",
+            "video note demands ffmpeg preflight and no unseen content claims")) {
             assertTrue(method, script.contains(method))
         }
         for (workflow in listOf(".github/workflows/androidharness2-build.yml",

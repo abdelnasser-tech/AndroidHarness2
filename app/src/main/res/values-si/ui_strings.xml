@@ -286,7 +286,7 @@
     <string name="ui_recording_release_to_send_slide_left_to">"ලියාපදිංචි කිරීම සඳහා නිදහස් කිරීම, අවලංගු කිරීමට slide left, slide up to lock"</string>
     <string name="ui_tap_to_lock_recording_hold_to_record">"ලියාපදිංචි කිරීම සඳහා ටැප් කරන්න, හඬ පණිවිඩයක් ලියාපදිංචි කරන්න"</string>
     <string name="ui_message_actions">"පණිවිඩ ක්‍රියා"</string>
-    <string name="ui_photo_or_image">"ඡායාරූපය හෝ Image"</string>
+    <string name="ui_photo_or_image">"ඡායාරූපය"</string>
     <string name="ui_any_file">"ඕනෑම ගොනු"</string>
     <string name="ui_schedule_message">"වැඩසටහන පණිවිඩය"</string>
     <string name="ui_discard_recording">"පටිගත කිරීම අත්හරින්න"</string>

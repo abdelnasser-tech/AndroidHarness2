@@ -286,7 +286,7 @@
     <string name="ui_recording_release_to_send_slide_left_to">"Ghi âm. Nhả ra để chép lời, trượt sang trái để hủy, trượt lên để khóa"</string>
     <string name="ui_tap_to_lock_recording_hold_to_record">"Nhấn để khóa ghi âm, giữ để ghi âm tin nhắn thoại"</string>
     <string name="ui_message_actions">"Hành động tin nhắn"</string>
-    <string name="ui_photo_or_image">"Hình ảnh hoặc hình ảnh"</string>
+    <string name="ui_photo_or_image">"Hình ảnh"</string>
     <string name="ui_any_file">"Bất kỳ tập tin"</string>
     <string name="ui_schedule_message">"Lên lịch nhắn tin"</string>
     <string name="ui_discard_recording">"Hủy ghi âm"</string>

@@ -284,7 +284,7 @@
     <string name="ui_recording_release_to_send_slide_left_to">"正在錄音。鬆開傳送，左滑取消，上滑鎖定"</string>
     <string name="ui_tap_to_lock_recording_hold_to_record">"點選可鎖定錄音，長按可錄製語音訊息"</string>
     <string name="ui_message_actions">"訊息操作"</string>
-    <string name="ui_photo_or_image">"照片或圖片"</string>
+    <string name="ui_photo_or_image">"照片"</string>
     <string name="ui_any_file">"任意檔案"</string>
     <string name="ui_schedule_message">"定時傳送訊息"</string>
     <string name="ui_discard_recording">"放棄錄音"</string>

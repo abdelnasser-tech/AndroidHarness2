@@ -286,7 +286,7 @@
     <string name="ui_recording_release_to_send_slide_left_to">"در حال ضبط. برای رونویسی رها کنید، برای لغو به چپ بکشید، برای قفل کردن به بالا بکشید"</string>
     <string name="ui_tap_to_lock_recording_hold_to_record">"برای قفل کردن ضبط ضربه بزنید، برای ضبط پیام صوتی نگه دارید"</string>
     <string name="ui_message_actions">"اقدامات پیام"</string>
-    <string name="ui_photo_or_image">"عکس یا تصویر"</string>
+    <string name="ui_photo_or_image">"عکس"</string>
     <string name="ui_any_file">"هر فایلی"</string>
     <string name="ui_schedule_message">"پیام را برنامه ریزی کنید"</string>
     <string name="ui_discard_recording">"ضبط را کنار بگذارید"</string>

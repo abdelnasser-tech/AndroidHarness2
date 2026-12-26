@@ -286,7 +286,7 @@
     <string name="ui_recording_release_to_send_slide_left_to">"การบันทึก ปล่อยเพื่อถอดเสียง เลื่อนไปทางซ้ายเพื่อยกเลิก เลื่อนขึ้นเพื่อล็อค"</string>
     <string name="ui_tap_to_lock_recording_hold_to_record">"แตะเพื่อล็อคการบันทึก กดค้างไว้เพื่อบันทึกข้อความเสียง"</string>
     <string name="ui_message_actions">"การดำเนินการกับข้อความ"</string>
-    <string name="ui_photo_or_image">"ภาพถ่ายหรือรูปภาพ"</string>
+    <string name="ui_photo_or_image">"ภาพถ่าย"</string>
     <string name="ui_any_file">"ไฟล์ใดก็ได้"</string>
     <string name="ui_schedule_message">"ข้อความกำหนดการ"</string>
     <string name="ui_discard_recording">"ยกเลิกการบันทึก"</string>

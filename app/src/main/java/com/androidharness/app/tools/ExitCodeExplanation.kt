@@ -76,6 +76,27 @@ internal fun exitCodeExplanation(
             "or invoke the tool by absolute path / through its interpreter; " +
             "do not retry unchanged]"
     }
+    if (Regex("""FileNotFoundError.*\b(?:ffmpeg|ffprobe)\b|\b(?:ffmpeg|ffprobe)\b.*(?:command not found|not found|No such file)""",
+            RegexOption.IGNORE_CASE).containsMatchIn(stderr)) {
+        return "[ffmpeg/ffprobe is not installed in this shell: do not retry " +
+            "the video script unchanged and do not claim the video was " +
+            "analyzed without extracted frames. Preflight with " +
+            "shutil.which('ffmpeg')/shutil.which('ffprobe') (or command -v) " +
+            "before frame extraction, install ffmpeg with pkg_install if " +
+            "package installation is allowed here, then extract and view " +
+            "real frames before describing the video]"
+    }
+    if (Regex("""UnicodeDecodeError:.*codec can't decode bytes? 0x[0-9a-f]+ in position \d+""",
+            RegexOption.IGNORE_CASE).containsMatchIn(stderr)) {
+        return "[decode error: Python strict-decoded non-UTF-8 output " +
+            "(logcat/dumpsys contain it) and lost the whole capture — do not " +
+            "retry text=True unchanged, and a trailing echo/SHELL_DONE is " +
+            "not success. Capture bytes and decode tolerantly: " +
+            "subprocess.run(..., encoding='utf-8', errors='replace') or " +
+            "out.decode('utf-8', 'replace'). Cap/filter before decoding — " +
+            "logcat -d -t N, dumpsys <service> | grep … | head/tail — " +
+            "instead of decoding megabytes to search them]"
+    }
     if (stderr.contains("No module named 'PIL'") ||
         stderr.contains("No module named \"PIL\"") ||
         stderr.contains("ModuleNotFoundError: PIL")) {
@@ -126,6 +147,9 @@ internal fun exitCodeExplanation(
         code == 2 && (word == "test" || word == "[" || word == "[[") ->
             "[exit 2 = likely a syntax/usage error in the test expression; " +
                 "read stderr above and fix before retrying]"
+        code == 1 && (word == "pidof" || word == "pgrep") ->
+            "[exit 1 = no matching process: pidof/pgrep found nothing — " +
+                "informational, not an error]"
         code == 128 && word == "git" ->
             "[exit 128 = git fatal error (repository, auth, or ref problem): " +
                 "stderr above says which; fix that, do not retry unchanged]"
@@ -136,6 +160,100 @@ internal fun exitCodeExplanation(
         else -> exitCodeExplanation(code)
     }
 }
+
+
+/** One top-level stage; [joinedBy] is the separator before it. */
+internal data class ShellStage(val text: String, val joinedBy: String?)
+
+internal fun shellStages(command: String): List<ShellStage> {
+    val (rawParts, separators) =
+        splitShellTopLevelWithSeparators(stripHeredocs(command), pipeline = false)
+    val stages = mutableListOf<ShellStage>()
+    var previousIndex = -1
+    rawParts.forEachIndexed { index, part ->
+        if (part.isNotBlank()) {
+            val gap = if (previousIndex < 0) emptyList()
+                else separators.subList(previousIndex, index)
+            val joinedBy = when {
+                previousIndex < 0 -> null
+                gap.any { it == "&&" || it == "||" } ->
+                    gap.first { it == "&&" || it == "||" }
+                else -> gap.lastOrNull()
+            }
+            stages += ShellStage(part.trim(), joinedBy)
+            previousIndex = index
+        }
+    }
+    return stages
+}
+
+private val readOnlyVerbs = setOf(
+    "echo", "printf", "true", ":", "pwd", "date", "cd", "export", "set",
+    "ls", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg",
+    "find", "stat", "file", "sha256sum", "md5sum", "readlink", "realpath",
+    "basename", "dirname", "diff", "cmp", "test", "[", "[[", "pidof",
+    "pgrep", "getprop", "ps",
+)
+
+/** Conservative read-only/harmless stage classification (verdict layer). */
+internal fun shellStageReadOnlyOrHarmless(stage: String): Boolean {
+    if (stage.contains("$(") || stage.contains('`')) return false
+    val segments = splitShellTopLevel(stage, pipeline = true)
+        .filter { it.isNotBlank() }
+    if (segments.isEmpty()) return false
+    return segments.all { segment ->
+        if (Regex(""">|(?<!<)<(?![<])""").containsMatchIn(segment) &&
+            !segment.contains("2>/dev/null")) {
+            return@all false
+        }
+        val tokens = shellTokens(segment)
+        if (tokens.isNotEmpty() && tokens.all {
+                it.matches(Regex("[A-Za-z_][A-Za-z0-9_]*=.*")) }) {
+            return@all true
+        }
+        val head = finalShellStage(segment) ?: return@all false
+        if (head.negated) return@all false
+        when {
+            head.command in readOnlyVerbs -> {
+                !(head.command == "find" &&
+                    Regex("-delete|-exec|-fprint").containsMatchIn(segment)) &&
+                !(head.command == "date" &&
+                    Regex("""\s-[a-z]*s\b|--set""").containsMatchIn(segment)) &&
+                    !(head.command in grepFamily &&
+                        segment.contains("--pre"))
+            }
+            head.command == "git" -> head.gitSubcommand in setOf(
+                "status", "diff", "log", "show", "rev-parse",
+                "ls-files", "describe", "grep") ||
+                (head.gitSubcommand == "branch" &&
+                    tokens.drop(2).all { it in setOf("-a", "-r", "--list") })
+            head.command == "settings" ->
+                tokens.getOrNull(1) in setOf("get", "list")
+            head.command == "pm" ->
+                tokens.getOrNull(1) in setOf("list", "path", "dump")
+            head.command == "service" ->
+                tokens.getOrNull(1) in setOf("check", "list")
+            head.command == "dumpsys" -> tokens.drop(1).none {
+                it.lowercase() in setOf("set", "reset", "--reset", "unplug",
+                    "force-idle", "unforce", "enable", "disable", "whitelist",
+                    "tempwhitelist", "kill", "clear", "put", "delete", "add",
+                    "remove", "step")
+            }
+            else -> false
+        }
+    }
+}
+
+/**
+ * Prior stages are attributable when each either provably failed
+ * (outgoing ||: the final stage ran because it failed) or is
+ * read-only/harmless, so the final exit code is the final stage's.
+ */
+internal fun shellPriorStagesAttributable(stages: List<ShellStage>): Boolean =
+    stages.dropLast(1).indices.all { i ->
+        stages[i + 1].joinedBy == "||" ||
+            shellStageReadOnlyOrHarmless(stages[i].text)
+    }
 
 /**
  * True when a non-zero exit is just a final grep/rg stage finding no
@@ -158,8 +276,20 @@ internal fun shellExitNoMatchInformational(
     if (timedOut || (exitCode != 1 && exitCode != 2) || stderr.isNotBlank()) return false
     val stage = finalShellStage(command) ?: return false
     if (stage.negated || stage.stderrRedirected) return false
-    return stage.command in grepFamily ||
-        (stage.command == "git" && stage.gitSubcommand == "grep")
+    val informational = when {
+        stage.command in grepFamily ||
+            (stage.command == "git" && stage.gitSubcommand == "grep") -> true
+        exitCode == 1 && (stage.command in setOf("diff", "cmp", "test", "[",
+            "[[", "pidof", "pgrep") ||
+            (stage.command == "git" && stage.gitSubcommand == "diff")) -> true
+        else -> false
+    }
+    if (!informational) return false
+    val stages = shellStages(command)
+    if (!shellPriorStagesAttributable(stages)) return false
+    val segments = splitShellTopLevel(stages.last().text, pipeline = true)
+        .filter { it.isNotBlank() }
+    return segments.dropLast(1).all { shellStageReadOnlyOrHarmless(it) }
 }
 
 private val strongChainFailure = Regex(
@@ -224,6 +354,26 @@ internal fun shellChainFailureNote(
     // Already fail-fast, or the caller captures the status itself.
     if (Regex("""\bset\s+-[A-Za-z]*e""").containsMatchIn(stages.first())) return null
     if (stages.drop(1).any { Regex("""\$\?""").containsMatchIn(it) }) return null
+    // Silent masking: a trivial final stage (echo/true/:) after an
+    // unconditional unknown stage makes exit 0 prove nothing about
+    // the earlier stage, even with clean stderr (false; echo ok).
+    val trivialFinal = splitShellTopLevel(stages.last(), pipeline = true)
+        .firstOrNull { it.isNotBlank() }
+        ?.let { finalShellStage(it)?.command } in
+        setOf("echo", "printf", "true", ":", "exit")
+    val earlierUnknown = stages.dropLast(1).indices.any { i ->
+        joinedBy[i + 1] in setOf(";", "\n", "&") &&
+            !shellStageReadOnlyOrHarmless(stages[i])
+    }
+    if (exitCode == 0 && trivialFinal && earlierUnknown &&
+        !Regex("""\|\|\s*(?:true|:)\b""").containsMatchIn(command)) {
+        return "[chain note: exit code 0 is only the final stage's — stages " +
+            "joined by ;/newline run unconditionally, so whether an earlier " +
+            "stage failed is masked and unknown. Do not treat this as " +
+            "success of the earlier stage(s); re-run the producer alone or " +
+            "join dependent stages with && so the chain stops at the " +
+            "first failure]"
+    }
     val strong = strongChainFailure.containsMatchIn(stderr)
     val masked = exitCode == 0
     if (masked) {

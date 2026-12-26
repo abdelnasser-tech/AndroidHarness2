@@ -286,7 +286,7 @@
     <string name="ui_recording_release_to_send_slide_left_to">"Enregistrement. Relâchez pour transcrire, faites glisser vers la gauche pour annuler, faites glisser vers le haut pour verrouiller"</string>
     <string name="ui_tap_to_lock_recording_hold_to_record">"Appuyez pour verrouiller l\'enregistrement, maintenez enfoncé pour enregistrer un message vocal"</string>
     <string name="ui_message_actions">"Actions de message"</string>
-    <string name="ui_photo_or_image">"Photo ou image"</string>
+    <string name="ui_photo_or_image">"Photo"</string>
     <string name="ui_any_file">"N\'importe quel fichier"</string>
     <string name="ui_schedule_message">"Message de planification"</string>
     <string name="ui_discard_recording">"Supprimer l\'enregistrement"</string>

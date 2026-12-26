@@ -2201,6 +2201,7 @@ object WorldBook {
         val kind: SectionKind,
         val target: InjectionTarget = InjectionTarget.USER,
         val depth: Int = 0,
+        val always: Boolean = false,
     )
 
     private fun bucketOf(entry: Entry): Bucket = when {
@@ -2210,7 +2211,8 @@ object WorldBook {
         else -> Bucket.TAIL
     }
 
-    private fun sectionOf(entry: Entry): SectionKey = when (bucketOf(entry)) {
+    private fun sectionOf(entry: Entry, always: Boolean = false): SectionKey =
+        when (bucketOf(entry)) {
         Bucket.FROZEN -> SectionKey(
             if (entry.injectionPosition == InjectionPosition.PREPEND) {
                 SectionKind.FROZEN_PREPEND
@@ -2220,6 +2222,7 @@ object WorldBook {
         )
         Bucket.EPHEMERAL -> SectionKey(
             SectionKind.EPHEMERAL, entry.injectionTarget, entry.injectionDepth,
+            always = always,
         )
         Bucket.TAIL -> SectionKey(SectionKind.TAIL)
     }
@@ -2366,7 +2369,7 @@ object WorldBook {
         if (entries.isEmpty() || maxChars <= 0) return Match()
         val ordered = entries.sortedWith(entryOrder)
         val plans = ordered.map { entry ->
-            EntryPlan(entry, entryBlock(entry), bucketOf(entry), sectionOf(entry), entry in seedSet)
+            EntryPlan(entry, entryBlock(entry), bucketOf(entry), sectionOf(entry, reasons[entry.id] == "always"), entry in seedSet)
         }
         val sections = linkedMapOf<SectionKey, SectionPlan>()
         plans.forEach { plan ->
@@ -2534,7 +2537,7 @@ object WorldBook {
         val tail = sections[SectionKey(SectionKind.TAIL)]?.let(::sectionText).orEmpty()
         val ephemeralSections = sections.values
             .filter { it.key.kind == SectionKind.EPHEMERAL && it.active }
-            .sortedWith(compareBy({ it.key.depth }, { it.key.target.name }))
+            .sortedWith(compareBy({ it.key.depth }, { it.key.target.name }, { !it.key.always }))
         val ephemeral = ephemeralSections.map { section ->
             EphemeralInjection(
                 section.key.target, section.key.depth, sectionText(section),

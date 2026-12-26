@@ -1178,4 +1178,17 @@ class FrozenSystemCacheTest {
             dir.deleteRecursively()
         }
     }
+    @Test
+    fun `peek pin reads without writing and empty pin is valid`() = runBlocking {
+        val cache = FrozenSystemCache()
+        assertNull(cache.peekPin("s1", "wb-baseline|v1"))
+        // Peek wrote nothing: first pin still wins with real text.
+        assertEquals("manifest",
+            cache.pinText("s1", "wb-baseline|v1", "manifest"))
+        assertEquals("manifest", cache.peekPin("s1", "wb-baseline|v1"))
+        assertEquals("", cache.pinText("s1", "empty", ""))
+        assertEquals("", cache.peekPin("s1", "empty"))
+        assertNull(cache.peekPin("s1", "absent"))
+    }
+
 }

@@ -284,7 +284,7 @@
     <string name="ui_recording_release_to_send_slide_left_to">"Merekam. Lepaskan untuk mengirim, geser ke kiri untuk membatalkan, geser ke atas untuk mengunci"</string>
     <string name="ui_tap_to_lock_recording_hold_to_record">"Ketuk untuk mengunci rekaman, tahan untuk merekam pesan suara"</string>
     <string name="ui_message_actions">"Tindakan pesan"</string>
-    <string name="ui_photo_or_image">"Foto atau gambar"</string>
+    <string name="ui_photo_or_image">"Foto"</string>
     <string name="ui_any_file">"Berkas apa pun"</string>
     <string name="ui_schedule_message">"Jadwalkan pesan"</string>
     <string name="ui_discard_recording">"Buang rekaman"</string>

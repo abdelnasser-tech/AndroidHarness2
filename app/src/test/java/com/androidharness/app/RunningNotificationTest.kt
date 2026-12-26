@@ -468,21 +468,45 @@ class RunningNotificationTest {
     // ---- Watchdog: no cancel/repost, no idle polling. ----
 
     @Test
-    fun `watchdog never cancels or polls idle and app never snoozes its own notification`() {
-        assertFalse(source.contains("nm.cancel(NOTIFICATION_ID)"))
-        assertFalse(source.contains("cancel+repost"))
-        assertFalse(source.contains("while (true)"))
-        // Diagnostics state is read by NotificationDiagnostics, so it
-        // and its recording stay; only the heal action/loop are gone.
-        // The remaining check is driven off becoming active, waits,
-        // and records visible/absent without touching the shade.
-        assertTrue(source.contains("val shadeHeal"))
-        assertTrue(source.contains("recordShadeHeal("))
+    fun `shade visibility check is read only and app never snoozes 9101`() {
+        val diagnostics = File(
+            "src/main/java/com/androidharness/app/ui/settings/NotificationDiagnostics.kt")
+            .readLines()
+            .filterNot {
+                val line = it.trimStart()
+                line.startsWith("//") || line.startsWith("*")
+            }
+            .joinToString("\n")
+        assertTrue(source.contains("val shadeVisibility"))
+        assertTrue(source.contains("recordShadeVisibility("))
         assertTrue(source.contains("activeNotifications"))
         assertTrue(source.contains("15_000"))
-        assertFalse(source.contains("snoozeNotification"))
-        assertFalse(source.contains(".snooze("))
-        assertFalse(source.contains("deleteNotificationChannel"))
+        for (text in listOf(source, diagnostics)) {
+            for (banned in listOf(
+                "ShadeHeal", "shadeHeal", "recordShadeHeal", "attempts",
+                "snoozeNotification", ".snooze(", "cmd notification snooze",
+                "cmd notification unsnooze", "cancel(NOTIFICATION_ID",
+                "cancel(null, NOTIFICATION_ID", ".cancel(9101", "cancelAll(",
+                "deleteNotificationChannel", "while (true)", "cancel+repost",
+            )) assertFalse(banned, text.contains(banned))
+        }
+        for (banned in listOf(
+            ".notify(", ".cancel(", "createNotificationChannel",
+            "startForeground", "postRunningNotification",
+        )) assertFalse(banned, diagnostics.contains(banned))
+        val mainFiles = File("src/main/java").walkTopDown()
+            .filter { it.isFile && it.extension == "kt" }.toList()
+        assertTrue(mainFiles.size > 100)
+        assertTrue(mainFiles.any { it.name == "AgentService.kt" })
+        mainFiles.forEach { file ->
+            val text = file.readLines().filterNot {
+                val line = it.trimStart()
+                line.startsWith("//") || line.startsWith("*")
+            }.joinToString("\n")
+            assertFalse(file.path, text.contains("snoozeNotification"))
+            assertFalse(file.path, text.contains("cmd notification snooze"))
+            assertFalse(file.path, text.contains("cmd notification unsnooze"))
+        }
     }
 
     @Test

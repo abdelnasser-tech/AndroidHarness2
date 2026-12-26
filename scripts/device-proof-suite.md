@@ -107,21 +107,17 @@ device proves the provider's eviction behavior — TTL-reset vs
 pressure-only is still unproven, and if telemetry ever shows
 pressure-only, keepalive off saves money.)
 
-**Notification 9101 (same device session, still owed):** unsnooze
-9101 once, by its exact key — read the key from
-`cmd notification snoozed` (a snoozed 9101 may not appear in
-`cmd notification list`), uid from
-`pm list packages -U com.androidharness.app2`, then
-`adb shell "cmd notification unsnooze '0|com.androidharness.app2|9101|null|<uid>'"`.
-Never re-snooze it as a workaround. PASS: 9101 stays unsnoozed and
-visible in the shade while the service runs, idle included, with
-the promoted pill/Now Bar only during an active run; during an
-active run, capture **60 seconds of logcat** and confirm no
-repeated `progressSegments` spam. FAIL: 9101 absent/snoozed again,
-or the `progressSegments` spam returns — then flip immediately to
-**Option A** (BigText-only promoted, zero `progressSegments`),
-trading away the red squiggly; do not re-snooze and do not
-reintroduce the indeterminate style.
+**Notification 9101 (same device session, still owed):** read
+`cmd notification snoozed` first; unsnooze once by exact key only
+if present. Never run a snooze command and never re-snooze to
+silence spam. PASS: 9101 visible idle and active; idle dumpsys not
+PROMOTED_ONGOING and no short critical text; promoted pill/Now Bar
+active-only with numbers + Stop; 60s active logcat zero
+`progressSegments`; afterwards snoozed list has no 9101 and
+Troubleshooting reads VISIBLE / "Shade visibility check: last
+result: visible". FAIL: absent/snoozed again, idle promoted, or
+spam returns: stop and report. Option A already shipped; do not
+reintroduce progress/indeterminate styles.
 
 ### G4 compaction threshold
 

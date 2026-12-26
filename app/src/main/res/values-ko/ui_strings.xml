@@ -286,7 +286,7 @@
     <string name="ui_recording_release_to_send_slide_left_to">"녹음. 스크립트를 작성하려면 손을 떼고, 취소하려면 왼쪽으로 슬라이드하고, 잠그려면 위로 슬라이드하세요."</string>
     <string name="ui_tap_to_lock_recording_hold_to_record">"녹음을 잠그려면 탭하세요. 음성 메시지를 녹음하려면 길게 누르세요."</string>
     <string name="ui_message_actions">"메시지 작업"</string>
-    <string name="ui_photo_or_image">"사진 또는 이미지"</string>
+    <string name="ui_photo_or_image">"사진"</string>
     <string name="ui_any_file">"모든 파일"</string>
     <string name="ui_schedule_message">"메시지 예약"</string>
     <string name="ui_discard_recording">"녹음 취소"</string>

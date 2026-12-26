@@ -286,7 +286,7 @@
     <string name="ui_recording_release_to_send_slide_left_to">"録音中。指を離すと文字起こし、左にスライドでキャンセル、上にスライドでロック"</string>
     <string name="ui_tap_to_lock_recording_hold_to_record">"タップで録音をロック、長押しで音声メッセージを録音"</string>
     <string name="ui_message_actions">"メッセージ操作"</string>
-    <string name="ui_photo_or_image">"写真または画像"</string>
+    <string name="ui_photo_or_image">"写真"</string>
     <string name="ui_any_file">"任意のファイル"</string>
     <string name="ui_schedule_message">"メッセージを予約"</string>
     <string name="ui_discard_recording">"録音を破棄"</string>

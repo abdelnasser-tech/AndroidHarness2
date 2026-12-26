@@ -781,6 +781,23 @@ class FrozenSystemCache(
      * at a history anchor. Session deletion ([invalidate]) drops pins
      * with the rest of the session snapshots.
      */
+    /** Read a pin without writing; null when absent. Empty is valid. */
+    suspend fun peekPin(sessionId: String, key: String): String? {
+        synchronized(lock) { pins[sessionId]?.get(key)?.let { return it } }
+        val root = dir ?: return null
+        return withContext(Dispatchers.IO) {
+            readDiskFile(pinFile(root, sessionId, key))
+        }?.also { fromDisk ->
+            synchronized(lock) {
+                val byKey = pins.getOrPut(sessionId) { LinkedHashMap() }
+                if (key !in byKey) {
+                    byKey[key] = fromDisk
+                    trimToSessionCap(byKey, pinCap = true)
+                }
+            }
+        }
+    }
+
     suspend fun pinText(sessionId: String, key: String, text: String): String {
         synchronized(lock) { pins[sessionId]?.get(key)?.let { return it } }
         val root = dir
@@ -793,7 +810,7 @@ class FrozenSystemCache(
                     val byKey = pins.getOrPut(sessionId) { LinkedHashMap() }
                     byKey[key]?.let { return it }
                     byKey[key] = fromDisk
-                    trimToSessionCap(byKey)
+                    trimToSessionCap(byKey, pinCap = true)
                 }
                 return fromDisk
             }
@@ -802,7 +819,7 @@ class FrozenSystemCache(
             val byKey = pins.getOrPut(sessionId) { LinkedHashMap() }
             byKey[key]?.let { return@synchronized it }
             byKey[key] = text
-            trimToSessionCap(byKey)
+            trimToSessionCap(byKey, pinCap = true)
             text
         }
         if (winner === text && root != null &&
@@ -840,9 +857,18 @@ class FrozenSystemCache(
         return winner
     }
 
-    private fun trimToSessionCap(byKey: LinkedHashMap<String, String>) {
-        while (byKey.size > maxEntriesPerSession) {
-            byKey.remove(byKey.keys.first())
+    private fun trimToSessionCap(
+        byKey: LinkedHashMap<String, String>,
+        pinCap: Boolean = false,
+    ) {
+        val cap = if (pinCap) maxOf(64, maxEntriesPerSession)
+            else maxEntriesPerSession
+        while (byKey.size > cap) {
+            // The worldbook baseline manifest must never be evicted:
+            // losing it re-baselines the current set mid-chat.
+            val victim = byKey.keys.firstOrNull { it != "wb-baseline|v1" }
+                ?: break
+            byKey.remove(victim)
         }
     }
 
@@ -1195,8 +1221,10 @@ class FrozenSystemCache(
             val entryVictim = files
                 .filter { it.absolutePath != keep.absolutePath }
                 .minWithOrNull(compareBy({ protectionRank(it) }, { recency(it) }))
+            val baselinePinName = "pin-${sha256("wb-baseline|v1")}.frozen"
             val pinVictim = pinList
-                .filter { it.absolutePath != keep.absolutePath }
+                .filter { it.absolutePath != keep.absolutePath &&
+                    it.name != baselinePinName }
                 .minByOrNull { it.lastModified() }
             val victim = when {
                 entryVictim != null && protectionRank(entryVictim) == 0 -> entryVictim

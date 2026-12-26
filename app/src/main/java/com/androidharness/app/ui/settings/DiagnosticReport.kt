@@ -57,6 +57,7 @@ private val FORENSICS_DISCIPLINE = listOf(
     "Do not change accelerometer_rotation or other rotation settings as a diagnostic probe.",
     "No logcat shell loops or unbounded dumps; use bounded, filtered log reads.",
     "No service.d writes or installs without explicit approval.",
+    "Never suggest or run re-snoozing notification 9101 to silence spam; snoozing is a workaround, never the fix. Option A BigText-only (zero progress style/extras) is already implemented since 4.1-104; if spam returns, report it and stop.",
 )
 
 /** Export a whitelist of states, never configuration, names, paths or raw errors. */

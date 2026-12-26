@@ -207,4 +207,63 @@ class VerificationEvidenceTest {
             failed + exchange("cat report.txt", "exit code: 0\n11/11 passed", false, "b"))
         assertTrue(spoof.any { it.status == CheckStatus.NOT_RUN })
     }
+
+    @Test fun `per stage check position mutation after and trailing and echo`() {
+        assertEquals(listOf(CheckStatus.PASSED),
+            VerificationEvidence.collect(exchange("npm test && echo done"))
+                .map { it.status })
+        for (command in listOf("npm test; echo done", "npm test; ls",
+            "npm test || true", "npm test &")) {
+            val checks = VerificationEvidence.collect(exchange(command))
+            assertTrue(command, checks.any { it.status == CheckStatus.NOT_RUN })
+            assertTrue(command, checks.none { it.status == CheckStatus.PASSED })
+        }
+        assertEquals(listOf(CheckStatus.STALE),
+            VerificationEvidence.collect(exchange("npm test && rm x"))
+                .map { it.status })
+        val unattributable = VerificationEvidence.collect(
+            exchange("npm install && npm test", "exit code: 1", true))
+        assertEquals(listOf(CheckStatus.UNKNOWN),
+            unattributable.map { it.status })
+        assertEquals(listOf(CheckStatus.FAILED),
+            VerificationEvidence.collect(
+                exchange("cd app && ./gradlew test", "exit code: 1", true))
+                .map { it.status })
+    }
+
+    @Test fun `sigpipe and informational nonzero are unknown not failed`() {
+        val sigpipe = VerificationEvidence.collect(
+            exchange("npm test | head", "exit code: 141", false))
+        assertEquals(listOf(CheckStatus.UNKNOWN), sigpipe.map { it.status })
+        val kept = VerificationEvidence.collect(
+            exchange("npm test") +
+                exchange("npm test", "exit code: 141", false, "b"))
+        assertEquals(listOf(CheckStatus.PASSED), kept.map { it.status })
+    }
+
+    @Test fun `masked fraction inline echo and mutation after never pass`() {
+        for (command in listOf(
+            "python3 audit.py; echo \"11/11 passed\"",
+            "python3 -c \"print('11/11 passed')\"",
+            "python3 audit.py && echo \"11/11 passed\"",
+        )) {
+            val checks = VerificationEvidence.collect(
+                exchange(command, "exit code: 0\n11/11 passed"))
+            assertTrue(command, checks.none { it.status == CheckStatus.PASSED })
+        }
+    }
+    @Test fun `read only chain failure later generic passes no recheck and producer rerun clears masked`() {
+        val readOnly = VerificationEvidence.collect(
+            exchange("ls -la; grep needle missing.txt", "exit code: 1", true, "a") +
+                exchange("cat notes.txt | grep hello", id = "b") +
+                exchange("git status && git diff", id = "c"))
+        assertTrue(readOnly.none { it.status == CheckStatus.NOT_RUN })
+        val masked = VerificationEvidence.collect(
+            exchange("python3 probe.py; echo SHELL_DONE", "exit code: 0\nUnicodeDecodeError", true, "a"))
+        assertTrue(masked.any { it.status == CheckStatus.NOT_RUN })
+        val rerun = VerificationEvidence.collect(
+            exchange("python3 probe.py; echo SHELL_DONE", "exit code: 0\nUnicodeDecodeError", true, "a") +
+                exchange("python3 probe.py", id = "b"))
+        assertTrue(rerun.none { it.status == CheckStatus.NOT_RUN })
+    }
 }

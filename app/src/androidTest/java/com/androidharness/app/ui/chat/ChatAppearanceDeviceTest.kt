@@ -181,7 +181,7 @@ class ChatAppearanceDeviceTest {
             await("sample.kt")
             tap(voiceLabel); assertEquals(1, voice.get())
             tap("Send message"); assertEquals(1, sent.get())
-            tap("Message actions"); tap("Photo or image"); assertEquals(1, images.get())
+            tap("Message actions"); tap("Photo"); assertEquals(1, images.get())
             scenario.onActivity { busy.value = true }
             tap("Queue message"); assertEquals(2, sent.get())
             scenario.onActivity { value.value = TextFieldValue("") }

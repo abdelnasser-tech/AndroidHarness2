@@ -990,4 +990,30 @@ class PromptCacheCompatibilityTest {
         assertEquals(3, PromptCachePolicy.recordBurst(key, 61_500))
         assertEquals(1, PromptCachePolicy.recordBurst(key.replace(":subagent", ":main"), 61_500))
     }
+    @Test fun `named cache field rejection strips exactly that field level`() {
+        val meta = ProviderConfig("t", "T", ProviderType.OPENAI_COMPAT,
+            "https://api.meta.ai/v1", "muse-ember-1.1")
+        val options = RequestOptions(metaCacheRetention24h = true)
+        // Structured param wins and maps to its exact strip level.
+        assertEquals(1, PromptCachePolicy.namedCacheStripLevel(
+            "{\"param\":\"prompt_cache_retention\"}", meta, options))
+        assertEquals(2, PromptCachePolicy.namedCacheStripLevel(
+            "{\"param\":\"body.prompt_cache_key\"}", meta, options))
+        // A different named param is not cache evidence, even when
+        // the message mentions a cache field in prose.
+        assertEquals(0, PromptCachePolicy.namedCacheStripLevel(
+            "{\"param\":\"temperature\"} prompt_cache_key unsupported",
+            meta, options))
+        // Bare mention without an invalid-parameter phrase: no strip.
+        assertEquals(0, PromptCachePolicy.namedCacheStripLevel(
+            "prompt_cache_key was present in the request", meta, options))
+        // Anchored phrase without structured param still counts.
+        assertEquals(1, PromptCachePolicy.namedCacheStripLevel(
+            "Unknown parameter: prompt_cache_retention", meta, options))
+        // Already-stripped field is no longer sent: no new evidence.
+        assertEquals(0, PromptCachePolicy.namedCacheStripLevel(
+            "{\"param\":\"prompt_cache_retention\"}", meta,
+            options.copy(cacheStrip = 1)))
+    }
+
 }

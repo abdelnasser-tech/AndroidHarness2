@@ -286,7 +286,7 @@
     <string name="ui_recording_release_to_send_slide_left_to">"பதிவு செய்தல். எழுதுவதற்கு விடுவிக்கவும், ரத்து செய்ய இடதுபுறம் ஸ்லைடு செய்யவும், பூட்டுவதற்கு மேலே ஸ்லைடு செய்யவும்"</string>
     <string name="ui_tap_to_lock_recording_hold_to_record">"ரெக்கார்டிங்கைப் பூட்ட தட்டவும், குரல் செய்தியைப் பதிவுசெய்ய அழுத்திப் பிடிக்கவும்"</string>
     <string name="ui_message_actions">"செய்தி நடவடிக்கைகள்"</string>
-    <string name="ui_photo_or_image">"புகைப்படம் அல்லது படம்"</string>
+    <string name="ui_photo_or_image">"புகைப்படம்"</string>
     <string name="ui_any_file">"எந்த கோப்பு"</string>
     <string name="ui_schedule_message">"அட்டவணை செய்தி"</string>
     <string name="ui_discard_recording">"பதிவை நிராகரிக்கவும்"</string>

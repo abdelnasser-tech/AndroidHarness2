@@ -48,11 +48,14 @@ internal object RunWorldbook {
         // assistant or at-depth entries are ephemeral insertions that are
         // never persisted. Personalization-off chats skip it with saved
         // memory. A missing or invalid entries file fails closed.
-        val worldBookPlan = if (agentContextEnabled && replySettings.worldBookEnabled &&
-            conversation.personalizationEnabled) {
+        val worldBookEnabled = agentContextEnabled && replySettings.worldBookEnabled &&
+            conversation.personalizationEnabled
+        var worldBookLoaded = false
+        val worldBookPlan = if (worldBookEnabled) {
             withContext(kotlinx.coroutines.Dispatchers.IO) {
                 when (val loaded = com.androidharness.app.data.WorldBook.load(workspace, host.worldBookFallbacks())) {
-                    is com.androidharness.app.data.WorldBook.LoadResult.Loaded ->
+                    is com.androidharness.app.data.WorldBook.LoadResult.Loaded -> {
+                        worldBookLoaded = true
                         com.androidharness.app.data.WorldBook.match(
                             book = loaded.book,
                             userTexts = history.filter { it.role == Role.USER }
@@ -62,6 +65,7 @@ internal object RunWorldbook {
                                 conversation.agent?.name,
                             ),
                         )
+                    }
                     else -> com.androidharness.app.data.WorldBook.Match()
                 }
             }
@@ -73,7 +77,41 @@ internal object RunWorldbook {
         val dynamicEphemeral = worldBookPlan.ephemeral.filter { injection ->
             injection.entryIds.any { worldBookPlan.reasons[it] != "always" }
         }
-        val worldBookTail = (listOf(worldBookPlan.tail) + dynamicEphemeral.map { it.text })
+        val alwaysEphemeral = worldBookPlan.ephemeral - dynamicEphemeral.toSet()
+        fun manifestLine(injection: com.androidharness.app.data.WorldBook.EphemeralInjection) =
+            "${injection.target}|${injection.depth}|" +
+                injection.entryIds.joinToString(",") {
+                    java.util.Base64.getUrlEncoder().withoutPadding()
+                        .encodeToString(it.toByteArray(Charsets.UTF_8))
+                }
+        // Baseline manifest: first enabled prepare pins the always
+        // ephemeral set for the life of the chat. Later additions,
+        // removals, retargets, or re-depths ride the volatile tail or
+        // re-emit the pinned anchored text; they never rewrite the
+        // anchored prefix mid-chat. Gated-off chats pin nothing.
+        val baselineLines: Set<String> = if (!worldBookEnabled) {
+            alwaysEphemeral.map(::manifestLine).toSet()
+        } else {
+            val existing = host.frozenSystemCache.peekPin(sessionId, "wb-baseline|v1")
+            if (existing != null) {
+                existing.lines().filter { it.isNotBlank() }.toSet()
+            } else if (!worldBookLoaded) {
+                // Missing/failed load pins nothing: a book that
+                // appears or is fixed later must still anchor.
+                alwaysEphemeral.map(::manifestLine).toSet()
+            } else {
+                val candidate = alwaysEphemeral.map(::manifestLine).sorted()
+                host.frozenSystemCache.pinText(
+                    sessionId, "wb-baseline|v1", candidate.joinToString("\n"),
+                ).lines().filter { it.isNotBlank() }.toSet()
+            }
+        }
+        val baselineAlways = alwaysEphemeral.filter {
+            manifestLine(it) in baselineLines
+        }
+        val deferredAlways = alwaysEphemeral - baselineAlways.toSet()
+        val worldBookTail = (listOf(worldBookPlan.tail) +
+            dynamicEphemeral.map { it.text } + deferredAlways.map { it.text })
             .filter { it.isNotBlank() }.joinToString("\n\n")
         // Always-active ephemeral insertions sit at a fixed history
         // anchor, so their bytes are part of the sent prefix: pin the
@@ -82,16 +120,45 @@ internal object RunWorldbook {
         // the chat is warm cannot rewrite the prefix from the anchor
         // on. New chats pin current text; a changed entry set, target,
         // or depth is a different insertion and pins fresh.
+        val pinnedBaseline = baselineAlways.map { injection ->
+            injection.copy(text = host.frozenSystemCache.pinText(
+                sessionId,
+                "wb-ephemeral|${injection.target}|${injection.depth}|" +
+                    injection.entryIds.joinToString(","),
+                injection.text,
+            ))
+        }
+        val currentLines = baselineAlways.map(::manifestLine).toSet()
+        val missingBaseline = (baselineLines - currentLines).mapNotNull { line ->
+            val parts = line.split("|", limit = 3)
+            if (parts.size != 3) return@mapNotNull null
+            val target = runCatching {
+                com.androidharness.app.data.WorldBook.InjectionTarget.valueOf(parts[0])
+            }.getOrNull() ?: return@mapNotNull null
+            val depth = parts[1].toIntOrNull() ?: return@mapNotNull null
+            val ids = parseManifestIds(parts[2]) ?: return@mapNotNull null
+            val text = host.frozenSystemCache.peekPin(
+                sessionId,
+                "wb-ephemeral|$target|$depth|" + ids.joinToString(","),
+            )
+            if (text.isNullOrBlank()) null else
+                com.androidharness.app.data.WorldBook.EphemeralInjection(
+                    target, depth, text, ids,
+                )
+        }
         val worldBookPlanStable = worldBookPlan.copy(
-            ephemeral = (worldBookPlan.ephemeral - dynamicEphemeral.toSet())
-                .map { injection ->
-                    injection.copy(text = host.frozenSystemCache.pinText(
-                        sessionId,
-                        "wb-ephemeral|${injection.target}|${injection.depth}|" +
-                            injection.entryIds.joinToString(","),
-                        injection.text,
-                    ))
-                })
+            ephemeral = (pinnedBaseline + missingBaseline)
+                .sortedWith(compareBy({ it.depth }, { it.target.name })))
         return Plan(worldBookPlan, worldBookTail, worldBookPlanStable)
+    }
+    /** Base64url entry ids: ids may contain commas/pipes/newlines. */
+    private fun parseManifestIds(encoded: String): List<String>? {
+        if (encoded.isEmpty()) return emptyList()
+        return encoded.split(",").map { part ->
+            runCatching {
+                String(java.util.Base64.getUrlDecoder().decode(part),
+                    Charsets.UTF_8)
+            }.getOrNull() ?: return null
+        }
     }
 }

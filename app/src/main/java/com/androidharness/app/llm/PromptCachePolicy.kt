@@ -399,6 +399,94 @@ internal object PromptCachePolicy {
      * hash identically; a summary or retention setting the endpoint
      * never sends does not move the hash.
      */
+    /** Structured error param normalized; null absent/ambiguous. */
+    internal fun namedErrorParam(message: String): String? {
+        val values = Regex(
+            """["']?param(?:eter)?["']?\s*[:=]\s*["']([a-z0-9_.\[\]]+)["']""")
+            .findAll(message.lowercase()).map { it.groupValues[1] }.toSet()
+        if (values.size != 1) return null
+        var value = values.single().trim()
+        value = value.removePrefix("body.").removePrefix("request.")
+        value = when {
+            value.startsWith("prompt_cache_options.") -> "prompt_cache_options"
+            value.startsWith("metadata.") -> "metadata"
+            else -> value
+        }
+        return value
+    }
+
+    /** Cache fields actually sent on this wire at current strip. */
+    internal fun sentCacheStripFields(
+        config: ProviderConfig, options: RequestOptions,
+    ): Map<String, Int> {
+        val strip = options.cacheStrip
+        val fields = mutableMapOf<String, Int>()
+        when {
+            supportsMetaCacheFields(config.type, config.baseUrl) -> {
+                if (strip < 1 && wantsRetention(options)) {
+                    fields["prompt_cache_retention"] = 1
+                }
+                if (strip < 2) {
+                    fields["prompt_cache_key"] = 2
+                    fields["safety_identifier"] = 2
+                }
+                if (strip < 3 && config.type == ProviderType.OPENAI_RESPONSES) {
+                    fields["reasoning.summary"] = 3
+                }
+            }
+            (config.type == ProviderType.OPENAI_COMPAT ||
+                config.type == ProviderType.OPENAI_RESPONSES) &&
+                isOpenAi(config.baseUrl) -> {
+                if (strip < 1 && sendsOpenAiCacheLifetime(
+                        config.type, config.baseUrl, config.model, options)) {
+                    fields[if (isGpt56OrLater(config.model)) {
+                        "prompt_cache_options"
+                    } else "prompt_cache_retention"] = 1
+                }
+                if (strip < 2) {
+                    fields["prompt_cache_key"] = 2
+                    fields["user"] = 2
+                }
+            }
+            (config.type == ProviderType.OPENAI_COMPAT ||
+                config.type == ProviderType.OPENAI_RESPONSES) &&
+                isOpenRouter(config.baseUrl) -> {
+                if (strip < 2) {
+                    fields["prompt_cache_key"] = 2
+                    fields["user"] = 2
+                    if (config.type == ProviderType.OPENAI_COMPAT) {
+                        fields["session_id"] = 2
+                    }
+                }
+            }
+            config.type == ProviderType.ANTHROPIC &&
+                sendsSafetyUserId(config.baseUrl) && strip < 2 -> {
+                fields["metadata"] = 2
+                fields["user_id"] = 2
+            }
+        }
+        return fields
+    }
+
+    /** Param-anchored named strip evidence; bare mentions are not evidence. */
+    internal fun namedCacheStripLevel(
+        message: String, config: ProviderConfig, options: RequestOptions,
+    ): Int {
+        val sent = sentCacheStripFields(config, options)
+        if (sent.isEmpty()) return 0
+        namedErrorParam(message)?.let { return sent[it] ?: 0 }
+        val lower = message.lowercase()
+        return sent.entries.filter { (field, _) ->
+            val f = Regex.escape(field)
+            Regex("""(unknown|unsupported|unrecognized|invalid|unexpected) """ +
+                """(parameter|field|argument)s?[:\s'"`]*$f\b""").containsMatchIn(lower) ||
+                Regex("""$f['"`]?\s+(is\s+)?(not supported|unsupported|unknown|""" +
+                    """unrecognized|invalid)\b""").containsMatchIn(lower) ||
+                Regex("""$f(?:\.[a-z0-9_]+)?\s*:\s*extra inputs are not permitted""")
+                    .containsMatchIn(lower)
+        }.maxOfOrNull { it.value } ?: 0
+    }
+
     /** True when the effective wire request actually carries a cache-lifetime field. */
     fun retentionSent(config: ProviderConfig, options: RequestOptions,
         allowReprobe: Boolean = false): Boolean =
@@ -1289,13 +1377,8 @@ internal class CacheFieldFallbackProvider(private val delegate: LlmProvider) : L
                 }
                 return@flow
             }
-            val message = rejected.message.lowercase()
-            val namedLevel = when {
-                "prompt_cache_key" in message || "safety_identifier" in message -> 2
-                meta && "reasoning" in message && "summary" in message -> 3
-                "prompt_cache_retention" in message || "prompt_cache_options" in message -> 1
-                else -> 0
-            }
+            val namedLevel = PromptCachePolicy.namedCacheStripLevel(
+                rejected.message, config, options.copy(cacheStrip = strip))
             if (namedLevel > namedEvidenceLevel) namedEvidenceLevel = namedLevel
             val contentPolicy = isContentPolicyRejection(rejected)
             val nextStrip = when {

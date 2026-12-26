@@ -2,6 +2,8 @@ package com.androidharness.app.agent
 
 import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.core.Role
+import com.androidharness.app.tools.shellStageReadOnlyOrHarmless
+import com.androidharness.app.tools.shellStages
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -17,7 +19,6 @@ internal object VerificationEvidence {
     private val checkTask = Regex("(?:^|[\\s:])(?:test\\w*|check\\w*|lint\\w*|build|assemble\\w*|verify|typecheck|tsc|pytest|connected\\w*AndroidTest|unittest)(?:$|[\\s:])", RegexOption.IGNORE_CASE)
     private val edits = setOf("write_file", "edit_file", "multi_edit", "apply_patch", "move_file", "delete_file", "file_restore", "shell_background", "task", "git_checkout", "git_pull", "git_branch_manage", "github_file", "skill_manage", "pkg_install", "android_sdk_install", "create_dir")
     private val exit = Regex("(?m)^exit code: (-?\\d+)(?:; timeout: (?:true|false))?\\s*$")
-    private val readOnlyShell = Regex("^(?:ls|cat|head|tail|wc|grep|rg|find|stat|file|pwd|git\\s+(?:status|diff|log|show))\\b")
 
     fun collect(messages: List<ChatMessage>): List<VerificationCheck> {
         val callQueues = messages.filter { it.role == Role.ASSISTANT && it.toolCallId == null }
@@ -41,10 +42,26 @@ internal object VerificationEvidence {
             // the shell error flag and exit line are the evidence,
             // and a masked early chain failure reports as an error.
             // Fake checks (echo npm test) still never count.
-            val masked = command.contains("||") || command.trimEnd().endsWith("&") ||
-                Regex("(?:;|&&|\\n)\\s*(?:true|echo|printf)(?:\\s|$)").containsMatchIn(command)
-            val stages = command.split(Regex("&&|;|\\n")).map { it.trim() }
-            val isCheck = !masked && stages.any { stage -> isCheckStage(stage) }
+            val shellStageList = shellStages(command)
+            val stages = shellStageList.map { it.text }
+            val lastCheck = stages.indices.lastOrNull { isCheckStage(stages[it]) }
+            val hasOrOrBg = shellStageList.any {
+                it.joinedBy == "||" || it.joinedBy == "&" } ||
+                Regex("""(?<!&)&\s*$""").containsMatchIn(command.trimEnd())
+            val afterCheck = if (lastCheck == null) emptyList()
+                else shellStageList.drop(lastCheck + 1)
+            val unconditionalAfter = afterCheck.any {
+                it.joinedBy in setOf(";", "\n", "&") }
+            val afterMutation = afterCheck.any {
+                !shellStageReadOnlyOrHarmless(it.text) }
+            val masked = hasOrOrBg ||
+                (lastCheck != null && unconditionalAfter)
+            if (masked && lastCheck != null) {
+                invalidate()
+                pendingFailures += call.name + ":" + normalizedKey(command)
+                continue
+            }
+            val isCheck = lastCheck != null
             if (!isCheck) {
                 // Live-state inspection is verification evidence too:
                 // one tool of five failed, then a read-only dumpsys/
@@ -54,7 +71,9 @@ internal object VerificationEvidence {
                 // explicit exit 0 clears it and earns PASSED; a failed
                 // or exit-line-less inspection adds no row and clears
                 // nothing, and never stales an earlier pass.
-                if (isLiveCheck(command)) {
+                val liveCommand = command.replace(
+                    Regex("""\s*&&\s*(?:echo|printf|true|:)(?:\s+[^;&|\n]*)?$"""), "")
+                if (isLiveCheck(liveCommand)) {
                     val code = exit.find(message.text)?.groupValues?.get(1)?.toIntOrNull()
                     if (!message.isError && !masked && code == 0) {
                         pendingFailures.clear()
@@ -82,7 +101,12 @@ internal object VerificationEvidence {
                 }
                 val fractions = fractionLine?.let { Regex("(\\d+)\\s*/\\s*(\\d+)").findAll(it).toList() }.orEmpty()
                 val lastFraction = fractions.lastOrNull()
-                val verifiedFraction = code0 && commandIsVerify && lastFraction != null &&
+                val fractionSpoof = stages.any { stage ->
+                    Regex("^(?:echo|printf)\b").containsMatchIn(stage.trim()) } ||
+                    Regex("""\b(?:python3?|bash|sh|node)\s+-[a-z]*[cem]\b""")
+                        .containsMatchIn(command)
+                val verifiedFraction = code0 && !masked && !fractionSpoof &&
+                    commandIsVerify && lastFraction != null &&
                     lastFraction.groupValues[1].toIntOrNull()?.let { it > 0 } == true &&
                     lastFraction.groupValues[1].toIntOrNull() == lastFraction.groupValues[2].toIntOrNull()
                 if (!message.isError && verifiedFraction) {
@@ -94,12 +118,9 @@ internal object VerificationEvidence {
                 }
                 // Read-only inspection after a pass does not stale it
                 // and its failure does not owe a verification recheck.
-                val harmless = !command.contains(Regex("[;\\n]|&&|[<>]")) &&
-                    Regex("^(?:echo|printf|date|pwd|true|cd\\s+\\S+)\\b").containsMatchIn(command.trim())
-                val readOnly = !command.contains(Regex("[<>|]|\\$\\(|;|&&")) &&
-                    readOnlyShell.containsMatchIn(command) &&
-                    !Regex("\\bfind\\b[^\\n]*(?:-delete|-exec)").containsMatchIn(command)
-                if (!readOnly && !harmless) {
+                val readOnlyChain = !hasOrOrBg && stages.isNotEmpty() &&
+                    stages.all { shellStageReadOnlyOrHarmless(it) }
+                if (!readOnlyChain) {
                     invalidate()
                     // Only the exact same shell command succeeding clears
                     // its owed recheck; an unrelated echo/ls success does not.
@@ -109,27 +130,51 @@ internal object VerificationEvidence {
                 continue
             }
             val code = exit.find(message.text)?.groupValues?.get(1)?.toIntOrNull()
+            val checkPiped = lastCheck != null &&
+                splitPipes(stages[lastCheck]).size > 1
+            val pipefailUnproven = checkPiped &&
+                (Regex("""\bset\s+\+o\s+pipefail\b""").containsMatchIn(command) ||
+                    message.text.contains("fell back to toybox sh"))
+            val attributableFailure = lastCheck != null &&
+                lastCheck == stages.lastIndex &&
+                stages.dropLast(1).all { shellStageReadOnlyOrHarmless(it) }
             val status = when {
-                message.isError || (code != null && code != 0) -> CheckStatus.FAILED
-                code == 0 -> CheckStatus.PASSED
+                !message.isError && code == 0 && afterMutation ->
+                    CheckStatus.STALE
+                !message.isError && code == 0 && pipefailUnproven ->
+                    CheckStatus.UNKNOWN
+                !message.isError && code == 0 -> CheckStatus.PASSED
+                // Informational nonzero (sigpipe/grep/diff/test) with
+                // ok=true proves neither pass nor fail.
+                !message.isError && code != null -> CheckStatus.UNKNOWN
+                message.isError && code == 0 -> CheckStatus.FAILED
+                message.isError && attributableFailure -> CheckStatus.FAILED
+                message.isError -> CheckStatus.UNKNOWN
                 else -> CheckStatus.UNKNOWN
             }
             when (status) {
                 CheckStatus.PASSED -> pendingFailures.clear()
                 CheckStatus.FAILED -> pendingFailures.removeAll { it == call.name || it.startsWith(call.name + ":") }
-                // UNKNOWN proves nothing: a prior owed recheck stays owed,
-                // but an unknown check alone creates no synthetic row.
-                CheckStatus.UNKNOWN -> {}
+                // UNKNOWN/STALE prove nothing: prior owed stays owed.
+                CheckStatus.UNKNOWN, CheckStatus.STALE -> {}
                 else -> {}
             }
             // Recovery is scoped: only the same normalized check passing
             // supersedes its FAILED/STALE/UNKNOWN rows. Lint passing does
             // not erase a failed test run.
+            if (status == CheckStatus.STALE) invalidate()
             val key = normalizedKey(command)
             if (status == CheckStatus.PASSED) {
                 checks.entries.removeAll { normalizedKey(it.key) == key && it.value.status != CheckStatus.PASSED }
             }
-            checks.remove(command); checks[command] = VerificationCheck(command, status)
+            val keepPassed = status == CheckStatus.UNKNOWN &&
+                checks.values.any {
+                    normalizedKey(it.command) == key &&
+                        it.value.status == CheckStatus.PASSED }
+            if (!keepPassed) {
+                checks.remove(command)
+                checks[command] = VerificationCheck(command, status)
+            }
         }
         val result = checks.values.toMutableList()
         pendingFailures.firstOrNull()?.let {
@@ -353,6 +398,9 @@ internal object VerificationEvidence {
     }
 
     private fun normalizedKey(command: String): String = command.trim()
+        // A clean producer rerun clears a masked failure: trailing
+        // trivial echo/true/: marker stages are not part of identity.
+        .replace(Regex("""\s*(?:;|\n|&&)\s*(?:echo|printf|true|:)(?:\s+[^;&|\n]*)?$"""), "")
         .replace(Regex("^cd\\s+\\S+\\s*&&\\s*"), "")
         .replace(Regex("\\s+"), " ")
         .replace("./gradlew", "gradlew")

@@ -1,11 +1,11 @@
 # Gap closers 4.1-100, deferred report
 
-Status in 4.1-104 (versionCode 144): the 4.1-101 verifier false recheck
+Status in 4.1-105 (versionCode 145): the 4.1-101 verifier false recheck
 fix and every other implemented item below are carried forward; the
 4.1-102 max-cache keepalive HTTP 400 fix, the 4.1-103 notification
 9101 Option B static-segment change, and the 4.1-104 keepalive cadence
 redesign (dense 15m fixed through 120 idle minutes, ladder
-20/25/30/45/60/90/120 with a 10m evidence floor, first-eviction
+20/25/30/45/60/90/120 with a 5m evidence floor (ceiling-1 below a 6m ceiling), first-eviction
 protection max 8 pings/2h with one repopulation per idle period and a
 second-eviction stop, forward budget at 0.25/0.40/0.50 and 0.60 only
 for proven overnight, pre-fire likely-cold $0 skip, metered due+5

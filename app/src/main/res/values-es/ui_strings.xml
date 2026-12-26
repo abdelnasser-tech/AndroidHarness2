@@ -286,7 +286,7 @@
     <string name="ui_recording_release_to_send_slide_left_to">"Grabando. Suelta para transcribir, desliza a la izquierda para cancelar o hacia arriba para bloquear"</string>
     <string name="ui_tap_to_lock_recording_hold_to_record">"Toca para bloquear la grabación o mantén pulsado para grabar un mensaje de voz"</string>
     <string name="ui_message_actions">"Acciones del mensaje"</string>
-    <string name="ui_photo_or_image">"Foto o imagen"</string>
+    <string name="ui_photo_or_image">"Foto"</string>
     <string name="ui_any_file">"Cualquier archivo"</string>
     <string name="ui_schedule_message">"Programar mensaje"</string>
     <string name="ui_discard_recording">"Descartar grabación"</string>
