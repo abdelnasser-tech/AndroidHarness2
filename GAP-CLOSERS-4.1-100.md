@@ -1,6 +1,6 @@
 # Gap closers 4.1-100, deferred report
 
-Status in 4.1-102: the 4.1-101 verifier false recheck fix (a recheck
+Status in 4.1-103: the 4.1-101 verifier false recheck fix (a recheck
 is no longer owed when the recorded check evidence already proves the
 result) and every other implemented item below are carried forward
 unchanged in behavior. The 4.1-102 max-cache keepalive HTTP 400 fix

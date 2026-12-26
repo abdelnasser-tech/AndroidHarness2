@@ -25,8 +25,8 @@ class RegressionGatesTest {
         assertTrue(script.contains("executed 0 tests"))
         assertTrue(script.contains("required regression method not executed"))
         for (method in listOf(
-            "OG builder restored exactly with promoted progress while active",
-            "channels exist before the service promotes itself to foreground",
+            "builder is one style per state with static red segment and no tracker",
+            "channels exist before forced post in onCreate and onStartCommand forces",
             "card shell and header stay vanilla",
             "exact upstream render and no summary or redesign",
             "tool card expansion while pinned is followed however large",

@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.1-103 (versionCode 143)
+
+- Running notification 9101 SystemUI spam fix: the active promoted notification no longer uses an animated indeterminate ProgressStyle. It uses one static determinate red segment (full bar, kept only to preserve the red squiggly; BigText-only is the immediate fallback if it reads as complete or logcat still spams on the S25 Ultra), gated by canPostPromotedNotifications, with dedupe/throttle on every 9101 repost, elapsedRealtime timing, and no shade-heal cancel/repost or idle polling. Idle stays a plain visible BigText card on agent_runs, promoted only while active, numbers extra and Stop kept, no snooze, group, channel or id rotation, no white progress circle. Cache behavior unchanged: no prompt-cache identity, prefix, frozen schema/tool, keepalive, routing or label changes. CI green is not One UI device proof; install-over, unsnooze, idle/active dumpsys and 60-second logcat on the Galaxy S25 Ultra are still owed.
+
 ## 4.1-102 (versionCode 142)
 
 - Running notification absent from shade during an active run: a snoozed 9101 stays hidden while the service runs and same-id reposts update the snoozed record. A bounded watchdog now detects active-but-absent 9101, cancels and reposts the identical OG notification (same agent_runs channel, id, form, extra info, Stop) up to 3 times per active period, and records attempts, result, and any foreground-service start error in notification diagnostics with app/channel/service state. The app never snoozes its own notification; user-blocked app or channel states are reported, not healed over.

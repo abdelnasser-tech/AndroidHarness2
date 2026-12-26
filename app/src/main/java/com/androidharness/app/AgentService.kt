@@ -15,7 +15,9 @@ import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import android.os.Process
+import android.os.SystemClock
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.androidharness.app.agent.NotificationActionReceiver
 import com.androidharness.app.agent.NotificationActionReceiver.Companion.ACTION_APPROVE
@@ -26,8 +28,10 @@ import com.androidharness.app.agent.NotificationActionReceiver.Companion.ACTION_
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -115,13 +119,18 @@ object RuntimeNotifier {
     }
 
     /**
-     * Shade-visibility self-heal state for the OG 9101 notification.
+     * Shade-visibility diagnostic state for the OG 9101 notification.
      * A snoozed 9101 (system/user snooze, never set by this app)
-     * stays out of the shade while the service runs; reposting the
-     * same id is treated as an update to the snoozed record. The
-     * watchdog cancels and reposts the same OG id/channel to clear
-     * that record, bounded per active period, and records the
-     * outcome here for diagnostics instead of failing silently.
+     * stays out of the shade while the service runs. This state is
+     * read by NotificationDiagnostics, so it is preserved; the old
+     * cancel+repost heal is gone (it could not reliably clear a
+     * persisted OS snooze and forced SystemUI teardown/re-bind
+     * churn on One UI). AgentService now only records, once per
+     * active period, whether 9101 was visible in Android's active
+     * list. [ShadeHeal.lastAttemptAtMs] is a
+     * SystemClock.elapsedRealtime() reading (diagnostic spacing
+     * only), not wall-clock time; [ShadeHeal.attempts] is retained
+     * for diagnostics compatibility and no longer increments.
      */
     data class ShadeHeal(
         val attempts: Int = 0,
@@ -143,27 +152,90 @@ object RuntimeNotifier {
     }
 }
 
-/**
- * Pure heal decision: active run, 9101 absent from Android's active
- * list, notifications allowed, channel not blocked, attempts and
- * spacing bounded. Blocked app/channel states are diagnostics, not
- * heal targets; cancelling cannot fix a user block.
- */
-internal fun shouldHealShade(
-    active: Boolean,
-    runningVisible: Boolean,
-    appAllowed: Boolean,
-    channelImportance: Int?,
-    attemptsThisActivePeriod: Int,
-    lastAttemptAtMs: Long,
-    nowMs: Long,
-): Boolean =
-    active && !runningVisible && appAllowed &&
-        channelImportance != null &&
-        channelImportance != android.app.NotificationManager.IMPORTANCE_NONE &&
-        attemptsThisActivePeriod < 3 &&
-        (lastAttemptAtMs == 0L || nowMs - lastAttemptAtMs >= 60_000)
+/** Exact OG red accent, shared by setColor and the progress segment. */
+internal val RUNNING_NOTIFICATION_ACCENT: Int = 0xFFFF0000.toInt()
 
+/** Minimum spacing between text/extra-only reposts of 9101. */
+internal const val RUNNING_NOTIFICATION_THROTTLE_MS: Long = 1_000L
+
+/**
+ * Pure promoted-ongoing decision for 9101. Promotion (the Now Bar
+ * pill on One UI) is for active runs only, never idle, and only
+ * when the OS/user still allows promoted notifications for this
+ * app ([canPostPromotedNotifications], from
+ * NotificationManagerCompat.canPostPromotedNotifications()).
+ * False always means the plain BigText ongoing card: no promotion
+ * request, no short critical text, no ProgressStyle.
+ */
+internal fun shouldPromoteRunningNotification(
+    alertsEnabled: Boolean,
+    liveUpdatesEnabled: Boolean,
+    active: Boolean,
+    isIdle: Boolean,
+    text: String,
+    sdkInt: Int,
+    canPostPromotedNotifications: Boolean,
+): Boolean =
+    alertsEnabled && liveUpdatesEnabled && active && !isIdle &&
+        text.isNotBlank() &&
+        sdkInt >= Build.VERSION_CODES.BAKLAVA &&
+        canPostPromotedNotifications
+
+/**
+ * Identity of everything 9101 displays, built from the exact values
+ * the builder uses (never a parallel computation that can drift).
+ * [shortText] is non-null only when [promoted]; [promptKind] and
+ * [promptSessionId] are set only for prompts that actually add
+ * actions to the live card (APPROVAL or ENVIRONMENT, not QUESTION).
+ */
+internal data class RunningNotificationKey(
+    val displayedText: String,
+    val extra: String?,
+    val promoted: Boolean,
+    val shortText: String?,
+    val promptKind: PendingPrompt.Kind?,
+    val promptSessionId: String?,
+    val alertsEnabled: Boolean,
+)
+
+/** A built 9101 notification plus the key describing what it shows. */
+internal data class RunningNotificationPost(
+    val key: RunningNotificationKey,
+    val notification: Notification,
+)
+
+internal enum class RunningNotificationPostDecision {
+    POST_NOW, SKIP_DUPLICATE, THROTTLE_TRAILING,
+}
+
+/**
+ * Pure dedupe/throttle decision for 9101. [lastPostedAtMs] and
+ * [nowMs] are SystemClock.elapsedRealtime() readings. Identical
+ * keys never repost; promoted flips, prompt-action changes, and
+ * alerts-enabled flips (disabling alerts must strip details
+ * promptly) post immediately; text/extra-only changes inside the
+ * throttle window are deferred to a trailing-edge repost. [force]
+ * (onCreate/onStartCommand) always posts so startForegroundService
+ * gets its prompt startForeground.
+ */
+internal fun runningNotificationPostDecision(
+    lastPostedKey: RunningNotificationKey?,
+    nextKey: RunningNotificationKey,
+    lastPostedAtMs: Long,
+    nowMs: Long,
+    force: Boolean,
+): RunningNotificationPostDecision = when {
+    force || lastPostedKey == null -> RunningNotificationPostDecision.POST_NOW
+    lastPostedKey == nextKey -> RunningNotificationPostDecision.SKIP_DUPLICATE
+    lastPostedKey.promoted != nextKey.promoted ||
+        lastPostedKey.promptKind != nextKey.promptKind ||
+        lastPostedKey.promptSessionId != nextKey.promptSessionId ||
+        lastPostedKey.alertsEnabled != nextKey.alertsEnabled ->
+        RunningNotificationPostDecision.POST_NOW
+    nowMs - lastPostedAtMs >= RUNNING_NOTIFICATION_THROTTLE_MS ->
+        RunningNotificationPostDecision.POST_NOW
+    else -> RunningNotificationPostDecision.THROTTLE_TRAILING
+}
 
 /**
  * Live Update chips have room for a glance, not a sentence. Known run states
@@ -418,6 +490,17 @@ class AgentService : Service() {
     @Volatile private var wakeLock: PowerManager.WakeLock? = null
     private var liveUpdatesEnabled = true
 
+    // Dedupe/throttle state for 9101. The scope is Dispatchers.Main
+    // and onCreate/onStartCommand run on the main thread, but that
+    // confinement is not relied on silently: every read/write of
+    // these three fields happens under this service's monitor
+    // (postRunningNotification is @Synchronized, onDestroy and the
+    // trailing job synchronize on the same monitor).
+    // lastPostedAtMs is a SystemClock.elapsedRealtime() reading.
+    private var lastPostedKey: RunningNotificationKey? = null
+    private var lastPostedAtMs: Long = 0L
+    private var pendingPostJob: Job? = null
+
     override fun onCreate() {
         super.onCreate()
         current = this
@@ -428,7 +511,7 @@ class AgentService : Service() {
         // promptly, and the policy collector below stops the service
         // as soon as it learns background running is off.
         val policy = (applicationContext as HarnessApp).container.runtimePolicy.state.value
-        startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
+        postRunningNotification(RuntimeNotifier.status.value, force = true)
         if (policy.ready && !policy.runInBackground) {
             android.util.Log.i("AgentService", "runInBackground off, stopping after foreground promotion")
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -438,80 +521,57 @@ class AgentService : Service() {
         scope.launch {
             RuntimeNotifier.status.collect { status ->
                 runCatching {
-                    startForegroundWithType(buildNotification(status))
+                    postRunningNotification(status)
                 }.onFailure { logCollectorFailure("status notification", it) }
             }
         }
         scope.launch {
             RuntimeNotifier.active.collect {
                 runCatching {
-                    startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
+                    postRunningNotification(RuntimeNotifier.status.value)
                 }.onFailure { logCollectorFailure("active notification", it) }
             }
         }
         scope.launch {
-            var lastActivityPostAt = 0L
+            var lastActivityPostAtMs: Long? = null
             RuntimeNotifier.activity.collect {
-                val now = System.currentTimeMillis()
-                if (RuntimeNotifier.active.value && now - lastActivityPostAt >= 5_000) {
-                    lastActivityPostAt = now
+                val nowMs = SystemClock.elapsedRealtime()
+                val lastPostAtMs = lastActivityPostAtMs
+                if (RuntimeNotifier.active.value &&
+                    (lastPostAtMs == null || nowMs - lastPostAtMs >= 5_000)
+                ) {
+                    lastActivityPostAtMs = nowMs
                     runCatching {
-                        startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
+                        postRunningNotification(RuntimeNotifier.status.value)
                     }.onFailure { logCollectorFailure("activity notification", it) }
                 }
             }
         }
         scope.launch {
-            var attemptsThisActivePeriod = 0
-            var wasActive = false
-            while (true) {
-                kotlinx.coroutines.delay(15_000)
-                val active = RuntimeNotifier.active.value
-                if (active && !wasActive) attemptsThisActivePeriod = 0
-                wasActive = active
-                if (!active) continue
+            // Shade-visibility diagnostic only, driven off
+            // RuntimeNotifier.active so nothing wakes while idle:
+            // on becoming active, wait ~15s while still active, then
+            // record whether 9101 is in Android's active list.
+            // Never cancels/reposts 9101 and never snoozes, rotates,
+            // or regroups it; NotificationDiagnostics reads the
+            // recorded ShadeHeal state.
+            RuntimeNotifier.active.collect { active ->
+                if (!active) return@collect
+                delay(15_000)
+                if (!RuntimeNotifier.active.value) return@collect
                 runCatching {
-                    val nm = getSystemService(NotificationManager::class.java) ?: return@runCatching
+                    val nm = getSystemService(NotificationManager::class.java)
+                        ?: return@runCatching
                     val visible = nm.activeNotifications.any {
                         it.id == NOTIFICATION_ID && it.packageName == packageName
                     }
-                    if (visible) {
-                        if (RuntimeNotifier.shadeHeal.value.lastResult != "visible") {
-                            RuntimeNotifier.recordShadeHeal(
-                                attemptsThisActivePeriod, System.currentTimeMillis(), "visible")
-                        }
-                        return@runCatching
-                    }
-                    val channel = nm.getNotificationChannel(CHANNEL_ID)
-                    val now = System.currentTimeMillis()
-                    if (shouldHealShade(
-                            active = true,
-                            runningVisible = false,
-                            appAllowed = androidx.core.app.NotificationManagerCompat
-                                .from(this@AgentService).areNotificationsEnabled(),
-                            channelImportance = channel?.importance,
-                            attemptsThisActivePeriod = attemptsThisActivePeriod,
-                            lastAttemptAtMs = RuntimeNotifier.shadeHeal.value.lastAttemptAtMs,
-                            nowMs = now,
-                        )) {
-                        attemptsThisActivePeriod++
-                        // Clear a snoozed record for the same OG id,
-                        // then repost the identical OG notification as
-                        // the foreground notice. Same channel, same id,
-                        // same form; never snooze, rotate, or regroup.
-                        nm.cancel(NOTIFICATION_ID)
-                        startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
-                        RuntimeNotifier.recordShadeHeal(
-                            attemptsThisActivePeriod, now, "cancel+repost attempted")
-                        android.util.Log.i("AgentService",
-                            "9101 absent from shade while active; cancel+repost heal " +
-                                "attempt $attemptsThisActivePeriod")
-                    } else if (attemptsThisActivePeriod >= 3) {
-                        RuntimeNotifier.recordShadeHeal(
-                            attemptsThisActivePeriod, now,
-                            "still absent after heal; likely snoozed or blocked, see diagnostics")
-                    }
-                }.onFailure { logCollectorFailure("shade heal watchdog", it) }
+                    RuntimeNotifier.recordShadeHeal(
+                        attempts = RuntimeNotifier.shadeHeal.value.attempts,
+                        atMs = SystemClock.elapsedRealtime(),
+                        result = if (visible) "visible" else
+                            "absent while active; likely snoozed or blocked, see diagnostics",
+                    )
+                }.onFailure { logCollectorFailure("shade visibility diagnostic", it) }
             }
         }
         scope.launch {
@@ -526,7 +586,7 @@ class AgentService : Service() {
                 runCatching { refreshPromptAlerts(prompts) }
                     .onFailure { logCollectorFailure("prompt alerts", it) }
                 runCatching {
-                    startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
+                    postRunningNotification(RuntimeNotifier.status.value)
                 }.onFailure { logCollectorFailure("prompt notification", it) }
             }
         }
@@ -542,8 +602,64 @@ class AgentService : Service() {
                 liveUpdatesEnabled = liveUpdates && policy.notificationsEnabled
                 // A running foreground service must retain its Android-owned notice.
                 // Disabling alerts removes task details/actions and Live Update promotion.
-                startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
+                postRunningNotification(RuntimeNotifier.status.value)
                 refreshPromptAlerts(RuntimeNotifier.pendingPrompts.value)
+            }
+        }
+    }
+
+    /**
+     * Single entry point for every 9101 post. Builds the
+     * notification and its key from the same values, then dedupes
+     * and throttles via [runningNotificationPostDecision]: identical
+     * keys are skipped, text/extra-only changes inside 1,000 ms get
+     * one trailing-edge repost, and promoted/prompt/alerts flips
+     * post immediately. Any newer call supersedes (cancels) a
+     * pending trailing post. The trailing job never reposts a
+     * captured notification: when it fires it re-reads the latest
+     * RuntimeNotifier.status and rebuilds/rechecks the key through
+     * this same entry point, so it also picks up the then-current
+     * active/prompts/policy state.
+     */
+    @Synchronized
+    private fun postRunningNotification(status: AgentRunStatus, force: Boolean = false) {
+        val built = buildNotification(status)
+        val nowMs = SystemClock.elapsedRealtime()
+        when (runningNotificationPostDecision(
+            lastPostedKey = lastPostedKey,
+            nextKey = built.key,
+            lastPostedAtMs = lastPostedAtMs,
+            nowMs = nowMs,
+            force = force,
+        )) {
+            RunningNotificationPostDecision.POST_NOW -> {
+                startForegroundWithType(built.notification)
+                lastPostedKey = built.key
+                lastPostedAtMs = nowMs
+                pendingPostJob?.cancel()
+                pendingPostJob = null
+            }
+            RunningNotificationPostDecision.SKIP_DUPLICATE -> {
+                // Newest state is what is already posted; a pending
+                // trailing post for an older state must not land.
+                pendingPostJob?.cancel()
+                pendingPostJob = null
+            }
+            RunningNotificationPostDecision.THROTTLE_TRAILING -> {
+                pendingPostJob?.cancel()
+                val delayMs = (RUNNING_NOTIFICATION_THROTTLE_MS - (nowMs - lastPostedAtMs))
+                    .coerceIn(1L, RUNNING_NOTIFICATION_THROTTLE_MS)
+                lateinit var job: Job
+                job = scope.launch {
+                    delay(delayMs)
+                    synchronized(this@AgentService) {
+                        if (pendingPostJob === job) pendingPostJob = null
+                    }
+                    runCatching {
+                        postRunningNotification(RuntimeNotifier.status.value)
+                    }.onFailure { logCollectorFailure("trailing notification", it) }
+                }
+                pendingPostJob = job
             }
         }
     }
@@ -584,7 +700,7 @@ class AgentService : Service() {
                 return START_NOT_STICKY
             }
         }
-        startForegroundWithType(buildNotification(RuntimeNotifier.status.value))
+        postRunningNotification(RuntimeNotifier.status.value, force = true)
         return START_STICKY
     }
 
@@ -592,6 +708,10 @@ class AgentService : Service() {
 
     override fun onDestroy() {
         if (current === this) current = null
+        synchronized(this) {
+            pendingPostJob?.cancel()
+            pendingPostJob = null
+        }
         scope.cancel()
         releaseWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -657,26 +777,55 @@ class AgentService : Service() {
         )
     }
 
-    private fun buildNotification(status: AgentRunStatus): Notification {
+    private fun buildNotification(status: AgentRunStatus): RunningNotificationPost {
         val text = status.displayText
         val alertsEnabled = AppNotifications.enabled(this)
-        val extra = if (alertsEnabled && RuntimeNotifier.active.value) {
+        val active = RuntimeNotifier.active.value
+        // notificationLine takes wall-clock epoch ms; every other
+        // timing decision in this file uses elapsedRealtime.
+        val extra = if (alertsEnabled && active) {
             RuntimeNotifier.activity.value?.notificationLine(System.currentTimeMillis())
         } else null
+        val displayedText = if (alertsEnabled) localizedOptionLabel(text)
+            else getString(R.string.background_service_notice)
+        val canPostPromotedNotifications =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+                NotificationManagerCompat.from(this).canPostPromotedNotifications()
+            } else false
+        val promoted = shouldPromoteRunningNotification(
+            alertsEnabled = alertsEnabled,
+            liveUpdatesEnabled = liveUpdatesEnabled,
+            active = active,
+            isIdle = status == AgentRunStatus.Idle,
+            text = text,
+            sdkInt = Build.VERSION.SDK_INT,
+            canPostPromotedNotifications = canPostPromotedNotifications,
+        )
+        val shortText = if (promoted) liveUpdateShortText(status) else null
+        val prompt = RuntimeNotifier.pendingPrompts.value.firstOrNull()
+            ?.takeIf { alertsEnabled }
+        // Only prompts that add actions to the live card belong in
+        // the dedupe key; QUESTION adds none here.
+        val actionPrompt = prompt?.takeIf {
+            it.kind == PendingPrompt.Kind.APPROVAL ||
+                it.kind == PendingPrompt.Kind.ENVIRONMENT
+        }
+        val key = RunningNotificationKey(
+            displayedText = displayedText,
+            extra = extra,
+            promoted = promoted,
+            shortText = shortText,
+            promptKind = actionPrompt?.kind,
+            promptSessionId = actionPrompt?.sessionId,
+            alertsEnabled = alertsEnabled,
+        )
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("AndroidHarness")
-            .setContentText(if (alertsEnabled) localizedOptionLabel(text) else getString(R.string.background_service_notice))
+            .setContentText(displayedText)
+            // extra (the numbers line) appears once, as subText;
+            // bigText below is the displayed status text only.
             .setSubText(extra)
-            .setStyle(
-                NotificationCompat.BigTextStyle().bigText(
-                    listOfNotNull(
-                        if (alertsEnabled) localizedOptionLabel(text)
-                        else getString(R.string.background_service_notice),
-                        extra,
-                    ).joinToString("\n"),
-                ),
-            )
-            .setColor(0xFFFF0000.toInt())
+            .setColor(RUNNING_NOTIFICATION_ACCENT)
             .setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentIntent(appPendingIntent())
             .setOnlyAlertOnce(true)
@@ -691,7 +840,7 @@ class AgentService : Service() {
             )
         // The live card only surfaces actions on this ongoing notification, so a
         // blocked run must expose its answer buttons here too.
-        RuntimeNotifier.pendingPrompts.value.firstOrNull()?.takeIf { alertsEnabled }?.let { prompt ->
+        if (prompt != null) {
             when (prompt.kind) {
                 PendingPrompt.Kind.APPROVAL -> {
                     // Keep the live card to the two answers the chip promises;
@@ -706,18 +855,31 @@ class AgentService : Service() {
                 PendingPrompt.Kind.QUESTION -> Unit
             }
         }
-        if (alertsEnabled && liveUpdatesEnabled && RuntimeNotifier.active.value &&
-            text.isNotBlank() && status != AgentRunStatus.Idle &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
-            // Android 16 promotes this ongoing notification to a Live Update, which
-            // the OEM surfaces in its status bar, lock screen and live activity area
-            // (Now Bar on One UI, Live updates on Pixel and near-stock builds).
-            builder
-                .setRequestPromotedOngoing(true)
-                .setShortCriticalText(liveUpdateShortText(status))
-                .setStyle(NotificationCompat.ProgressStyle().setProgressIndeterminate(true))
+        // One style per state, set exactly once. Idle and
+        // non-promoted: plain ongoing BigText card. Active and
+        // promoted: Android 16 Live Update (Now Bar on One UI) with
+        // a static determinate red segment. No indeterminate
+        // animation (that per-frame rendering is what One UI logged
+        // as progressSegments spam), no tracker/start/end icon, no
+        // white progress circle.
+        if (promoted) {
+            builder.setRequestPromotedOngoing(true)
+            shortText?.let { builder.setShortCriticalText(it) }
+            builder.setStyle(
+                NotificationCompat.ProgressStyle()
+                    .setStyledByProgress(false)
+                    .setProgress(100)
+                    .addProgressSegment(
+                        NotificationCompat.ProgressStyle.Segment(100)
+                            .setColor(RUNNING_NOTIFICATION_ACCENT),
+                    ),
+            )
+        } else {
+            builder.setStyle(
+                NotificationCompat.BigTextStyle().bigText(displayedText),
+            )
         }
-        return builder.build()
+        return RunningNotificationPost(key, builder.build())
     }
 
     private fun appPendingIntent(): PendingIntent = PendingIntent.getActivity(

@@ -31,9 +31,9 @@ GATES = {
          P + "LiveUpdateShortTextTest",
          P + "ui.settings.DiagnosticReportTest"],
         [(P + "RunningNotificationTest",
-          "OG builder restored exactly with promoted progress while active"),
+          "builder is one style per state with static red segment and no tracker"),
          (P + "RunningNotificationTest",
-          "channels exist before the service promotes itself to foreground")],
+          "channels exist before forced post in onCreate and onStartCommand forces")],
     ),
     "question-vanilla-compact": (
         [P + "ui.chat.QuestionCardVanillaTest",
