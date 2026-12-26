@@ -605,7 +605,7 @@ class RunLoopHelpersTest {
         // The stall detail joins the identity detail with ';'.
         val f = UsageFixture(
             ratios = mapOf("test|model" to 4.0),
-            stall = StallRetryInfo("first-token", 45_000, 2, "identity same"))
+            stall = StallRetryInfo("first-token", 45_000, 2, "prefix=same;history=same;system=same;tools=same;model=same;wire=same;endpoint=same;params=same;routingKey=same;retention=same;keySlot=unknown;strip=unknown"))
         RunLoopHelpers.usage(f.host, StreamEvent.Usage(
             inputTokens = 100_000, outputTokens = 500,
             cachedInputTokens = 90_000, keyId = "key-1", keySlot = 2))
