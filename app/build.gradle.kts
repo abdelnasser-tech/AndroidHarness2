@@ -93,7 +93,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 148
-        versionName = "4.1-108
+        versionName = "4.1-108"
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"$githubClientId\"")
         buildConfigField("boolean", "PLAY_DISTRIBUTION", (distributionChannel == "play").toString())
         // Forensics provenance: CI embeds the exact head; local builds say unknown.
