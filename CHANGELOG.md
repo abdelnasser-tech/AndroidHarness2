@@ -1,4 +1,7 @@
 # Changelog
+## 4.1-113 (versionCode 153)
+- Expand **Internal browser** settings with real WebView engine controls: **JavaScript**, **DOM storage**, **Third-party cookies**, **User-Agent mode** (`Clean mobile` / `Desktop` / `Default`), **Popups & new windows**, **Page load timeout** (`10s` / `20s` / `30s`), **Default `browser_read` cap** (`8k`–`60k`), and a **Clear cache** button alongside **Clear cookies & site data**.
+- All controls apply at runtime inside `BrowserController` and `BrowserReadTool` with zero prompt, schema, or cache impact.
 ## 4.1-112 (versionCode 152)
 - Make **Internal browser**, **AI Mode**, **cookies**, and **User-Agent** controls searchable in Settings (routing directly to **Web search**).
 - Improve active chip contrast in **Search controls** and **Internal browser** cards (white text on primary red pill).
