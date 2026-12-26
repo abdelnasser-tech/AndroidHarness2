@@ -246,6 +246,9 @@ class VerificationEvidenceTest {
             "python3 audit.py; echo \"11/11 passed\"",
             "python3 -c \"print('11/11 passed')\"",
             "python3 audit.py && echo \"11/11 passed\"",
+            "python3 audit.py && rm x",
+            "python3 audit.py; true",
+            "python3 audit.py; ls",
         )) {
             val checks = VerificationEvidence.collect(
                 exchange(command, "exit code: 0\n11/11 passed"))

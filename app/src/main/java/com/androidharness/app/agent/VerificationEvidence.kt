@@ -105,7 +105,20 @@ internal object VerificationEvidence {
                     Regex("""^(?:echo|printf)\b""").containsMatchIn(stage.trim()) } ||
                     Regex("""\b(?:python3?|bash|sh|node)\s+-[a-z]*[cem]\b""")
                         .containsMatchIn(command)
+                // Fraction producer is the last script stage; an
+                // unconditional stage after it masks its exit, and a
+                // mutating stage after it stales the verified state.
+                val fractionProducer = stages.indices.lastOrNull { i ->
+                    Regex("""^(?:python3?|bash|sh|node|\./|/)\S*""")
+                        .containsMatchIn(stages[i].trim()) }
+                val afterFraction = if (fractionProducer == null) emptyList()
+                    else shellStageList.drop(fractionProducer + 1)
+                val fractionMaskedAfter = afterFraction.any {
+                    it.joinedBy in setOf(";", "\n", "&", "||") }
+                val mutationAfterFraction = afterFraction.any {
+                    !shellStageReadOnlyOrHarmless(it.text) }
                 val verifiedFraction = code0 && !masked && !fractionSpoof &&
+                    !fractionMaskedAfter && !mutationAfterFraction &&
                     commandIsVerify && lastFraction != null &&
                     lastFraction.groupValues[1].toIntOrNull()?.let { it > 0 } == true &&
                     lastFraction.groupValues[1].toIntOrNull() == lastFraction.groupValues[2].toIntOrNull()
