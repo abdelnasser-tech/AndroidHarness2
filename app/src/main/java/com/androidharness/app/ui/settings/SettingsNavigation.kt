@@ -191,7 +191,7 @@ internal enum class SettingsPage(
         R.string.settings_page_search_title,
         R.string.settings_page_search_desc,
         R.string.settings_group_integrations,
-        "brave tavily serper serpapi linkup exa langsearch jina firecrawl marginalia keyless internet",
+        "brave tavily serper serpapi gemini grounding linkup exa langsearch jina firecrawl marginalia keyless internet",
     ),
     MCP(
         R.string.settings_page_mcp_title,
