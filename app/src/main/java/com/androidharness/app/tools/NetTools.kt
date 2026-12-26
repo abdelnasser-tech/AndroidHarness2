@@ -340,7 +340,7 @@ class WebSearchTool(
                     empty += backend.label
                     continue
                 }
-                if (index < rankedChain.lastIndex && SearchRetryRule.allIrrelevant(query, outcome.results)) 
+                if (provider == "auto" && index < rankedChain.lastIndex && SearchRetryRule.allIrrelevant(query, outcome.results)) 
                 { failures += "${backend.label} returned off-topic results"; continue }
                 WebResultCache.putSearch(cacheKey, outcome)
                 val suffix = buildString {
