@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.1-109 (versionCode 149)
+- Wait for Google AI Mode (`?udm=50`) streaming text to settle in `browser_read` before extracting content.
+- Extract `ai_overview` summaries from existing SerpApi Google search responses at zero extra quota cost.
+- Add `Gemini Grounding` (`gemini`) search provider using a Google AI Studio API key for Google-synthesized summaries with cited web sources. Zero prompt/schema changes for chats without the new key.
 ## 4.1-108 (versionCode 148)
 
 - Avoid failing exit-0 shell calls on the speculative "masked and unknown" chain note so clean scripts ending in `echo`/`printf`/`true`/`:` do not trip the `shell_exit` loop breaker. Real stderr-proven masked failures still fail with `shell_exit`. Zero prompt, tool schema, or worldbook changes.
