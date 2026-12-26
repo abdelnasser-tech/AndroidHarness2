@@ -630,6 +630,13 @@ private fun InternalBrowserCard(
     scope: kotlinx.coroutines.CoroutineScope,
 ) {
     var cleanUa by remember { mutableStateOf(com.androidharness.app.tools.SearchControls.browserCleanGoogleUa) }
+    var uaMode by remember { mutableStateOf(com.androidharness.app.tools.SearchControls.browserUaMode) }
+    var jsEnabled by remember { mutableStateOf(com.androidharness.app.tools.SearchControls.browserJsEnabled) }
+    var domStorage by remember { mutableStateOf(com.androidharness.app.tools.SearchControls.browserDomStorage) }
+    var thirdPartyCookies by remember { mutableStateOf(com.androidharness.app.tools.SearchControls.browserThirdPartyCookies) }
+    var allowPopups by remember { mutableStateOf(com.androidharness.app.tools.SearchControls.browserAllowPopups) }
+    var timeoutMs by remember { mutableStateOf(com.androidharness.app.tools.SearchControls.browserTimeoutMs) }
+    var readMaxChars by remember { mutableStateOf(com.androidharness.app.tools.SearchControls.browserReadMaxChars) }
     var cleared by remember { mutableStateOf("") }
     SettingsPanel(Modifier.fillMaxWidth()) {
         Column(
@@ -656,32 +663,154 @@ private fun InternalBrowserCard(
                     }
                 }
             }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Google User-Agent", style = MaterialTheme.typography.bodySmall)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("User-Agent mode", style = MaterialTheme.typography.bodySmall)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    listOf(true to "Clean UA", false to "Default").forEach { (v, label) ->
-                        if (cleanUa == v) {
+                    listOf(0 to "Clean mobile", 1 to "Desktop", 2 to "Default").forEach { (mode, label) ->
+                        if (uaMode == mode) {
                             Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(label) }
                         } else {
                             OutlinedButton(onClick = {
-                                cleanUa = v
-                                com.androidharness.app.tools.SearchControls.browserCleanGoogleUa = v
+                                uaMode = mode
+                                cleanUa = mode == 0
+                                com.androidharness.app.tools.SearchControls.browserUaMode = mode
+                                com.androidharness.app.tools.SearchControls.browserCleanGoogleUa = cleanUa
                             }) { Text(label) }
                         }
                     }
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("JavaScript", style = MaterialTheme.typography.bodySmall)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(true to "On", false to "Off").forEach { (v, label) ->
+                        if (jsEnabled == v) {
+                            Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(label) }
+                        } else {
+                            OutlinedButton(onClick = {
+                                jsEnabled = v
+                                com.androidharness.app.tools.SearchControls.browserJsEnabled = v
+                            }) { Text(label) }
+                        }
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("DOM storage", style = MaterialTheme.typography.bodySmall)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(true to "On", false to "Off").forEach { (v, label) ->
+                        if (domStorage == v) {
+                            Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(label) }
+                        } else {
+                            OutlinedButton(onClick = {
+                                domStorage = v
+                                com.androidharness.app.tools.SearchControls.browserDomStorage = v
+                            }) { Text(label) }
+                        }
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Third-party cookies", style = MaterialTheme.typography.bodySmall)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(true to "Allow", false to "Block").forEach { (v, label) ->
+                        if (thirdPartyCookies == v) {
+                            Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(label) }
+                        } else {
+                            OutlinedButton(onClick = {
+                                thirdPartyCookies = v
+                                com.androidharness.app.tools.SearchControls.browserThirdPartyCookies = v
+                            }) { Text(label) }
+                        }
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Popups & new windows", style = MaterialTheme.typography.bodySmall)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(true to "Allow", false to "Block").forEach { (v, label) ->
+                        if (allowPopups == v) {
+                            Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(label) }
+                        } else {
+                            OutlinedButton(onClick = {
+                                allowPopups = v
+                                com.androidharness.app.tools.SearchControls.browserAllowPopups = v
+                            }) { Text(label) }
+                        }
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Page load timeout", style = MaterialTheme.typography.bodySmall)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(10000L to "10s", 20000L to "20s", 30000L to "30s").forEach { (ms, label) ->
+                        if (timeoutMs == ms) {
+                            Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(label) }
+                        } else {
+                            OutlinedButton(onClick = {
+                                timeoutMs = ms
+                                com.androidharness.app.tools.SearchControls.browserTimeoutMs = ms
+                            }) { Text(label) }
+                        }
+                    }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Default browser_read cap", style = MaterialTheme.typography.bodySmall)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(8000 to "8k", 20000 to "20k", 40000 to "40k", 60000 to "60k").forEach { (chars, label) ->
+                        if (readMaxChars == chars) {
+                            Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(label) }
+                        } else {
+                            OutlinedButton(onClick = {
+                                readMaxChars = chars
+                                com.androidharness.app.tools.SearchControls.browserReadMaxChars = chars
+                            }) { Text(label) }
+                        }
+                    }
+                }
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                OutlinedButton(onClick = {
+                    com.androidharness.app.tools.SearchControls.browserClearCacheRequested = true
+                    cleared = "Cache queued to clear"
+                }) {
+                    Text("Clear cache")
+                }
                 OutlinedButton(onClick = {
                     android.webkit.CookieManager.getInstance().removeAllCookies(null)
                     android.webkit.WebStorage.getInstance().deleteAllData()
-                    cleared = "Cleared"
+                    cleared = "Cookies & site data cleared"
                 }) {
-                    Text(if (cleared.isNotEmpty()) cleared else "Clear cookies & site data")
+                    Text("Clear cookies & site data")
                 }
+            }
+            if (cleared.isNotEmpty()) {
+                Text(cleared, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
