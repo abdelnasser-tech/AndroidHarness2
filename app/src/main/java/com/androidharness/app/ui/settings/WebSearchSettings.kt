@@ -81,7 +81,6 @@ private fun descriptionFor(id: String): Int = when (id) {
     "brave" -> R.string.ws_desc_brave
     "serper" -> R.string.ws_desc_serper
     "serpapi" -> R.string.ws_desc_serpapi
-    "gemini" -> R.string.ws_desc_gemini
     "tavily" -> R.string.ws_desc_tavily
     "linkup" -> R.string.ws_desc_linkup
     "exa" -> R.string.ws_desc_exa
@@ -295,7 +294,7 @@ private fun ProviderRow(
                         }
                     }
                 }
-                Text(stringResource(descriptionFor(id)), style = MaterialTheme.typography.bodySmall,
+                Text(if (id == "gemini") "Google Search grounding via Gemini API. Requires billing linked for Search Grounding." else stringResource(descriptionFor(id)), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             val switchLabel = stringResource(R.string.ws_switch_description, name)
