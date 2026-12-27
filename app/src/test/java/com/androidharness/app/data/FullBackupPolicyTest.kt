@@ -184,8 +184,8 @@ class FullBackupPolicyTest {
             listOf("nested/project/readme.md", "notes.md"),
             selection.files.map { it.first },
         )
-        assertTrue(selection.skipped.any { it == "ah2clone/" })
-        assertTrue(selection.skipped.any { it == "nested/project/ah2clone/" })
+        assertTrue(selection.skipped.any { it.startsWith("ah2clone/") })
+        assertTrue(selection.skipped.any { it.startsWith("nested/project/ah2clone/") })
         // Two skipped folders, contents counted: 10 + 5 + 7 bytes.
         assertEquals(2, selection.totalSkipped)
         assertEquals(22L, selection.skippedBytes)

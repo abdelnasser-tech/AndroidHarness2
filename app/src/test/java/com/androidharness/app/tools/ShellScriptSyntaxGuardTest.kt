@@ -221,8 +221,7 @@ class ShellScriptSyntaxGuardTest {
         val cmd = "python3 - <<'PY'\nprint('hi')\nPY"
         val out = prepare(cmd)
         assertTrue(out.startsWith(
-            "{ python3 -c 'import ast,sys; compile(sys.argv[1]" +
-                ".encode(\"utf-8\",\"surrogateescape\"))' "))
+            "{ python3 -c 'import sys; compile(sys.argv[1] if sys.version_info[0]<3 else sys.argv[1].encode(\"utf-8\",\"surrogateescape\"))' "))
         // Body rides as one single-quoted argv string, quotes escaped '\''.
         assertTrue(out.contains("""'print('\''hi'\'')""" + "\n' || " +
             "{ echo '[note: blocked before execution: python syntax check failed " +
@@ -236,7 +235,7 @@ class ShellScriptSyntaxGuardTest {
     fun `invalid python heredoc gets same preflight so compile blocks it`() {
         val cmd = "python - <<'PY'\ndef broken(:\n    pass\nPY"
         val out = prepare(cmd)
-        assertTrue(out.startsWith("{ python -c 'import ast,sys; compile("))
+        assertTrue(out.startsWith("{ python -c 'import sys; compile("))
         assertTrue(out.contains("'def broken(:\n    pass\n'"))
         assertTrue(out.contains("python syntax check failed for python heredoc"))
         assertTrue(out.endsWith("} && $cmd"))
@@ -249,14 +248,14 @@ class ShellScriptSyntaxGuardTest {
         assertTrue(stripTabs.endsWith("} && python3 - <<-\"PY\"\n\tprint(1)\n\tPY"))
 
         val withArgs = prepare("python3 - arg1 <<'PY'\nimport sys; print(sys.argv)\nPY")
-        assertTrue(withArgs.startsWith("{ python3 -c 'import ast,sys;"))
+        assertTrue(withArgs.startsWith("{ python3 -c 'import sys;"))
         assertTrue(withArgs.endsWith("} && python3 - arg1 <<'PY'\nimport sys; print(sys.argv)\nPY"))
 
         val wrapped = prepare("timeout 30 python3 - <<'PY'\nprint(1)\nPY")
-        assertTrue(wrapped.startsWith("{ timeout 30 python3 -c 'import ast,sys;"))
+        assertTrue(wrapped.startsWith("{ timeout 30 python3 -c 'import sys;"))
 
         val afterEdit = prepare("sed -i 's/old/new/' x.py && python3 - <<'PY'\nprint(1)\nPY")
-        assertTrue(afterEdit.startsWith("sed -i 's/old/new/' x.py && { python3 -c 'import ast,sys;"))
+        assertTrue(afterEdit.startsWith("sed -i 's/old/new/' x.py && { python3 -c 'import sys;"))
 
         // Two heredocs on one line: the check embeds the Python body (the
         // second body), not the cat body that precedes it.
