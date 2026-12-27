@@ -54,7 +54,8 @@ import java.text.DateFormat
 import java.util.Date
 
 internal fun findSnippet(text: String, query: String, radius: Int = 90): String {
-    val clean = text.replace(Regex("\\s+"), " ").trim()
+    val clean = com.androidharness.app.data.db.ChatSearch.stripMarkdown(text)
+        .replace(Regex("\\s+"), " ").trim()
     val idx = clean.indexOf(query.trim(), ignoreCase = true)
     if (idx < 0) return clean.take(radius * 2)
     val start = (idx - radius).coerceAtLeast(0)
@@ -188,7 +189,7 @@ internal fun FindInChatBar(
                 )
                 if (query.isNotBlank()) {
                     Text(
-                        if (total > 0) stringResource(R.string.ui_find_position, (position + 1).coerceAtLeast(1).toString(), total.toString())
+                        if (total > 0) com.androidharness.app.data.db.ChatSearch.findPositionLabel(position.coerceAtLeast(0), total)
                         else "No matches in messages",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (total > 0) scheme.onSurfaceVariant else scheme.error,

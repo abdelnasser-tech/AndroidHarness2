@@ -348,7 +348,7 @@ internal fun ProjectNavigationSidebar(
                             items(matching, key = { "search:${it.id}" }) { Chat(it, showProject = true) }
                         }
                         if (messageHits.isNotEmpty()) {
-                            item { SidebarSectionHeader(uiContext.getString(R.string.ui_messages), true, null) }
+                            item { SidebarSectionHeader(com.androidharness.app.data.db.ChatSearch.messagesLabel(messageHits.size), true, null) }
                             items(messageHits, key = { "message:${it.messageId}" }) { hit ->
                                 MessageHitRow(hit, query, fuzzy, selectionChecked = if (selecting) hit.sessionId in selection else null,
                                     onLongClick = { toggle(hit.sessionId) }) {

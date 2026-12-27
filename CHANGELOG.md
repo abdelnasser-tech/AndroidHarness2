@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1-131 (versionCode 171)
+- Match words is whole words only: "gall" no longer matches "Gallery" and "gallery" does not match "gallery_frames" (underscore is a word character). Contains text remains substring and matches both.
+- Drawer search section labels its message count, Messages (5), singular Message (1), and names the 80 cap when hit. Drawer 5 for Gallery was exact, not a preview cap. Find position reads "1 of 16 matches" / "1 of 1 match".
+- Sidebar and Find snippets strip markdown formatting (bold, italic, code, headings, links) with highlight offsets computed after stripping; literal asterisks in math survive.
+
 ## 4.1-130 (versionCode 170)
 - Fix v4.1-129 compile failure: a proc-glob path inside a Kotlin block comment opened a nested comment (Debug run 52170090165, ShellScriptSyntaxGuard.kt unclosed comment). v4.1-129 was never released; its shell warnings and L1 claim audit ship here.
 - Loaded-skills ephemeral tail now tracks skills actually loaded via skill_view in the session (first-load order, deduped, failed loads excluded) and repeats on later iterations and turns, instead of listing every enabled skill once on iteration 1. Ephemeral tail only, no frozen prefix change.

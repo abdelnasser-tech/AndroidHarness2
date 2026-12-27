@@ -91,4 +91,27 @@ class ChatSearchTest {
         assertEquals(41, s.text.length)
         assertTrue(s.ranges.isEmpty())
     }
+
+    @Test
+    fun `snippet strips markdown and keeps highlight offsets`() {
+        val s = ChatSearch.snippet("CPU hit **358% CPU** and **What was wrong** in `gallery_frames`",
+            listOf("358%"))
+        assertEquals("CPU hit 358% CPU and What was wrong in gallery_frames", s.text)
+        assertEquals("358%", s.text.substring(s.ranges[0].first, s.ranges[0].last + 1))
+        assertEquals("bold and italic and code",
+            ChatSearch.stripMarkdown("__bold__ and *italic* and `code`"))
+        assertEquals("Heading link text",
+            ChatSearch.stripMarkdown("## Heading [link text](https://example.com)"))
+        // Literal asterisks survive.
+        assertEquals("2 * 3 = 6, a*b", ChatSearch.stripMarkdown("2 * 3 = 6, a*b"))
+    }
+
+    @Test
+    fun `count labels singular plural and cap`() {
+        assertEquals("Message (1)", ChatSearch.messagesLabel(1))
+        assertEquals("Messages (5)", ChatSearch.messagesLabel(5))
+        assertEquals("Messages (showing 80, more may exist)", ChatSearch.messagesLabel(80))
+        assertEquals("1 of 16 matches", ChatSearch.findPositionLabel(0, 16))
+        assertEquals("1 of 1 match", ChatSearch.findPositionLabel(0, 1))
+    }
 }

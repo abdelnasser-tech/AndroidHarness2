@@ -48,6 +48,36 @@ object ChatSearch {
         return if (fuzzy) listOf(q) else tokens(raw)
     }
 
+    /**
+     * Strip markdown formatting for snippets: bold, italic, code spans,
+     * headings, links. Paired markers only, so literal asterisks in
+     * math or code-like text (2 * 3, a*b) survive. Highlight offsets
+     * are computed after stripping, so ranges stay correct.
+     */
+    fun stripMarkdown(text: String): String {
+        var out = text
+        out = out.replace(Regex("(?m)^\\s{0,3}#{1,6}\\s+"), "")
+        out = out.replace(Regex("!\\[([^\\]]*)\\]\\([^)]*\\)"), "$1")
+        out = out.replace(Regex("\\[([^\\]]+)\\]\\([^)]*\\)"), "$1")
+        out = out.replace(Regex("\\*\\*([^*]+)\\*\\*"), "$1")
+        out = out.replace(Regex("__([^_]+)__"), "$1")
+        out = out.replace(Regex("`([^`]+)`"), "$1")
+        out = out.replace(Regex("(?<!\\*)\\*(\\S(?:[^*]*\\S)?)\\*(?!\\*)"), "$1")
+        out = out.replace(Regex("(?<![\\w])_(\\S(?:[^_]*\\S)?)_(?![\\w])"), "$1")
+        return out
+    }
+
+    /** Drawer section label. Drawer limit is 80; at the cap more may exist. */
+    fun messagesLabel(count: Int, limit: Int = 80): String = when {
+        count >= limit -> "Messages (showing $limit, more may exist)"
+        count == 1 -> "Message (1)"
+        else -> "Messages ($count)"
+    }
+
+    /** Find position label, singular and plural. */
+    fun findPositionLabel(position: Int, total: Int): String =
+        "${position + 1} of $total " + if (total == 1) "match" else "matches"
+
     /** A one-line excerpt plus the character ranges (into [text]) to highlight. */
     data class Snippet(val text: String, val ranges: List<IntRange>)
 
@@ -58,7 +88,7 @@ object ChatSearch {
      * spaces and cut edges get an ellipsis so results render on one line.
      */
     fun snippet(full: String, needles: List<String>, maxLen: Int = 180): Snippet {
-        val flat = full.replace('\n', ' ')
+        val flat = stripMarkdown(full).replace('\n', ' ')
         if (needles.isEmpty() || flat.isEmpty()) return Snippet(flat.take(maxLen), emptyList())
         val lower = flat.lowercase(Locale.ROOT)
         var firstAt = -1

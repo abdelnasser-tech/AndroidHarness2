@@ -184,17 +184,12 @@ internal object FindInChatSearch {
         val hay = searchableText(row, includeToolsAndThoughts).lowercase()
         val tokens = query.lowercase().split(Regex("[^\\p{L}\\p{N}_]+")).filter { it.isNotBlank() }
         if (tokens.isEmpty() || !wordMatch) return hay.contains(query.lowercase())
-        // Match-words semantics: underscore is a word character, so
-        // "gallery" must not match the word "gallery_frames" (the
-        // .harness/gallery_frames inventory path). A token matches a
-        // whole word, or a word prefix whose next character is not '_'
-        // (typing "galler" still finds "gallery").
+        // Match-words semantics: whole words only, word characters are
+        // letters, digits, and underscore. "gall" must not match
+        // "Gallery" and "gallery" must not match "gallery_frames";
+        // Contains text (exactPhrase) is the substring mode.
         val words = hay.split(Regex("[^\\p{L}\\p{N}_]+")).filter { it.isNotBlank() }
-        return tokens.all { token ->
-            words.any { word ->
-                word == token || (word.startsWith(token) && word.getOrNull(token.length) != '_')
-            }
-        }
+        return tokens.all { token -> words.any { it == token } }
     }
     fun filter(rows: List<MessageEntity>, query: String, includeToolsAndThoughts: Boolean, roleFilter: FindRoleFilter, limit: Int, exactPhrase: Boolean = false): List<MessageEntity> =
         rows.filter { matches(it, query, includeToolsAndThoughts, roleFilter, wordMatch = !exactPhrase) &&

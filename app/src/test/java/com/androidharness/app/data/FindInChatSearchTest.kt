@@ -178,4 +178,17 @@ class FindInChatSearchTest {
         assertTrue(assistantTools.size > assistant.size)
         assertTrue(assistantTools.none { it.role == "USER" })
     }
+
+    @Test fun matchWordsRejectsPrefixAndUnderscoreContainsMatchesBoth() {
+        val gallery = listOf(row("g", "ASSISTANT", "Samsung Gallery is fine", 1000))
+        val frames = listOf(row("f", "ASSISTANT", "scan gallery_frames done", 1001))
+        // Match words: gall is not Gallery, gallery is not gallery_frames.
+        assertTrue(FindInChatSearch.filter(gallery, "gall", false, FindRoleFilter.ALL, 200).isEmpty())
+        assertTrue(FindInChatSearch.filter(gallery, "gallery", false, FindRoleFilter.ALL, 200).isNotEmpty())
+        assertTrue(FindInChatSearch.filter(frames, "gallery", false, FindRoleFilter.ALL, 200).isEmpty())
+        assertTrue(FindInChatSearch.filter(frames, "gallery_frames", false, FindRoleFilter.ALL, 200).isNotEmpty())
+        // Contains text: substring matches both.
+        assertTrue(FindInChatSearch.filter(gallery, "gall", false, FindRoleFilter.ALL, 200, exactPhrase = true).isNotEmpty())
+        assertTrue(FindInChatSearch.filter(frames, "gallery", false, FindRoleFilter.ALL, 200, exactPhrase = true).isNotEmpty())
+    }
 }

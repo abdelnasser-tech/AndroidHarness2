@@ -348,3 +348,7 @@ and reports. Priority order:
 ## 2026-12-27 v4.1-129/130
 - v4.1-129 d31ee1b7 (versionCode 169) superseded orphaned 6a6fc2e on main; Debug 52169795696 cancelled by concurrency, Debug 52170090165 FAILED compile: proc-glob path in block comment opened nested Kotlin comment, unclosed comment at ShellScriptSyntaxGuard.kt:1024. v129 never released, fixed in v130. ShellScriptSyntaxGuard 5 advisory checks, claimAuditNotes 5 ephemeral heuristics capped at 1 continuation, zero frozen-prefix edits.
 - Two bugs confirmed in d31ee1b7 diff, fixed in v4.1-130 (versionCode 170): loadedSkillsLine listed enabled skills on iteration 1 only, now tracks actual skill_view loads from session history every iteration; stderrFooter==null in shellOk false-failed exit-0 expected No such file checks, now only Traceback/CANNOT LINK flip exit 0, footer kept.
+
+## 2026-12-27 v4.1-130/131
+- v4.1-130 head 6b3cdd57, Release 52172003241 success all jobs, APK AndroidHarness2-4.1-130-arm64-v8a.apk 52,090,343 bytes SHA-256 733aa5838e145a945c5dfcd8b129b5cde44cdc303c8b04b695ba79ada7825c03, arm64-v8a only. First release 52170578150 test-failed 11 ShellScriptSyntaxGuard tests (missing-check shape, trailing-& flock, pipeline grep -v exclusion), fixed in 6b3cdd57. Device proof owed, incl v128 Find counts 16=3+13 device-shown Dec 27.
+- v4.1-131 versionCode 171: Match words whole-word only (gall/gallery_frames diverge from Contains), drawer Messages (N) label with 80 cap named (Gallery 5 exact, limit 80), Find 1 of 16 matches label, markdown stripped in sidebar/Find snippets.
