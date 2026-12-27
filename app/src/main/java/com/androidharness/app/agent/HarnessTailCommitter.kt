@@ -85,7 +85,11 @@ internal object HarnessTailCommitter {
             volatileTailText += PromptBlocks.tailBlock(worldBookTail,
                 HookTailText.build(startNotes, runContext.drainInstructions(), before.instructions, firstRound = iterations == 1))
         }
-        var volatileTailMessage: ChatMessage? = volatileTailText.takeIf { it.isNotBlank() }
+        val effectiveTailText = if (com.androidharness.app.tools.SearchControls.searchMoreNudge) {
+                val nudge = "Search preference: Call web_search proactively to verify current facts, specs, prices, and changing details before answering."
+                if (volatileTailText.isBlank()) nudge else "$volatileTailText\n$nudge"
+            } else volatileTailText
+        var volatileTailMessage: ChatMessage? = effectiveTailText.takeIf { it.isNotBlank() }
             ?.let { ChatMessage(role = Role.USER,
                 text = "<harness-context>\n${it.trimStart()}\n</harness-context>", ephemeral = true) }
         return HarnessTail(volatileTailText, volatileTailMessage, supplied)
