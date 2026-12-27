@@ -591,7 +591,7 @@ private fun SettingsScreenContent(
                         SettingsPage.TROUBLESHOOTING -> TroubleshootingSection(container, ::openPage)
                         SettingsPage.PROVIDER_DEBUG -> ProviderDebugSection(container)
                         SettingsPage.BACKUP -> {
-                            SettingsBackupSection(container)
+                            SettingsPanel(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { Text("All backups", style = MaterialTheme.typography.titleSmall); Text("Settings backups (.hbackup), daily automatic backups, and chat/workspace backups are consolidated here. Max backup file size: 100 MB.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }; SettingsBackupSection(container)
                             DailyBackupSection(container)
                             ChatsBackupSection(container)
                         }
@@ -2228,7 +2228,7 @@ private fun AgentSection(
     settings: AppSettings,
     scope: kotlinx.coroutines.CoroutineScope,
 ) {
-    var showAgentsDialog by remember { mutableStateOf(false) }
+    var showAgentsDialog by remember { mutableStateOf(false) }; SettingsPanel(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { Text("Debug rigor", style = MaterialTheme.typography.titleSmall); Text("Standard uses normal execution. Max intelligence appends a cache-safe, ephemeral verification and root-cause nudge only after tool errors, thermal/clock clamps, or file edits. Never alters the frozen system prompt or tool schemas.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant); androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { listOf(false to "Standard", true to "Max intelligence").forEach { (v, label) -> if (settings.maxIntelligenceNudge == v) { androidx.compose.material3.Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(label) } } else { androidx.compose.material3.OutlinedButton(onClick = { scope.launch { container.settings.setMaxIntelligenceNudge(v) } }) { Text(label) } } } } } }
     AgentBehaviorSection(
         settings = settings,
         onPermissionMode = { scope.launch { container.settings.setPermissionMode(it) } },
