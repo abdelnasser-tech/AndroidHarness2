@@ -195,4 +195,22 @@ class ShellScriptSyntaxGuardTest {
         assertNull(ShellScriptSyntaxGuard.shebangInterpreter("echo hi"))
         assertNull(ShellScriptSyntaxGuard.shebangInterpreter(null))
     }
+
+    @Test
+    fun `doas, flock, and runuser wrappers are guarded`() {
+        val doas = prepare("doas -u root sh /tmp/a.sh")
+        assertTrue(doas.startsWith("{ doas -u root sh -n /tmp/a.sh ||"))
+        assertTrue(doas.endsWith("} && doas -u root sh /tmp/a.sh"))
+
+        val flock = prepare("flock -n /tmp/a.lock bash /tmp/a.sh")
+        assertTrue(flock.startsWith("{ flock -n /tmp/a.lock bash -n /tmp/a.sh ||"))
+        assertTrue(flock.endsWith("} && flock -n /tmp/a.lock bash /tmp/a.sh"))
+
+        val runuser = prepare("runuser -u root -- sh /tmp/a.sh")
+        assertTrue(runuser.startsWith("{ runuser -u root -- sh -n /tmp/a.sh ||"))
+        assertTrue(runuser.endsWith("} && runuser -u root -- sh /tmp/a.sh"))
+
+        assertEquals("runuser -u root -c 'sh /tmp/a.sh'", prepare("runuser -u root -c 'sh /tmp/a.sh'"))
+        assertEquals("flock -n", prepare("flock -n"))
+    }
 }
