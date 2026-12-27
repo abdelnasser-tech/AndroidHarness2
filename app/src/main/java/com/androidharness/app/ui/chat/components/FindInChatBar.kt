@@ -107,16 +107,25 @@ internal data class FindFilterState(
 }
 
 @Composable
-private fun FindChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun FindChip(
+    label: String, selected: Boolean, onClick: () -> Unit,
+    modifier: Modifier = Modifier, additive: Boolean = false,
+) {
     val scheme = MaterialTheme.colorScheme
+    // Exclusive role chips (All/You/Assistant): solid filled primary/red
+    // when selected. The additive Tools toggle is distinct: outlined
+    // secondary accent with a check, clearly on but not a role selection.
     FilterChip(
         selected = selected,
         onClick = onClick,
         label = { Text(label, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal) },
         modifier = modifier,
+        leadingIcon = if (additive && selected) {
+            { Text("✓", fontWeight = FontWeight.Bold, color = scheme.secondary) }
+        } else null,
         colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = scheme.primary,
-            selectedLabelColor = scheme.onPrimary,
+            selectedContainerColor = if (additive) scheme.secondaryContainer else scheme.primary,
+            selectedLabelColor = if (additive) scheme.onSecondaryContainer else scheme.onPrimary,
             containerColor = Color.Transparent,
             labelColor = scheme.onSurface,
         ),
@@ -124,7 +133,7 @@ private fun FindChip(label: String, selected: Boolean, onClick: () -> Unit, modi
             enabled = true,
             selected = selected,
             borderColor = scheme.outline,
-            selectedBorderColor = scheme.primary,
+            selectedBorderColor = if (additive) scheme.secondary else scheme.primary,
         ),
     )
 }
@@ -214,7 +223,7 @@ internal fun FindInChatBar(
                     FindChip("Assistant", roleFilter == FindRoleFilter.ASSISTANT, { onRoleFilter(FindRoleFilter.ASSISTANT) },
                         Modifier.padding(start = 6.dp))
                     FindChip("Tools", includeTools, { onIncludeTools(!includeTools) },
-                        Modifier.padding(start = 6.dp, end = 6.dp))
+                        Modifier.padding(start = 6.dp, end = 6.dp), additive = true)
                 }
                 if (total > 0) TextButton(onClick = { onResultsOpen(!resultsOpen) }) {
                     Text(

@@ -1,5 +1,8 @@
 # Changelog
 
+## 4.1-128 (versionCode 168)
+- Find in chat and global Messages dump stripping now works at segment/clause level: inline and bullet Saved VERIFIED / Memory ID / Folder / Keywords / Text dumps and .harness inventory clauses (screenshots, gallery_frames, attachments) are excluded from default search and snippets, surrounding prose retained; Tools still searches full raw text.
+
 ## 4.1-127 (versionCode 167)
 - Find in chat and global Messages search now strip quoted Search result/tool-output/memory dumps (Memory ID, Folder, Keywords) and attachment paths out of final assistant bodies before matching, so default search and snippets use visible prose only; the Tools chip still searches the full raw text.
 - Find filter chips scroll horizontally within the leftover width and the Results/Hide results toggle stays fixed and fully visible on one line instead of truncating at the right edge on narrow screens.

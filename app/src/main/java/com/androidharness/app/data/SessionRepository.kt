@@ -49,29 +49,47 @@ internal object FindInChatSearch {
     }
 
     // Final assistant bodies often quote the tool/memory output they are
-    // summarising (Search result cards, Memory ID/Folder/Keywords dumps,
-    // .harness/attachments paths, stdout JSON). That quoted dump is not
-    // prose: default search strips it so a query that only occurs inside
-    // the quote does not surface the message, and snippets centre on the
-    // prose match. Tools opt-in searches the full raw text instead.
+    // summarising. On device the dump is usually NOT one labelled line:
+    // it is a bullet field list (Saved VERIFIED: / - Memory ID: / - Folder:
+    // / - Keywords: / - Text: "...") or one inline paragraph
+    // ("...save. Saved VERIFIED: - Folder: ... - Keywords: samsung gallery
+    // ... - Text: \"User reported Samsung Gallery...\""), plus inventory
+    // clauses ("`.harness/screenshots` 157.02 MiB; `.harness/gallery_frames`
+    // 10.07 MiB"). v127 only dropped whole lines matching a few patterns,
+    // so Folder/Keywords/Text field lines and .harness clauses survived.
+    // Segment stripping: from a dump marker to the end of its paragraph
+    // is excluded, any clause containing a dump path/UUID/stdout marker is
+    // excluded, surrounding prose is retained. Tools searches raw text.
     private val dumpBlockStart = Regex(
         "(?i)^\\s*(search result|tool result|tool output|harness context)\\b.*")
-    private val dumpLine = Regex(
-        "(?i)(" +
-            "memory id\\s*[:`]|" +
-            "\\[folder\\s*:|\\[keywords\\s*:|" +
-            "-\\s*folder\\s*:.*keywords\\s*:|" +
-            "^\\s*[-*•]?\\s*id\\s*:\\s*`?[0-9a-f]{8}-[0-9a-f-]{20,}|" +
-            "^\\s*keywords\\s*:|" +
-            "\\.harness/attachments/|" +
-            "^\\s*package:[a-z][\\w.]*\\s*$|" +
-            "^\\s*(stdout|stderr|exit[_ ]?code)\\s*[:=]|" +
-            "<harness-context>|^\\s*\\[harness context" +
-            ")")
-    private val jsonWall = Regex("^\\s*\\{.*\"(stdout|stderr|exitCode|exit_code)\"")
-    private val attachmentPath = Regex("\\S*(?:\\.harness/)?attachments/\\S+")
-    private val uuidToken = Regex("`?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`?")
+    // Markers that start a dump segment wherever they occur in a line.
+    // Narrow on purpose: bare "folder:" / "keywords:" in legitimate prose
+    // ("folder: /sdcard/Download", "keywords: battery lag") must survive.
+    // A dump starts at Saved VERIFIED / Memory ID / bracketed fields, or
+    // at a Folder+Keywords (or Keywords+Text) cluster on one line.
+    private val dumpMarker = Regex(
+        "(?i)(saved verified\\s*:|memory id\\b|\\[folder\\s*:|\\[keywords\\s*:|" +
+            "<harness-context>|\\[harness context)")
+    private val dumpCluster = Regex(
+        "(?i)(?:^|[\\s\\-•*])(folder\\s*:.*keywords\\s*:|keywords\\s*:.*\\btext\\s*:)")
+    // Field/continuation lines inside a dump paragraph.
+    private val dumpFieldLine = Regex(
+        "(?i)^\\s*[-*•]?\\s*(memory id|folder|keywords|text|id)\\s*[:`]")
+    // A clause carrying any of these is dump, not prose.
+    private val dumpClause = Regex(
+        "(?i)(\\.harness/|attachments/|" +
+            "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|" +
+            "\\b(stdout|stderr|exit[_ ]?code)\\b\\s*[:=]|\"(stdout|stderr|exitCode|exit_code)\"|" +
+            "^\\s*package:[a-z][\\w.]*\\s*$|\\bpm list packages\\b|" +
+            "\\[folder\\s*:|\\[keywords\\s*:|memory id\\b)")
     private val dumpFenceLabels = setOf("tool", "output", "log", "json", "shell", "bash", "sh", "console", "text", "stdout")
+
+    /** Drop dump clauses (split on ';', ',' and ' - ') from a prose line. */
+    private fun stripDumpClauses(line: String): String =
+        line.split(Regex("[;,]|\\s+-\\s+"))
+            .filter { it.isNotBlank() && !dumpClause.containsMatchIn(it) }
+            .joinToString(", ")
+            .replace(Regex("[ \\t]{2,}"), " ").trim()
 
     fun stripEmbeddedDumps(text: String): String {
         val out = ArrayList<String>()
@@ -84,7 +102,7 @@ internal object FindInChatSearch {
                 if (trimmed.startsWith("```")) {
                     val body = fenceBuffer.joinToString("\n")
                     val isDump = fenceLabel in dumpFenceLabels ||
-                        dumpLine.containsMatchIn(body) || jsonWall.containsMatchIn(body)
+                        dumpMarker.containsMatchIn(body) || dumpClause.containsMatchIn(body)
                     if (!isDump) {
                         out += "```" + fenceLabel.orEmpty()
                         out += fenceBuffer
@@ -100,24 +118,39 @@ internal object FindInChatSearch {
                 fenceBuffer = ArrayList()
                 continue
             }
+            if (trimmed.isEmpty()) { skippingBlock = false; out += ""; continue }
+            if (dumpBlockStart.containsMatchIn(line)) { skippingBlock = true; continue }
+            // Inside a dump paragraph: field lines, table rows, path and
+            // continuation lines stay out; a plain prose line ends the dump.
             if (skippingBlock) {
-                if (trimmed.isEmpty()) skippingBlock = false
+                val continuation = dumpFieldLine.containsMatchIn(line) ||
+                    dumpMarker.containsMatchIn(line) || dumpClause.containsMatchIn(line) ||
+                    trimmed.startsWith("|") || trimmed.startsWith("- ") ||
+                    trimmed.startsWith("•") || trimmed.startsWith("...")
+                if (continuation) continue
+                skippingBlock = false
+            }
+            // Inline dump: keep prose before the earliest marker, drop the
+            // marker through the end of the paragraph (this line plus any
+            // field/continuation lines that follow).
+            val marker = listOfNotNull(dumpMarker.find(line), dumpCluster.find(line))
+                .minByOrNull { it.range.first }
+            if (marker != null) {
+                val prefix = stripDumpClauses(line.substring(0, marker.range.first))
+                    .trimEnd(' ', '-', '•', '*', ':')
+                if (prefix.isNotBlank()) out += prefix
+                skippingBlock = true
                 continue
             }
-            if (dumpBlockStart.containsMatchIn(line)) { skippingBlock = true; continue }
-            if (dumpLine.containsMatchIn(line) || jsonWall.containsMatchIn(line)) continue
-            val cleaned = attachmentPath.replace(uuidToken.replace(line, " "), " ")
-                .replace(Regex("[ \\t]{2,}"), " ").trimEnd()
-            // A line that was only a path/ID/table scaffolding leaves no prose.
-            if (cleaned.isNotBlank() && cleaned.replace(Regex("[|\\s`-]"), "").isNotEmpty()) out += cleaned
-            else if (trimmed.isEmpty()) out += ""
+            val cleaned = stripDumpClauses(line)
+            if (cleaned.isNotBlank() && cleaned.replace(Regex("[|\\s`\\-]"), "").isNotEmpty()) out += cleaned
         }
-        // Unterminated fence: keep it only if it does not look like a dump.
         fenceBuffer?.let { buffer ->
             val body = buffer.joinToString("\n")
-            if (fenceLabel !in dumpFenceLabels && !dumpLine.containsMatchIn(body)) out += buffer
+            if (fenceLabel !in dumpFenceLabels && !dumpMarker.containsMatchIn(body) &&
+                !dumpClause.containsMatchIn(body)) out += buffer
         }
-        return out.joinToString("\n").replace(Regex("\\n{3,}"), "\n\n").trim()
+        return out.joinToString("\n").replace(Regex("\n{3,}"), "\n\n").trim()
     }
 
     /** Default-scope text: user body as-is, assistant prose without quoted dumps. */
@@ -139,7 +172,7 @@ internal object FindInChatSearch {
             else -> false
         }
     }
-    fun matches(row: MessageEntity, query: String, includeToolsAndThoughts: Boolean, roleFilter: FindRoleFilter): Boolean {
+    fun matches(row: MessageEntity, query: String, includeToolsAndThoughts: Boolean, roleFilter: FindRoleFilter, wordMatch: Boolean = true): Boolean {
         if (!includeToolsAndThoughts && !isVisibleMessage(row)) return false
         // Tools scope adds TOOL/SYSTEM/intermediate rows only under All;
         // You stays user-only and Assistant may add assistant thoughts/activity.
@@ -150,10 +183,21 @@ internal object FindInChatSearch {
         if (roleFilter == FindRoleFilter.ASSISTANT && row.role != Role.ASSISTANT.name) return false
         val hay = searchableText(row, includeToolsAndThoughts).lowercase()
         val tokens = query.lowercase().split(Regex("[^\\p{L}\\p{N}_]+")).filter { it.isNotBlank() }
-        return if (tokens.isEmpty()) hay.contains(query.lowercase()) else tokens.all { hay.contains(it) }
+        if (tokens.isEmpty() || !wordMatch) return hay.contains(query.lowercase())
+        // Match-words semantics: underscore is a word character, so
+        // "gallery" must not match the word "gallery_frames" (the
+        // .harness/gallery_frames inventory path). A token matches a
+        // whole word, or a word prefix whose next character is not '_'
+        // (typing "galler" still finds "gallery").
+        val words = hay.split(Regex("[^\\p{L}\\p{N}_]+")).filter { it.isNotBlank() }
+        return tokens.all { token ->
+            words.any { word ->
+                word == token || (word.startsWith(token) && word.getOrNull(token.length) != '_')
+            }
+        }
     }
     fun filter(rows: List<MessageEntity>, query: String, includeToolsAndThoughts: Boolean, roleFilter: FindRoleFilter, limit: Int, exactPhrase: Boolean = false): List<MessageEntity> =
-        rows.filter { matches(it, query, includeToolsAndThoughts, roleFilter) &&
+        rows.filter { matches(it, query, includeToolsAndThoughts, roleFilter, wordMatch = !exactPhrase) &&
             (!exactPhrase || searchableText(it, includeToolsAndThoughts).contains(query, ignoreCase = true)) }
             .sortedWith(compareByDescending<MessageEntity> { it.createdAt }.thenByDescending { it.id })
             .take(limit)
