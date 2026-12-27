@@ -444,6 +444,7 @@ class AgentEngine(
         val firstChatAnswer = history.count { it.role == Role.USER } <= 1
         var roundsWithoutTodoUpdate = 0
         var todoClosureNudges = 0
+        var l1VerifyOnStopUsed = false
         // A substantive report already shown this turn. A later status-only
         // extra after it is discarded, never nudged into a repeated report.
         var priorSubstantiveReport = false
@@ -1183,6 +1184,25 @@ class AgentEngine(
                     pendingNudgeTail = "\n\nStop hook feedback:\n$reason"
                     true
                 } -> continue
+                // Bounded L1 verify-on-stop: one automatic continuation per
+                // user turn when finishing right after an unverified failed
+                // shell/edit or thermal/clock clamp. Ephemeral tail only;
+                // the Recheck needed card is the fallback after this cap.
+                calls.isEmpty() && !conversation.isChat && run {
+                    if (runContext.stopRequested.get() != null ||
+                        loopStage == LoopGuardStage.ANSWER_ONLY ||
+                        loopStage == LoopGuardStage.STOP) false
+                    else {
+                        val tail = HarnessTailCommitter.verifyOnStopTail(
+                            working,
+                            com.androidharness.app.tools.SearchControls.maxIntelligenceNudge,
+                            l1VerifyOnStopUsed,
+                        ) ?: return@run false
+                        l1VerifyOnStopUsed = true
+                        pendingNudgeTail = tail
+                        true
+                    }
+                } -> continue
                 // End-of-turn send-back: at most one tail nudge, only for a
                 // status-only final with no prior report or an empty ending
                 // with open items. A substantive final is never sent back
@@ -1513,7 +1533,8 @@ class AgentEngine(
             hooksActive, hook, earlyNotices, conversation, sessionId,
             memoryQuery, memoryChars, countMemoryUse, working,
             worldBookTail, startNotes, runContext, iterations,
-            suppliedMemoriesIn, emit,
+            suppliedMemoriesIn,
+            estimateContext(working, round.systemPrompt, round.tools).total, emit,
         )
 
     private data class CompactionStep(

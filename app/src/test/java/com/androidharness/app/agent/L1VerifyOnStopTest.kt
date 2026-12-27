@@ -1,0 +1,105 @@
+package com.androidharness.app.agent
+
+import com.androidharness.app.config.ConfigRunContext
+import com.androidharness.app.config.HarnessConfig
+import com.androidharness.app.config.HookResult
+import com.androidharness.app.core.ChatMessage
+import com.androidharness.app.core.Role
+import com.androidharness.app.core.ToolCallData
+import com.androidharness.app.data.ConversationConfig
+import com.androidharness.app.skills.SkillStore
+import com.androidharness.app.tools.SearchControls
+import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class L1VerifyOnStopTest {
+    private fun tool(id: String, name: String, text: String, error: Boolean = false, args: String = "{}") =
+        listOf(
+            ChatMessage(role = Role.ASSISTANT, toolCalls = listOf(ToolCallData(id, name, args))),
+            ChatMessage(role = Role.TOOL, text = text, toolCallId = id, toolName = name, isError = error),
+        )
+
+    private fun turn(vararg parts: List<ChatMessage>) =
+        listOf(ChatMessage(role = Role.USER, text = "do it")) + parts.flatMap { it }
+
+    @Test fun verifyOnStopTriggersOnceAfterUnverifiedErrorEditAndClamp() {
+        val cases = listOf(
+            turn(tool("1", "shell", "exit code: 1\nsyntax error", error = true)),
+            turn(tool("1", "edit_file", "updated file Foo.kt")),
+            turn(tool("1", "shell", "thermal_pwrlevel=14 max_clock_mhz=160")),
+        )
+        for (messages in cases) {
+            val tail = HarnessTailCommitter.verifyOnStopTail(messages, enabled = true, alreadyUsed = false)
+            assertNotNull(tail)
+            assertTrue(tail!!.contains("exactly one bounded verification check"))
+            // Hard cap: second finish attempt in same user turn never re-triggers.
+            assertNull(HarnessTailCommitter.verifyOnStopTail(messages, enabled = true, alreadyUsed = true))
+        }
+    }
+
+    @Test fun verifyOnStopSilentWhenVerifiedOrDisabled() {
+        val verifiedEdit = turn(
+            tool("1", "edit_file", "updated file Foo.kt"),
+            tool("2", "read_file", "file contents"),
+        )
+        assertNull(HarnessTailCommitter.verifyOnStopTail(verifiedEdit, enabled = true, alreadyUsed = false))
+        val verifiedShell = turn(
+            tool("1", "shell", "exit code: 1", error = true),
+            tool("2", "shell", "exit code: 0\ntests passed", args = "{\"command\":\"./gradlew test\"}"),
+        )
+        assertNull(HarnessTailCommitter.verifyOnStopTail(verifiedShell, enabled = true, alreadyUsed = false))
+        val unverified = turn(tool("1", "shell", "exit code: 1", error = true))
+        assertNull(HarnessTailCommitter.verifyOnStopTail(unverified, enabled = false, alreadyUsed = false))
+    }
+
+    @Test fun largeContextHintThresholdAndGate() {
+        assertNull(HarnessTailCommitter.largeContextHygieneHint(250_000, enabled = true))
+        assertNull(HarnessTailCommitter.largeContextHygieneHint(250_001, enabled = false))
+        val hint = HarnessTailCommitter.largeContextHygieneHint(250_001, enabled = true)
+        assertNotNull(hint)
+        assertTrue(hint!!.contains("todo_write"))
+        assertTrue(hint.contains("sleep polling"))
+        assertTrue(hint.contains("180s"))
+    }
+
+    @Test fun largeContextHintIsEphemeralTailOnly() = runBlocking {
+        val dir = Files.createTempDirectory("l1-tail-test").toFile()
+        val runContext = ConfigRunContext(HarnessConfig(), SkillStore(emptyMap(), dir, { null }, { emptySet() }))
+        val working = mutableListOf(ChatMessage(role = Role.USER, text = "hi"))
+        val previous = SearchControls.maxIntelligenceNudge
+        try {
+            SearchControls.maxIntelligenceNudge = true
+            val tail = HarnessTailCommitter.commitHarnessContext(
+                host = HarnessTailCommitter.Host(null), roundTailText = "", stableSections = emptyList(),
+                loopStage = LoopGuardStage.NONE, loopNote = "", pendingTailNotes = "", pendingNudgeTail = "",
+                agentContextEnabled = false, hooksActive = false, hook = { _, _ -> HookResult() },
+                earlyNotices = mutableListOf(), conversation = ConversationConfig(), sessionId = "s",
+                memoryQuery = "", memoryChars = { 0 }, countMemoryUse = { false }, working = working,
+                worldBookTail = "", startNotes = "", runContext = runContext, iterations = 1,
+                suppliedMemoriesIn = emptyList(), contextTokens = 300_000,
+            ) {}
+            assertTrue(tail.message!!.ephemeral)
+            assertTrue(tail.message!!.text.contains("Large-context hygiene"))
+            assertEquals(1, working.size)
+            assertFalse(working.single().text.contains("Large-context hygiene"))
+            val below = HarnessTailCommitter.commitHarnessContext(
+                host = HarnessTailCommitter.Host(null), roundTailText = "", stableSections = emptyList(),
+                loopStage = LoopGuardStage.NONE, loopNote = "", pendingTailNotes = "", pendingNudgeTail = "",
+                agentContextEnabled = false, hooksActive = false, hook = { _, _ -> HookResult() },
+                earlyNotices = mutableListOf(), conversation = ConversationConfig(), sessionId = "s",
+                memoryQuery = "", memoryChars = { 0 }, countMemoryUse = { false }, working = working,
+                worldBookTail = "", startNotes = "", runContext = runContext, iterations = 1,
+                suppliedMemoriesIn = emptyList(), contextTokens = 250_000,
+            ) {}
+            assertFalse(below.message!!.text.contains("Large-context hygiene"))
+        } finally {
+            SearchControls.maxIntelligenceNudge = previous
+        }
+    }
+}

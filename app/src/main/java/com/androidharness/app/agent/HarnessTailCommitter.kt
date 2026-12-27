@@ -62,6 +62,58 @@ internal object HarnessTailCommitter {
         return notes.takeIf { it.isNotEmpty() }?.joinToString(" ")
     }
 
+    internal const val LARGE_CONTEXT_HYGIENE_THRESHOLD_TOKENS = 250_000
+
+    /** Ephemeral-tail-only hygiene hint for very large contexts. */
+    internal fun largeContextHygieneHint(contextTokens: Int, enabled: Boolean): String? =
+        if (enabled && contextTokens > LARGE_CONTEXT_HYGIENE_THRESHOLD_TOKENS)
+            "Large-context hygiene: keep todo_write plans brief and prefer one bounded check over sleep polling loops (which can trip the 180s hang guard)."
+        else null
+
+    /**
+     * Bounded verify-on-stop decision. Returns the ephemeral tail for the
+     * single automatic continuation allowed per user turn, or null when
+     * disabled, already used, no trigger, or a later verification check
+     * already ran. The Recheck needed card remains the fallback.
+     */
+    internal fun verifyOnStopTail(
+        messages: List<ChatMessage>,
+        enabled: Boolean,
+        alreadyUsed: Boolean,
+    ): String? {
+        if (!enabled || alreadyUsed) return null
+        val turnStart = messages.indexOfLast { it.role == Role.USER && !it.ephemeral }
+        val turn = if (turnStart >= 0) messages.drop(turnStart + 1) else messages
+        val callsById = turn.flatMap { it.toolCalls }.associateBy { it.id }
+        val editTools = setOf("write_file", "edit_file", "multi_edit", "apply_patch", "move_file", "delete_file", "file_restore", "create_dir")
+        fun toolName(message: ChatMessage): String =
+            message.toolName ?: message.toolCallId?.let { callsById[it]?.name }.orEmpty()
+        fun isTrigger(message: ChatMessage): Boolean {
+            if (message.role != Role.TOOL) return false
+            val name = toolName(message)
+            return (message.isError && (name == "shell" || name == "device_owner_shell" || name in editTools)) ||
+                l1VerificationNudge(message.text) != null
+        }
+        fun isVerification(message: ChatMessage): Boolean {
+            if (message.role != Role.TOOL || message.isError) return false
+            val name = toolName(message)
+            if (name in setOf("read_file", "grep", "search_files", "list_files")) return true
+            if (name != "shell" && name != "device_owner_shell") return false
+            val command = message.toolCallId?.let { callsById[it]?.argumentsJson }.orEmpty().lowercase()
+            val text = message.text.lowercase()
+            val exitZero = "exit code: 0" in text
+            val checkLike = listOf("test", "check", "verify", "lint", "assemble", "build", "gh run view", "gh release view", "thermal_pwrlevel", "max_clock_mhz", "cat ", "sha256sum", "git status", "git diff").any { it in command } ||
+                listOf("verified", "passed", "read-back", "read back").any { it in text }
+            return exitZero && checkLike
+        }
+        val triggerIndex = turn.indexOfLast(::isTrigger)
+        if (triggerIndex < 0) return null
+        if (turn.drop(triggerIndex + 1).any(::isVerification)) return null
+        val l1 = l1VerificationNudge(turn[triggerIndex].text)
+            ?: "Last tool output needs verification before concluding."
+        return "\n\nVerify-on-stop: $l1 Run exactly one bounded verification check now, then finish with its result. Do not loop; if it fails or budget ends, report that plainly."
+    }
+
     /**
      * Commits stable harness-context sections into [working] once per
      * version and builds this round's ephemeral tail. Extracted from
@@ -90,6 +142,7 @@ internal object HarnessTailCommitter {
         runContext: com.androidharness.app.config.ConfigRunContext,
         iterations: Int,
         suppliedMemoriesIn: List<com.androidharness.app.core.SuppliedMemory>,
+        contextTokens: Int = 0,
         emit: suspend (AgentEvent) -> Unit,
     ): HarnessTail {
         var supplied = suppliedMemoriesIn
@@ -124,7 +177,8 @@ internal object HarnessTailCommitter {
             if (com.androidharness.app.tools.SearchControls.maxIntelligenceNudge) {
                 val nudge = "Reasoning & debug preference: Drill down to root causes (sysfs clamps like thermal_pwrlevel/max_freq, active override apps/tiles/scripts), read full per-app overrides before concluding, run a short controlled before/after test, and avoid ask_user on read-only diagnostic steps."
                 val l1 = l1VerificationNudge(working.asReversed().firstOrNull { it.role == Role.TOOL }?.text.orEmpty())
-                val combined = if (l1 != null) "$nudge\n$l1" else nudge
+                val hygiene = largeContextHygieneHint(contextTokens, enabled = true)
+                val combined = listOfNotNull(nudge, l1, hygiene).joinToString("\n")
                 if (base.isBlank()) combined else "$base\n$combined"
             } else base
         }
