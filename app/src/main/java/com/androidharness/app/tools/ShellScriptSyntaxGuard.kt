@@ -73,11 +73,12 @@ internal object ShellScriptSyntaxGuard {
             val text = command.substring(segment.start, segment.end)
             val tokens = tokenize(text, segment.start)
             val nextOp = segments.getOrNull(index + 1)?.prevOp
+                ?: if (index == segments.lastIndex && command.trimEnd().endsWith("&")) "&" else null
             val guard = analyze(segment, tokens, nextOp, command, cwd, prevTokens, heredocs)
             if (guard != null) insertions += guard
             flockWarning(segment, tokens, nextOp)?.let { insertions += it }
             bootDirBackupWarning(segment, tokens)?.let { insertions += it }
-            selfMatchWarning(segment, tokens)?.let { insertions += it }
+            selfMatchWarning(segment, tokens, command)?.let { insertions += it }
             if (tokens.isNotEmpty()) prevTokens = tokens
         }
         if (insertions.isEmpty()) return command
@@ -289,7 +290,7 @@ internal object ShellScriptSyntaxGuard {
      * scanning shell's own command line unless the pattern uses the
      * bracket trick ([p]attern) or excludes the scanner PID.
      */
-    private fun selfMatchWarning(segment: Segment, tokens: List<Token>): Pair<Int, String>? {
+    private fun selfMatchWarning(segment: Segment, tokens: List<Token>, command: String): Pair<Int, String>? {
         val words = tokens.filter { !it.redirect }.map { it.value }
         val text = words.joinToString(" ")
         val pgrepFull = Regex("\\bpgrep\\b[^;|&]*\\s-[a-zA-Z]*f").containsMatchIn(text)
@@ -297,7 +298,8 @@ internal object ShellScriptSyntaxGuard {
             Regex("\\b(grep|egrep|fgrep|rg)\\b").containsMatchIn(text)
         if (!pgrepFull && !procCmdline) return null
         val bracketTrick = Regex("\\[[^\\]]\\]").containsMatchIn(text)
-        val pidExclusion = listOf("\$\$", "\$PPID", "grep -v", "exclude").any { it in text } ||
+        // Exclusion may sit in a later pipeline segment (grep -v $$).
+        val pidExclusion = listOf("\$\$", "\$PPID", "grep -v", "exclude").any { it in command } ||
             Regex("\\bpid\\b.*(!=|-ne)").containsMatchIn(text.lowercase())
         if (bracketTrick || pidExclusion) return null
         val note = "[note: self-matching scanner: pgrep -f / /proc cmdline grep can match " +

@@ -35,10 +35,10 @@ class ShellScriptSyntaxGuardTest {
     @Test
     fun `interpreter flags and args stay, check uses same interpreter`() {
         val out = prepare("bash -x deploy.sh prod")
-        assertTrue(out.contains("{ bash -n deploy.sh ||"))
+        assertTrue(out.contains("}; bash -n deploy.sh ||"))
         assertTrue(out.endsWith("} && bash -x deploy.sh prod"))
         val sys = prepare("/system/bin/sh /data/adb/x.sh")
-        assertTrue(sys.contains("{ /system/bin/sh -n /data/adb/x.sh ||"))
+        assertTrue(sys.contains("}; /system/bin/sh -n /data/adb/x.sh ||"))
     }
 
     @Test
@@ -52,8 +52,8 @@ class ShellScriptSyntaxGuardTest {
     @Test
     fun `every execution segment is guarded`() {
         val out = prepare("sh a.sh; bash b.sh")
-        assertTrue(out.contains("{ sh -n a.sh ||"))
-        assertTrue(out.contains("{ bash -n b.sh ||"))
+        assertTrue(out.contains("}; sh -n a.sh ||"))
+        assertTrue(out.contains("}; bash -n b.sh ||"))
     }
 
     @Test
@@ -79,7 +79,7 @@ class ShellScriptSyntaxGuardTest {
         assertEquals("cat list | sh x.sh", prepare("cat list | sh x.sh"))
         assertEquals("! sh x.sh", prepare("! sh x.sh"))
         val first = prepare("sh x.sh | tee log")
-        assertTrue(first.contains("{ sh -n x.sh ||"))
+        assertTrue(first.contains("}; sh -n x.sh ||"))
         assertTrue(first.endsWith("} && sh x.sh | tee log"))
     }
 
@@ -112,10 +112,10 @@ class ShellScriptSyntaxGuardTest {
         assertTrue(prepare("FOO=bar sh x.sh")
             .contains("}; FOO=bar sh -n x.sh ||"))
         val exec = prepare("exec sh x.sh")
-        assertTrue(exec.contains("{ sh -n x.sh ||"))
+        assertTrue(exec.contains("}; sh -n x.sh ||"))
         assertTrue(exec.endsWith("} && exec sh x.sh"))
         val execNamed = prepare("exec -a guard sh x.sh")
-        assertTrue(execNamed.contains("{ sh -n x.sh ||"))
+        assertTrue(execNamed.contains("}; sh -n x.sh ||"))
         assertTrue(execNamed.endsWith("} && exec -a guard sh x.sh"))
     }
 
@@ -129,7 +129,7 @@ class ShellScriptSyntaxGuardTest {
     @Test
     fun `sourcing is guarded with parser matching extension`() {
         assertTrue(prepare(". ./x.sh").contains("bash -n ./x.sh 2>/dev/null || sh -n ./x.sh"))
-        assertTrue(prepare("source ./x.bash").contains("{ bash -n ./x.bash ||"))
+        assertTrue(prepare("source ./x.bash").contains("}; bash -n ./x.bash ||"))
     }
 
     @Test
@@ -137,18 +137,18 @@ class ShellScriptSyntaxGuardTest {
         val dir = Files.createTempDirectory("guard-test").toFile()
         try {
             File(dir, "tool").writeText("#!/bin/bash\necho hi\n")
-            assertTrue(prepare("./tool", dir).contains("{ bash -n ./tool ||"))
+            assertTrue(prepare("./tool", dir).contains("}; bash -n ./tool ||"))
 
             File(dir, "a.sh").writeText("#!/system/bin/sh\necho hi\n")
             val shOut = prepare("./a.sh", dir)
-            assertTrue(shOut.contains("{ sh -n ./a.sh ||"))
+            assertTrue(shOut.contains("}; sh -n ./a.sh ||"))
             assertTrue(!shOut.contains("bash -n"))
 
             File(dir, "b.sh").writeText("#!/usr/bin/env python3\nprint(1)\n")
             assertEquals("./b.sh", prepare("./b.sh", dir))
 
             File(dir, "c.sh").writeText("echo hi\n")
-            assertTrue(prepare("./c.sh", dir).contains("{ sh -n ./c.sh ||"))
+            assertTrue(prepare("./c.sh", dir).contains("}; sh -n ./c.sh ||"))
         } finally {
             dir.deleteRecursively()
         }
@@ -156,8 +156,8 @@ class ShellScriptSyntaxGuardTest {
 
     @Test
     fun `extension decides when shebang unreadable, bare names skipped`() {
-        assertTrue(prepare("./x.bash").contains("{ bash -n ./x.bash ||"))
-        assertTrue(prepare("./x.zsh").contains("{ zsh -n ./x.zsh ||"))
+        assertTrue(prepare("./x.bash").contains("}; bash -n ./x.bash ||"))
+        assertTrue(prepare("./x.zsh").contains("}; zsh -n ./x.zsh ||"))
         assertEquals("x.sh", prepare("x.sh")) // PATH lookup: -n would check cwd
         assertEquals("./x.py", prepare("./x.py"))
         assertEquals("./tool", prepare("./tool")) // extensionless, unreadable
@@ -168,13 +168,13 @@ class ShellScriptSyntaxGuardTest {
         assertTrue(prepare("sh \"my script.sh\"").contains("sh -n \"my script.sh\""))
         assertTrue(prepare("sh \$SCRIPT").contains("sh -n \$SCRIPT"))
         val loop = prepare("for f in a.sh b.sh; do sh \$f; done")
-        assertTrue(loop.contains("do { sh -n \$f ||"))
+        assertTrue(loop.contains("do { [ -f \$f ]"))
     }
 
     @Test
     fun `condition execution keeps keyword before the check`() {
         val out = prepare("if sh x.sh; then echo ok; fi")
-        assertTrue(out.startsWith("if { sh -n x.sh ||"))
+        assertTrue(out.startsWith("if { [ -f x.sh ]"))
         assertTrue(out.contains("} && sh x.sh; then echo ok; fi"))
     }
 
