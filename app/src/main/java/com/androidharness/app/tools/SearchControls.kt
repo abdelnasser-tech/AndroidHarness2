@@ -10,6 +10,22 @@ object SearchControls {
     @Volatile var trioCount: Int = 10
     @Volatile var trioMaxAttempts: Int = 3
     @Volatile var serpApiAiMode: Boolean = false
+    /** When true, SerpApi chooses google_ai_mode vs google per query at runtime (cache-safe). */
+    @Volatile var serpApiAutoMode: Boolean = false
+
+    fun useSerpApiAiMode(query: String, hasFreshness: Boolean = false): Boolean {
+        if (!serpApiAutoMode) return serpApiAiMode
+        if (hasFreshness) return false
+        val q = query.trim().lowercase()
+        val exactMarkers = listOf("\"", "site:", "filetype:", "inurl:", "http://", "https://", "github.com",
+            "changelog", "release notes", "sha256", "checksum", "pricing", "price", "error", "stacktrace", "api docs")
+        if (exactMarkers.any { it in q }) return false
+        val synthesisMarkers = listOf("why ", "how ", "explain", "compare", " vs ", "best ", "recommend",
+            "troubleshoot", "debug", "difference between", "pros and cons", "should i", "worth it")
+        if (synthesisMarkers.any { it in q }) return true
+        return q.split(Regex("\\s+")).size >= 5
+    }
+    
     @Volatile var browserAiModeSettleMs: Int = 7_200
     @Volatile var browserCleanGoogleUa: Boolean = true
     @Volatile var browserJsEnabled: Boolean = true
