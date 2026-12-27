@@ -1,4 +1,6 @@
 # Changelog
+## 4.1-115 (versionCode 155)
+- Add opt-in cache-safe **Debug rigor → Max intelligence** ephemeral-tail nudge (`SearchControls.maxIntelligenceNudge`, `HarnessTailCommitter.kt`, `SettingsRepository.kt`, `WebSearchSettings.kt`) with zero prefix/schema mutations.
 ## 4.1-114 (versionCode 154)
 - Cap `CacheKeepalivePolicy` probe backoff ladder at **45m** (`[20, 25, 30, 45]`) instead of `120m`, preventing long-idle cold misses (e.g. `791k` token `$0.0554` miss after a `91m` gap) while keeping idle ping spend near `$0.0021/hr`.
 ## 4.1-113 (versionCode 153)
