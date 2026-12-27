@@ -344,3 +344,7 @@ and reports. Priority order:
 - v4.1-122 versionCode 162 skip-to-fit backup under 100 MB, retry-loop fix, UI/secret/heredoc fixes. Final run/APK hashes added post-release. Device proof owed: install over 121, manual backup succeeds under 100 MB with skip summary, no queued retry, Restore one line.
 
 - v4.1-122 final: head c38cbf4, Debug 52085847876 success, Release 52087756714 success, APK 52,065,767 bytes SHA-256 be9513b5a92d3241ba1fa4c42aa0d291cd51e322ebf67f22ec3e7abf46b36994, signer ade62a2a...aa25. Device proof owed.
+
+## 2026-12-27 v4.1-129/130
+- v4.1-129 d31ee1b7 (versionCode 169) superseded orphaned 6a6fc2e on main; Debug 52169795696 cancelled by concurrency, Debug 52170090165 FAILED compile: proc-glob path in block comment opened nested Kotlin comment, unclosed comment at ShellScriptSyntaxGuard.kt:1024. v129 never released, fixed in v130. ShellScriptSyntaxGuard 5 advisory checks, claimAuditNotes 5 ephemeral heuristics capped at 1 continuation, zero frozen-prefix edits.
+- Two bugs confirmed in d31ee1b7 diff, fixed in v4.1-130 (versionCode 170): loadedSkillsLine listed enabled skills on iteration 1 only, now tracks actual skill_view loads from session history every iteration; stderrFooter==null in shellOk false-failed exit-0 expected No such file checks, now only Traceback/CANNOT LINK flip exit 0, footer kept.

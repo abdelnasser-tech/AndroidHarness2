@@ -69,6 +69,25 @@ internal object HarnessTailCommitter {
                 if (it.size > 24) " (+${it.size - 24} more)" else ""
         }
 
+    /**
+     * Skills actually loaded via skill_view in this session history,
+     * in first-load order. A call whose tool result errored did not
+     * load anything and is excluded; a call with no result yet (the
+     * current round) counts, since its content is about to land.
+     * Enabled-but-never-loaded skills are never listed: naming all of
+     * them taught nothing and did not stop repeat skill_view dedups.
+     */
+    internal fun loadedSkillNames(working: List<ChatMessage>): List<String> {
+        val failedIds = working.filter { it.role == Role.TOOL && it.isError }
+            .mapNotNull { it.toolCallId }.toSet()
+        val nameArg = Regex(""""name"\s*:\s*"([^"]+)"""")
+        return working.flatMap { it.toolCalls }
+            .filter { it.name == "skill_view" && it.id !in failedIds }
+            .mapNotNull { nameArg.find(it.argumentsJson)?.groupValues?.get(1)?.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+
     internal const val LARGE_CONTEXT_HYGIENE_THRESHOLD_TOKENS = 250_000
 
     /** Ephemeral-tail-only hygiene hint for very large contexts. */
@@ -246,16 +265,19 @@ internal object HarnessTailCommitter {
                 if (base.isBlank()) combined else "$base\n$combined"
             } else base
         }
-        val withSkills = if (iterations == 1) {
+        // Every iteration, not just the first: the line names skills
+        // actually loaded via skill_view in this session so later
+        // rounds and turns do not reload them. Ephemeral tail only.
+        val withSkills = run {
             val line = runCatching {
-                loadedSkillsLine(runContext.skills.enabled().map { it.name })
+                loadedSkillsLine(loadedSkillNames(working))
             }.getOrNull()
             when {
                 line == null -> effectiveTailText
                 effectiveTailText.isBlank() -> line
                 else -> "$effectiveTailText\n$line"
             }
-        } else effectiveTailText
+        }
         var volatileTailMessage: ChatMessage? = withSkills.takeIf { it.isNotBlank() }
             ?.let { ChatMessage(role = Role.USER,
                 text = "<harness-context>\n${it.trimStart()}\n</harness-context>", ephemeral = true) }

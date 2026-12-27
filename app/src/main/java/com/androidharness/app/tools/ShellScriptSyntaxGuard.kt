@@ -285,7 +285,7 @@ internal object ShellScriptSyntaxGuard {
     }
 
     /**
-     * Advisory: `pgrep -f pattern` and `/proc/*/cmdline` greps match the
+     * Advisory: `pgrep -f pattern` and proc cmdline greps match the
      * scanning shell's own command line unless the pattern uses the
      * bracket trick ([p]attern) or excludes the scanner PID.
      */
@@ -297,7 +297,7 @@ internal object ShellScriptSyntaxGuard {
             Regex("\\b(grep|egrep|fgrep|rg)\\b").containsMatchIn(text)
         if (!pgrepFull && !procCmdline) return null
         val bracketTrick = Regex("\\[[^\\]]\\]").containsMatchIn(text)
-        val pidExclusion = listOf("$$", "$PPID", "grep -v", "exclude").any { it in text } ||
+        val pidExclusion = listOf("\$\$", "\$PPID", "grep -v", "exclude").any { it in text } ||
             Regex("\\bpid\\b.*(!=|-ne)").containsMatchIn(text.lowercase())
         if (bracketTrick || pidExclusion) return null
         val note = "[note: self-matching scanner: pgrep -f / /proc cmdline grep can match " +

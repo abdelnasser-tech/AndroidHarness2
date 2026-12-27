@@ -133,6 +133,25 @@ class L1VerifyOnStopTest {
         assertNull(HarnessTailCommitter.verifyOnStopTail(messages, enabled = true, alreadyUsed = true))
     }
 
+    @Test fun loadedSkillNamesTracksActualSkillViewLoadsAcrossTurns() {
+        // Turn 1 loads study-guard; turn 2 repeats it and loads git;
+        // a failed load and an enabled-but-never-loaded skill stay out.
+        val history = turn(
+            tool("1", "skill_view", "# study-guard", args = "{\"name\":\"study-guard\"}"),
+        ) + listOf(ChatMessage(role = Role.USER, text = "again")) +
+            tool("2", "skill_view", "# study-guard", args = "{\"name\": \"study-guard\"}") +
+            tool("3", "skill_view", "not found", error = true, args = "{\"name\":\"missing-skill\"}") +
+            tool("4", "skill_view", "# git", args = "{\"name\":\"git\",\"file_path\":\"references/x.md\"}") +
+            tool("5", "shell", "exit code: 0")
+        assertEquals(listOf("study-guard", "git"),
+            HarnessTailCommitter.loadedSkillNames(history))
+        assertEquals("Loaded skills: study-guard, git",
+            HarnessTailCommitter.loadedSkillsLine(
+                HarnessTailCommitter.loadedSkillNames(history)))
+        assertEquals(emptyList<String>(),
+            HarnessTailCommitter.loadedSkillNames(turn(tool("1", "shell", "ok"))))
+    }
+
     @Test fun loadedSkillsLineNamesOnlyCapped() {
         assertNull(HarnessTailCommitter.loadedSkillsLine(emptyList()))
         assertEquals("Loaded skills: a, b", HarnessTailCommitter.loadedSkillsLine(listOf("a", "b", "a")))

@@ -371,4 +371,23 @@ class ShellScriptSyntaxGuardTest {
         assertNull(stderrErrorFooter(1, "Traceback"))
         assertNull(stderrErrorFooter(0, ""))
     }
+
+    @Test
+    fun `shellOk keeps exit zero expected missing file but fails hard crashes`() {
+        fun ok(exit: Int, stderr: String) = shellResultOk(
+            timedOut = false, exitCode = exit, sigpipeTruncated = false,
+            noMatch = false, hasSymlinkError = false,
+            maskedChainFailure = false, stderr = stderr)
+        // Intentional confirmation check: retired file is gone.
+        assertTrue(ok(0, "ls: /x/retired.sh: No such file or directory"))
+        assertTrue(stderrErrorFooter(0, "No such file or directory") != null)
+        assertTrue(ok(0, "Permission denied"))
+        assertTrue(ok(0, ""))
+        // Hard crashes still flip exit 0 to failure.
+        assertFalse(ok(0, "Traceback (most recent call last)"))
+        assertFalse(ok(0, "CANNOT LINK EXECUTABLE"))
+        // Nonzero exit unchanged.
+        assertFalse(ok(1, "No such file or directory"))
+        assertFalse(ok(2, ""))
+    }
 }

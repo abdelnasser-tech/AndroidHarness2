@@ -182,8 +182,11 @@ class ShellTool(
             val stderrFooter = stderrErrorFooter(res.exitCode, err)
             if (stderrFooter != null) sb.append(stderrFooter).append('\n')
             if (out.isEmpty() && err.isEmpty()) sb.append("(no output)")
-            val shellOk = !res.timedOut && (res.exitCode == 0 || sigpipeTruncated || noMatch) &&
-                !hasSymlinkError && !maskedChainFailure && stderrFooter == null
+            val shellOk = shellResultOk(
+                timedOut = res.timedOut, exitCode = res.exitCode,
+                sigpipeTruncated = sigpipeTruncated, noMatch = noMatch,
+                hasSymlinkError = hasSymlinkError,
+                maskedChainFailure = maskedChainFailure, stderr = err)
             ToolResult(
                 ok = shellOk,
                 output = sb.toString().trimEnd(),
@@ -329,10 +332,34 @@ internal fun resolveShellWorkingDirectory(raw: String?, root: File, sandboxOff: 
  * (Traceback, No such file, Permission denied, CANNOT LINK): exit 0 is
  * only the final stage's and must not read as clean success.
  */
+/**
+ * Whether a shell result counts as success. Exit 0 stays success even
+ * when stderr carries an expected "No such file" or "Permission
+ * denied" from an intentional confirmation check (proving a retired
+ * file is gone); the footer still warns. Only hard crashes on stderr
+ * (Traceback, CANNOT LINK) flip exit 0 to failure, alongside the
+ * existing timeout, sigpipe, no-match, symlink, and masked-chain
+ * rules. Nonzero exit is unchanged failure unless sigpipe/no-match.
+ */
+internal fun shellResultOk(
+    timedOut: Boolean,
+    exitCode: Int,
+    sigpipeTruncated: Boolean,
+    noMatch: Boolean,
+    hasSymlinkError: Boolean,
+    maskedChainFailure: Boolean,
+    stderr: String,
+): Boolean {
+    val hardCrash = exitCode == 0 &&
+        listOf("Traceback", "CANNOT LINK").any { it in stderr }
+    return !timedOut && (exitCode == 0 || sigpipeTruncated || noMatch) &&
+        !hasSymlinkError && !maskedChainFailure && !hardCrash
+}
+
 internal fun stderrErrorFooter(exitCode: Int, stderr: String): String? {
     if (exitCode != 0 || stderr.isBlank()) return null
     val markers = listOf("Traceback", "No such file", "Permission denied", "CANNOT LINK")
     val hit = markers.firstOrNull { it in stderr } ?: return null
     return "[stderr warning: exit code 0 but stderr contains '$hit'; " +
-        "treat as failed/masked, not clean success, and verify live state.]"
+        "verify live state before treating this as clean success.]"
 }
