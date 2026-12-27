@@ -119,7 +119,7 @@ class ShellTlsSandboxTest {
             )
             assertNull(
                 ShellPolicy.denyReason(
-                    "tar -xf t.tar.gz -C /data/user/0/com.androidharness.debug/files/.harness-scratch/jdk",
+                    "tar -xf t.tar.gz -C ${ShellPolicy.SCRATCH_APPDATA_USER}/jdk",
                     root,
                     root,
                 ),
