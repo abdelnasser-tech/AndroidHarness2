@@ -33,9 +33,9 @@ class ProofSuiteTest {
         assertEquals(15, CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES)
         assertEquals(120, CacheKeepalivePolicy.DENSE_PHASE_MINUTES)
         assertEquals(10, CacheKeepalivePolicy.DENSE_FALLBACK_MINUTES)
-        assertEquals(listOf(20, 25, 30, 45, 60, 90, 120),
+        assertEquals(listOf(20, 25, 30, 45),
             CacheKeepalivePolicy.PROBE_LADDER_MINUTES)
-        assertEquals(120, CacheKeepalivePolicy.PROBE_CAP_MINUTES)
+        assertEquals(45, CacheKeepalivePolicy.PROBE_CAP_MINUTES)
         // Stored 10/15/25 are auto (dense); >=30 sparse is kept exact.
         for (stored in listOf(10, 15, 25)) {
             assertEquals(15, CacheKeepalivePolicy.startingIntervalMinutes(stored))
@@ -63,9 +63,9 @@ class ProofSuiteTest {
             minute += gap
         }
         assertEquals(listOf(15, 15, 15, 15, 15, 15, 15, 15,
-            20, 25, 30, 45, 60, 90, 120, 120), gaps)
-        assertEquals(630, minute)
-        assertEquals(630, CacheKeepalivePolicy.probeCoverageMinutes(16))
+            20, 25, 30, 45, 45, 45, 45, 45), gaps)
+        assertEquals(420, minute)
+        assertEquals(420, CacheKeepalivePolicy.probeCoverageMinutes(16))
         // Break-even exactly 34 (cold extra is 34x the cached
         // price) at any prefix size; base budget is half the
         // cold-miss extra.
