@@ -5,8 +5,11 @@ import java.io.File
 
 /**
  * Shell is not one permission. "Always allow" remembers one exact, normalized
- * command (never a two-token prefix a chained command could ride on), and a
- * small denylist + sandbox containment always wins, including full auto.
+ * command (never a two-token prefix a chained command could ride on). The
+ * denylist is a narrow guardrail against irreversible destruction (root
+ * wipe, mkfs, dd to a block device, fork bomb), not a sandbox cage: AH2 is
+ * unlimited by design, and everything outside that short list stays
+ * reachable through the normal access modes and grants.
  */
 object ShellPolicy {
 
@@ -582,14 +585,10 @@ object ShellPolicy {
             "/tmp",
             "/data/local/tmp/androidharness",
             "/data/local/tmp/androidharness-scratch",
-            "/data/data/com.androidharness/files/.harness-scratch",
-            "/data/user/0/com.androidharness/files/.harness-scratch",
-            "/data/data/com.androidharness.debug/files/.harness-scratch",
-            "/data/user/0/com.androidharness.debug/files/.harness-scratch",
-            "/data/data/com.androidharness/files/linux",
-            "/data/user/0/com.androidharness/files/linux",
-            "/data/data/com.androidharness.debug/files/linux",
-            "/data/user/0/com.androidharness.debug/files/linux",
+            SCRATCH_APPDATA,
+            SCRATCH_APPDATA_USER,
+            "/data/data/${com.androidharness.app.BuildConfig.APPLICATION_ID}/files/linux",
+            "/data/user/0/${com.androidharness.app.BuildConfig.APPLICATION_ID}/files/linux",
         )
         return allowedPrefixes.any { path == it || path.startsWith("$it/") }
     }
@@ -1051,12 +1050,16 @@ object ShellPolicy {
      * /data/local/tmp access on newer builds: owned by this app's uid,
      * so the linker workaround still works on both package ids.
      */
-    const val SCRATCH_APPDATA = "/data/data/com.androidharness/files/.harness-scratch"
-    const val SCRATCH_APPDATA_DEBUG =
-        "/data/data/com.androidharness.debug/files/.harness-scratch"
+    // Derived from the applicationId (com.androidharness.app2), never the
+    // hardcoded upstream package: the upstream roots point at another
+    // app's private storage and never match this app's scratch mirror.
+    val SCRATCH_APPDATA =
+        "/data/data/${com.androidharness.app.BuildConfig.APPLICATION_ID}/files/.harness-scratch"
+    val SCRATCH_APPDATA_USER =
+        "/data/user/0/${com.androidharness.app.BuildConfig.APPLICATION_ID}/files/.harness-scratch"
 
-    /** Every exec-capable scratch root for all flavors of this app. */
-    val SCRATCH_ROOTS = listOf(SCRATCH_TMP, SCRATCH_APPDATA, SCRATCH_APPDATA_DEBUG)
+    /** Every exec-capable scratch root for this app. */
+    val SCRATCH_ROOTS = listOf(SCRATCH_TMP, SCRATCH_APPDATA, SCRATCH_APPDATA_USER)
 }
 
 /** Installed skill and plugin folders, as canonical paths. The shell may read and run what is inside, never change it. */

@@ -278,7 +278,11 @@ class ShellTierRouter(
         val r = shizuku.runPrivileged(cmd, env, cwd.absolutePath, timeoutMs, maxOutput, reporter::accept)
         if (r == null) {
             if (!allowFallback) return null
-            // No dispatch began: fall back to the app uid tier.
+            // No dispatch began. This legacy path (no DeviceAccessManager)
+            // falls back to the app uid tier WITH a loud note, never
+            // silently. The foreground strict path through
+            // DeviceAccessManager passes allowFallback=false, so an
+            // explicit shizuku/root request never downgrades.
             val fb = runApp(command, cwd, timeoutMs, maxOutput, ExecutionTier.APP_LINUX, onProgress)
             return ShellRunResult(
                 exitCode = fb.exitCode,

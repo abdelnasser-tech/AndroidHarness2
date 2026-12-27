@@ -367,5 +367,6 @@ and reports. Priority order:
 
 ## 2026-12-27 v4.1-134/135
 - v4.1-134 head f7906d6c, Release 52177566126 success, APK 52,094,439 bytes SHA-256 b822eb1010869d8915ec0fc93525ead635420bbca5941163ba2022e517a7e280.
+- v4.1-137 versionCode 177: ShellPolicy scratch roots derive from applicationId app2, PairingContext synchronized use-after-destroy guard, ShellTool foreground strict no silent fallback audit, denylist guardrail wording unlimited not sandbox cage.
 - v4.1-136 versionCode 176: recognition service BIND_SPEECH_RECOGNITION_SERVICE guard, cache-state-v1.tsv excluded from all backup/transfer rules, runCatchingStartup rethrows CancellationException, AppContainer order pinned by extraction tests, Edge/editor/image-text/snippets managers lazy for cold start. Cache-safe, no frozen prefix change.
 - v4.1-135 versionCode 175: About identity/capabilities, unlimited strength-first self-model in env_status. Caps audit: keep only provider hard rejection, model context/request size, Android platform, crash prevention; cache fold/hygiene, output spill, throttle and approval gates are policy, named honestly, never presented as capability limits.

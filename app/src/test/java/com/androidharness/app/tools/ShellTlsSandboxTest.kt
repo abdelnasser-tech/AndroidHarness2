@@ -113,7 +113,7 @@ class ShellTlsSandboxTest {
     @Test
     fun `scratch carve-out works for app-private mirror and canonical data forms`() {
         val root = sharedStorageWorkspace()
-        for (base in listOf(ShellPolicy.SCRATCH_APPDATA, ShellPolicy.SCRATCH_APPDATA_DEBUG)) {
+        for (base in listOf(ShellPolicy.SCRATCH_APPDATA, ShellPolicy.SCRATCH_APPDATA_USER)) {
             assertNull(
                 ShellPolicy.denyReason("tar -xf t.tar.gz -C $base/jdk", root, root),
             )
@@ -233,5 +233,14 @@ class ShellTlsSandboxTest {
         assertFalse(ShellPolicy.SCRATCH_ROOTS.any { inside(nearMiss, it) })
         // The real scratch root does contain its own children.
         assertTrue(ShellPolicy.SCRATCH_ROOTS.any { inside("${ShellPolicy.SCRATCH_TMP}/jdk", ShellPolicy.SCRATCH_TMP) })
+    }
+
+    @Test
+    fun `scratch roots derive from applicationId not upstream package`() {
+        val appId = com.androidharness.app.BuildConfig.APPLICATION_ID
+        assertTrue(ShellPolicy.SCRATCH_APPDATA.contains("/$appId/"))
+        assertTrue(ShellPolicy.SCRATCH_APPDATA_USER.contains("/$appId/"))
+        assertFalse(ShellPolicy.SCRATCH_ROOTS.any { it.contains("com.androidharness/") })
+        assertFalse(ShellPolicy.SCRATCH_ROOTS.any { it.contains("com.androidharness.debug") })
     }
 }

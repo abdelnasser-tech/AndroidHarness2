@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.1-137 (versionCode 177)
+- ShellPolicy scratch roots and allowed system paths now derive from the applicationId (com.androidharness.app2) instead of hardcoded upstream com.androidharness / .debug paths that pointed at another app's private storage.
+- PairingContext native calls are synchronized with a use-after-destroy guard; destroy is idempotent, so double close cannot double-free and use after destroy throws instead of passing a freed pointer to JNI.
+- Shell foreground strictness audited: explicit shizuku/root through DeviceAccessManager passes allowFallback=false and never downgrades; the legacy no-manager fallback is loud with a note, never silent.
+- Denylist wording: narrow guardrail against irreversible destruction, not a sandbox cage; AH2 unlimited by design.
+
 ## 4.1-136 (versionCode 176)
 - HarnessRecognitionService now guarded by android.permission.BIND_SPEECH_RECOGNITION_SERVICE, the platform bind permission only the system holds, so arbitrary apps cannot bind to the declining recognizer stub; assistant flow binds as system.
 - Backup and data-extraction rules now also exclude cache-state-v1.tsv (routing metadata) in legacy backup, cloud backup, and device transfer, alongside the existing token/trust/debug exclusions.
