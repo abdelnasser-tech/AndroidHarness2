@@ -1,4 +1,6 @@
 # Changelog
+## 4.1-117 (versionCode 157)
+- Persist the 8 remaining browser/WebView toggles in `SearchControlsCard` across restarts via `SettingsRepository.kt` (`browserCleanGoogleUa`, `browserJsEnabled`, `browserDomStorage`, `browserThirdPartyCookies`, `browserUaMode`, `browserAllowPopups`, `browserTimeoutMs`, `browserReadMaxChars`) with zero prefix/schema mutations.
 ## 4.1-116 (versionCode 156)
 - Unwrap `doas`, `flock`, and `runuser` in `ShellScriptSyntaxGuard.kt` with unit tests in `ShellScriptSyntaxGuardTest.kt` (zero prefix/schema mutations).
 ## 4.1-115 (versionCode 155)
