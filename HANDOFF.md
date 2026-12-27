@@ -342,3 +342,5 @@ and reports. Priority order:
 ## 2026-12-27 v4.1-121/122
 - v4.1-121 commits f661c7c + 64d1609, Debug 52079079747, Release 52080672361, APK AndroidHarness2-4.1-121-arm64-v8a.apk 52,057,575 bytes SHA-256 d8894f9ec43190578bf4bb2a5abb5c62bb3154bf862627d39248824b2ea4a81b. Device proof Dec 27: cap abort worked, queued-retry loop and Restore wrap found.
 - v4.1-122 versionCode 162 skip-to-fit backup under 100 MB, retry-loop fix, UI/secret/heredoc fixes. Final run/APK hashes added post-release. Device proof owed: install over 121, manual backup succeeds under 100 MB with skip summary, no queued retry, Restore one line.
+
+- v4.1-122 final: head c38cbf4, Debug 52085847876 success, Release 52087756714 success, APK 52,065,767 bytes SHA-256 be9513b5a92d3241ba1fa4c42aa0d291cd51e322ebf67f22ec3e7abf46b36994, signer ade62a2a...aa25. Device proof owed.
