@@ -56,7 +56,8 @@ class ChatLongPressTest {
         // SelectionContainer, and the actions dialog stays reachable
         // from the ellipsis button under the bubble.
         assertFalse(bubbles.contains(".messageLongPress(onLongPress, pressInteractions = press)"))
-        assertTrue(bubbles.contains("SelectionContainer {\n                            Text(text, style = MaterialTheme.typography.bodyLarge)"))
+        assertTrue(bubbles.contains("SelectionContainer {"))
+        assertTrue(bubbles.contains("AnnotatedString(text)"))
         assertTrue(bubbles.contains("IconButton(onClick = onLongPress"))
         assertTrue(bubbles.contains("Icons.Filled.MoreVert"))
         assertFalse(bubbles.contains("combinedClickable"))

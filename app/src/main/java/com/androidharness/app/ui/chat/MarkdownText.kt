@@ -111,6 +111,23 @@ import com.androidharness.app.ui.common.TextButton
 /** False when this chat is set to "No image"; stray image blocks become links. */
 internal val LocalChatImagesEnabled = compositionLocalOf { true }
 
+/** Active Find-in-chat query for the jumped-to bubble only; empty elsewhere. */
+internal val LocalFindHighlightQuery = compositionLocalOf { "" }
+
+internal fun AnnotatedString.withFindHighlight(query: String): AnnotatedString {
+    val q = query.trim()
+    if (q.isEmpty()) return this
+    val builder = AnnotatedString.Builder(this)
+    var cursor = 0
+    while (true) {
+        val idx = text.indexOf(q, cursor, ignoreCase = true)
+        if (idx < 0) break
+        builder.addStyle(SpanStyle(background = Color(0xFFFFC107), color = Color.Black, fontWeight = FontWeight.Bold), idx, idx + q.length)
+        cursor = idx + q.length
+    }
+    return builder.toAnnotatedString()
+}
+
 /**
  * Markdown-style renderer for model output, no external dependency. Supports
  * fenced code blocks (language header + one-tap copy), headings #–####,
@@ -786,12 +803,14 @@ private fun LinkedText(
     inlineContent: Map<String, InlineTextContent> = emptyMap(),
     modifier: Modifier = Modifier,
 ) {
+    val findQuery = LocalFindHighlightQuery.current
+    val displayText = remember(styled, findQuery) { styled.withFindHighlight(findQuery) }
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val context = LocalContext.current
     val currentOpenUrl by androidx.compose.runtime.rememberUpdatedState(onOpenUrl)
     val fade = rememberStreamFade(styled.length)
     Text(
-        text = styled,
+        text = displayText,
         style = style,
         textAlign = textAlign,
         color = MaterialTheme.colorScheme.onSurface,

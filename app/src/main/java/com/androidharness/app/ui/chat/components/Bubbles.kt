@@ -61,6 +61,7 @@ import com.androidharness.app.core.WebPreviewTarget
 import com.androidharness.app.core.WebResourceExtractor
 import com.androidharness.app.core.WebTargetType
 import com.androidharness.app.ui.chat.MarkdownText
+import com.androidharness.app.ui.chat.withFindHighlight
 import com.androidharness.app.ui.common.DotLoading
 import com.androidharness.app.ui.theme.HarnessMono
 import com.androidharness.app.ui.theme.LocalGranularColors
@@ -132,8 +133,13 @@ internal fun UserBubble(
                         )
                     }
                     if (text.isNotBlank()) {
+                        val findQuery = com.androidharness.app.ui.chat.LocalFindHighlightQuery.current
                         SelectionContainer {
-                            Text(text, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                androidx.compose.ui.text.AnnotatedString(text)
+                                    .withFindHighlight(findQuery),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
                         }
                     }
                 }

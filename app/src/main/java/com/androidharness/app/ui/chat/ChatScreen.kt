@@ -639,6 +639,9 @@ private fun ChatScreenContent(
     var findHits by remember(state.sessionId) { mutableStateOf<List<com.androidharness.app.data.MessageHit>>(emptyList()) }
     var findPosition by remember(state.sessionId) { mutableStateOf(0) }
     var findTargetId by remember(state.sessionId) { mutableStateOf<String?>(null) }
+    var findRoleFilter by remember(state.sessionId) { mutableStateOf(com.androidharness.app.data.FindRoleFilter.ALL) }
+    var findIncludeTools by remember(state.sessionId) { mutableStateOf(false) }
+    var findResultsOpen by remember(state.sessionId) { mutableStateOf(false) }
     val activeFindId = if (findOpen) findTargetId else searchMessageId
     // An answer the model pulls back to do more research stays on screen,
     // dimmed, until the new answer starts streaming over it. Without this the
@@ -820,7 +823,7 @@ private fun ChatScreenContent(
         // and anchors normally.
         lastAnchoredTurnId = state.messages.lastOrNull { it.role == Role.USER }?.turnId
     }
-    LaunchedEffect(findOpen, findQuery, state.sessionId) {
+    LaunchedEffect(findOpen, findQuery, findRoleFilter, findIncludeTools, state.sessionId) {
         if (!findOpen) return@LaunchedEffect
         if (findQuery.isBlank()) {
             findHits = emptyList()
@@ -829,7 +832,7 @@ private fun ChatScreenContent(
             return@LaunchedEffect
         }
         delay(250)
-        val hits = viewModel.findInConversation(findQuery)
+        val hits = viewModel.findInConversation(findQuery, findIncludeTools, findRoleFilter)
         findHits = hits
         findPosition = 0
         findTargetId = hits.firstOrNull()?.messageId
@@ -1749,6 +1752,7 @@ private fun ChatScreenContent(
     }
     CompositionLocalProvider(
         com.androidharness.app.ui.chat.components.LocalChatHistoryLinks provides historyLinks,
+        com.androidharness.app.ui.chat.LocalFindHighlightQuery provides if (findOpen) findQuery else "",
         LocalHarnessGlassChromeBackdrop provides glassChrome,
         LocalChatDetailScroll provides detailScroll,
         com.androidharness.app.ui.chat.rich.LocalResponseFileOpen provides (if (state.conversation.isChat) null else onOpenFile),
@@ -1906,21 +1910,37 @@ private fun ChatScreenContent(
                     onQueryChange = { findQuery = it },
                     position = findPosition,
                     total = findHits.size,
+                    hits = findHits,
+                    roleFilter = findRoleFilter,
+                    onRoleFilter = { findRoleFilter = it },
+                    includeTools = findIncludeTools,
+                    onIncludeTools = { findIncludeTools = it },
+                    resultsOpen = findResultsOpen,
+                    onResultsOpen = { findResultsOpen = it },
+                    onSelectHit = { index ->
+                        if (index in findHits.indices) {
+                            findPosition = index
+                            findTargetId = findHits[index].messageId
+                            findResultsOpen = false
+                        }
+                    },
+                    // Newest-first: up walks older, down walks newer.
                     onPrevious = {
                         if (findHits.isNotEmpty()) {
-                            findPosition = (findPosition - 1 + findHits.size) % findHits.size
+                            findPosition = (findPosition + 1) % findHits.size
                             findTargetId = findHits[findPosition].messageId
                         }
                     },
                     onNext = {
                         if (findHits.isNotEmpty()) {
-                            findPosition = (findPosition + 1) % findHits.size
+                            findPosition = (findPosition - 1 + findHits.size) % findHits.size
                             findTargetId = findHits[findPosition].messageId
                         }
                     },
                     onClose = {
                         findOpen = false
                         findTargetId = null
+                        findResultsOpen = false
                     },
                 )
             }
@@ -2256,6 +2276,13 @@ private fun ChatScreenContent(
                                 ) {
                                     Column(Modifier.padding(12.dp)) {
                                         Text(uiContext.getString(R.string.ui_search_result), style = MaterialTheme.typography.labelMedium)
+                                        if (findOpen && findQuery.isNotBlank()) {
+                                            Spacer(Modifier.height(6.dp))
+                                            com.androidharness.app.ui.chat.components.HighlightedFindText(
+                                                com.androidharness.app.ui.chat.components.findSnippet(message.text, findQuery),
+                                                findQuery, Modifier.fillMaxWidth(), maxLines = 4,
+                                            )
+                                        }
                                         if (!state.conversation.isChat && (message.role == Role.TOOL || message.role == Role.SYSTEM)) {
                                             Spacer(Modifier.height(8.dp))
                                             MarkdownText(message.text)

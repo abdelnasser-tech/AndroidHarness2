@@ -3119,10 +3119,16 @@ class ChatViewModel(
         _state.update { it.copy(promptImprovement = null) }
     }
 
-    /** Find-in-conversation hits, oldest first, for the in-chat search bar. */
-    suspend fun findInConversation(query: String): List<com.androidharness.app.data.MessageHit> {
+    /** Find-in-conversation hits, newest first, visible messages by default. */
+    suspend fun findInConversation(
+        query: String,
+        includeToolsAndThoughts: Boolean = false,
+        roleFilter: com.androidharness.app.data.FindRoleFilter = com.androidharness.app.data.FindRoleFilter.ALL,
+    ): List<com.androidharness.app.data.MessageHit> {
         val sid = sessionId ?: return emptyList()
-        return runCatching { c.sessions.searchMessagesInSession(sid, query) }.getOrDefault(emptyList())
+        return runCatching {
+            c.sessions.searchMessagesInSession(sid, query, includeToolsAndThoughts = includeToolsAndThoughts, roleFilter = roleFilter)
+        }.getOrDefault(emptyList())
     }
 
     // ------------------------------------------------------------------

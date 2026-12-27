@@ -34,7 +34,38 @@ data class MessageHit(
     val text: String,
     val createdAt: Long,
     val kind: ConversationKind = ConversationKind.CODE,
+    val role: String = Role.ASSISTANT.name,
 )
+
+enum class FindRoleFilter { ALL, USER, ASSISTANT }
+
+internal object FindInChatSearch {
+    private val thoughtBlock = Regex("(?is)<(think|thinking|reasoning|thought)>.*?</\\1>")
+    fun stripThoughts(text: String): String = thoughtBlock.replace(text, " ")
+    fun visibleText(row: MessageEntity): String = when (row.role) {
+        Role.ASSISTANT.name -> stripThoughts(com.androidharness.app.core.response.RichResponse.plainText(row.text))
+        Role.USER.name -> com.androidharness.app.core.response.UserMessageContent.visibleText(row.text)
+        else -> row.text
+    }
+    fun searchableText(row: MessageEntity, includeToolsAndThoughts: Boolean): String =
+        if (!includeToolsAndThoughts) visibleText(row)
+        else listOf(row.text, row.thinking, row.toolCallsJson, row.toolName.orEmpty()).joinToString("\n")
+    fun matches(row: MessageEntity, query: String, includeToolsAndThoughts: Boolean, roleFilter: FindRoleFilter): Boolean {
+        if (!includeToolsAndThoughts) {
+            if (row.role !in setOf(Role.USER.name, Role.ASSISTANT.name)) return false
+            if (row.role == Role.ASSISTANT.name && row.toolCallId != null) return false
+        }
+        if (roleFilter == FindRoleFilter.USER && row.role != Role.USER.name) return false
+        if (roleFilter == FindRoleFilter.ASSISTANT && row.role != Role.ASSISTANT.name) return false
+        val hay = searchableText(row, includeToolsAndThoughts).lowercase()
+        val tokens = query.lowercase().split(Regex("[^\\p{L}\\p{N}_]+")).filter { it.isNotBlank() }
+        return if (tokens.isEmpty()) hay.contains(query.lowercase()) else tokens.all { hay.contains(it) }
+    }
+    fun filter(rows: List<MessageEntity>, query: String, includeToolsAndThoughts: Boolean, roleFilter: FindRoleFilter, limit: Int): List<MessageEntity> =
+        rows.filter { matches(it, query, includeToolsAndThoughts, roleFilter) }
+            .sortedWith(compareByDescending<MessageEntity> { it.createdAt }.thenByDescending { it.id })
+            .take(limit)
+}
 
 internal const val MAX_PERSISTED_FIELD_CHARS = 250_000
 internal const val MAX_MESSAGE_CACHE_CHARS = 8_000_000
@@ -620,28 +651,38 @@ class SessionRepository(
     }
 
     /**
-     * Find-in-conversation. Oldest hit first so next/previous walk forward
-     * through the chat. Word search hits FTS; a query with no FTS tokens or no
-     * hits falls back to a substring match for partial words and punctuation.
+     * Find-in-conversation, newest hit first. Visible USER/ASSISTANT bodies
+     * only by default in every session type; TOOL, thoughts, and activity
+     * require explicit opt-in.
      */
-    suspend fun searchMessagesInSession(sessionId: String, rawQuery: String, limit: Int = 200): List<MessageHit> {
+    suspend fun searchMessagesInSession(
+        sessionId: String,
+        rawQuery: String,
+        limit: Int = 200,
+        includeToolsAndThoughts: Boolean = false,
+        roleFilter: FindRoleFilter = FindRoleFilter.ALL,
+    ): List<MessageHit> {
         val q = rawQuery.trim()
         if (q.isEmpty()) return emptyList()
+        val candidateLimit = (limit * 5).coerceIn(limit, 1000)
         val match = ChatSearch.ftsMatchQuery(q)
-        val rows = (if (match == null) emptyList() else db.dao().searchFtsInSession(match, sessionId, limit))
-            .ifEmpty { db.dao().searchLikeInSession(ChatSearch.likePattern(q), sessionId, limit) }
-            .filterNot { it.role == Role.ASSISTANT.name && it.toolCallId != null }
-        if (rows.isEmpty()) return emptyList()
+        var rows = if (match == null) emptyList() else db.dao().searchFtsInSession(match, sessionId, candidateLimit)
+        var hits = FindInChatSearch.filter(rows, q, includeToolsAndThoughts, roleFilter, limit)
+        if (hits.isEmpty()) {
+            rows = db.dao().searchLikeInSession(ChatSearch.likePattern(q), sessionId, candidateLimit)
+            hits = FindInChatSearch.filter(rows, q, includeToolsAndThoughts, roleFilter, limit)
+        }
+        if (hits.isEmpty()) return emptyList()
         val session = db.dao().session(sessionId) ?: return emptyList()
-        return rows.filter { row ->
-            !ConversationConfig.decode(session.conversationJson).isChat || row.role in setOf("USER", "ASSISTANT")
-        }.map { row ->
+        return hits.map { row ->
             MessageHit(
                 messageId = row.id,
                 sessionId = row.sessionId,
                 sessionTitle = session.title,
-                text = if (row.role == Role.ASSISTANT.name) com.androidharness.app.core.response.RichResponse.plainText(row.text) else com.androidharness.app.core.response.UserMessageContent.visibleText(row.text),
+                text = FindInChatSearch.searchableText(row, includeToolsAndThoughts),
                 createdAt = row.createdAt,
+                kind = ConversationConfig.decode(session.conversationJson).kind,
+                role = row.role,
             )
         }
     }

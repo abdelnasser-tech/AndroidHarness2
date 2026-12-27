@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.1-125 (versionCode 165)
+- Find in chat now defaults to visible user/assistant message bodies only in every session type, newest first. Tool outputs, thoughts, and activity rows are excluded unless the Tools chip or the no-matches opt-in is enabled.
+- Added All/You/Assistant filters, a collapsible highlighted results snippet drawer with role and timestamp, and amber highlighting of the active query in message bubbles and the search-result card.
+
 ## 4.1-124 (versionCode 164)
 - Fixed phantom plugin Update available: a checked remote revision equal to the installed revision (full or short form) is authoritative over repository pushed dates and version labels, so same-revision plugins no longer badge, count, or prompt auto-update. A different checked remote revision still badges.
 - Manual plugin Update when already current now shows the up-to-date result and refreshes installed/catalog state so stale badges clear instead of looking like a no-op. Scheduled status renamed Next retry to Next check.
