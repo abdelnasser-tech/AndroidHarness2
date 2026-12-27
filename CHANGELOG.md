@@ -1,4 +1,6 @@
 # Changelog
+## 4.1-119 (versionCode 159)
+- Add event-triggered L1 verification nudges (error / thermal clamp / file edit) in `HarnessTailCommitter.kt` gated behind `maxIntelligenceNudge` (zero prefix/schema mutations).
 ## 4.1-118 (versionCode 158)
 - Add `10s` `AI Mode wait` option (`10000` ms) between `8s` and `12s` and runtime `Auto` SerpApi mode switcher (`google` vs `google_ai_mode`, zero prefix/schema mutations).
 ## 4.1-117 (versionCode 157)
