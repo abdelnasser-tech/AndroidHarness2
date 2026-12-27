@@ -3315,9 +3315,9 @@ private fun UpdatesCard(container: AppContainer) {
 // About
 // ---------------------------------------------------------------------------
 
-private const val AUTHOR_URL = "https://github.com/Sanuu7"
-private const val REPO_URL = "https://github.com/Sanuu7/AndroidHarness"
-private const val LICENSE_URL = "https://github.com/Sanuu7/AndroidHarness/blob/main/LICENSE"
+private const val AUTHOR_URL = "https://github.com/abdelnasser-tech"
+private const val REPO_URL = "https://github.com/abdelnasser-tech/AndroidHarness2"
+private const val LICENSE_URL = "https://github.com/abdelnasser-tech/AndroidHarness2/blob/main/LICENSE"
 
 /** Installed version, shared by the About page and the update card. */
 private fun appVersionLabel(context: Context): String = runCatching {
@@ -3367,7 +3367,7 @@ private fun AboutSection(container: AppContainer) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             HarnessMark(size = 58.dp)
-            Text("AndroidHarness", style = MaterialTheme.typography.titleLarge)
+            Text("AndroidHarness 2 (AH2)", style = MaterialTheme.typography.titleLarge)
             Text(
                 uiContext.getString(R.string.ui_a_coding_agent_that_lives_on_your),
                 style = MaterialTheme.typography.bodyMedium,
@@ -3385,12 +3385,26 @@ private fun AboutSection(container: AppContainer) {
         }
     }
 
+    SettingsPanel(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("AndroidHarness 2 (AH2), Abdelnasser fork of Sanuu7/AndroidHarness " +
+                "(base 096fcfd2, Dec 19 2026, MIT). Package com.androidharness.app2, arm64-v8a.",
+                style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            Text("Unlimited by design, no artificial caps. Capabilities: root and " +
+                "Shizuku shell, JADX decompile, skills, plugins and MCP, global memory " +
+                "and worldbook, prompt-cache diagnostics, device-incident playbook, " +
+                "daily backup. Only proven hard limits apply: provider rejection, " +
+                "model context, Android platform rules, crash prevention.",
+                style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+        }
+    }
+
     SettingsHeader(uiContext.getString(R.string.ui_made_by))
     SettingsPanel(Modifier.fillMaxWidth()) {
         SettingsRow(
             leading = { GitHubMark() },
-            title = "Sanuu",
-            subtitle = "github.com/Sanuu7",
+            title = "Abdelnasser Abdeljaber (fork)",
+            subtitle = "github.com/abdelnasser-tech/AndroidHarness2",
             onClick = { open(AUTHOR_URL) },
             divider = true,
             trailing = { ExternalLinkIcon() },
@@ -3400,7 +3414,7 @@ private fun AboutSection(container: AppContainer) {
                 Icon(Icons.Rounded.Code, contentDescription = null, tint = scheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
             },
             title = stringResource(R.string.settings_about_source),
-            subtitle = "github.com/Sanuu7/AndroidHarness",
+            subtitle = "github.com/abdelnasser-tech/AndroidHarness2",
             onClick = { open(REPO_URL) },
             trailing = { ExternalLinkIcon() },
         )

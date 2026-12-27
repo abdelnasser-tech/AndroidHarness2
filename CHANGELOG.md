@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.1-135 (versionCode 175)
+- About page now identifies AndroidHarness 2 (AH2), Abdelnasser fork abdelnasser-tech/AndroidHarness2 based on Sanuu7/AndroidHarness 096fcfd2 Dec 19 2026 MIT, package com.androidharness.app2 arm64-v8a, with capabilities list: root shell, JADX decompile, skills/plugins/MCP, memory, cache diagnostics, device incident, backup.
+- Self-model in env_status is strength-first and unlimited by design: routes before any limit claim, UI automation last resort not forbidden, limits only proven hard limits with evidence, policy caps named honestly and routed around. Ephemeral tool-result guidance only, no frozen prefix change.
+
 ## 4.1-134 (versionCode 174)
 - Live Update chip short text is stable for free-form status (constant Working) instead of truncating the live activity line, ending chip text churn on every tool step. Card body still shows full status. Wireless ADB ongoing notification dedupes unchanged connected state. 9101 remains single-entry deduped and 15s throttled; prompt alerts keep separate ids.
 - Device-incident skill: never toggle wifi/radios, never forget a currently connected network the user uses, ask before any network change; verbose wifi log loops are system verbosity, not user fault.

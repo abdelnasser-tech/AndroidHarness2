@@ -364,3 +364,7 @@ and reports. Priority order:
 ## 2026-12-27 v4.1-133/134
 - v4.1-133 head 258f79ab, Release 52176117417 success, APK 52,094,439 bytes SHA-256 eadcd7803ac6a708b671d0c33d8d6cbd31e5f6ada8d892830e52f8f85a7ef869. Proof: OngoingActivity 595/60s 9.917/s vs 67 1.117/s, SystemUI CPU 0 both.
 - v4.1-134 versionCode 174: stable chip shortText, Wireless ADB notify dedupe, wifi never-toggle/never-forget-connected skill rule.
+
+## 2026-12-27 v4.1-134/135
+- v4.1-134 head f7906d6c, Release 52177566126 success, APK 52,094,439 bytes SHA-256 b822eb1010869d8915ec0fc93525ead635420bbca5941163ba2022e517a7e280.
+- v4.1-135 versionCode 175: About identity/capabilities, unlimited strength-first self-model in env_status. Caps audit: keep only provider hard rejection, model context/request size, Android platform, crash prevention; cache fold/hygiene, output spill, throttle and approval gates are policy, named honestly, never presented as capability limits.

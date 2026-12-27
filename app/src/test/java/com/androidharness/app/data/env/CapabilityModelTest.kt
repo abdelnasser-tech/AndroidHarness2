@@ -102,6 +102,9 @@ class CapabilityModelTest {
             backupSummary = "enabled=true, state=queued, retryDue=true",
             notificationsAllowed = true, batteryExempt = false,
         ).render()
+        assertTrue(text.contains("AndroidHarness 2 (AH2), Abdelnasser fork"))
+        assertTrue(text.contains("Unlimited by design, no artificial caps"))
+        assertTrue(text.contains("UI automation is a last resort, not forbidden"))
         assertTrue(text.contains("env_status is the source of truth"))
         assertTrue(text.contains("capability manifest in the identity section"))
         assertTrue(text.contains("directly visible"))
