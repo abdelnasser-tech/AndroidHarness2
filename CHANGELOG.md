@@ -1,4 +1,6 @@
 # Changelog
+## 4.1-114 (versionCode 154)
+- Cap `CacheKeepalivePolicy` probe backoff ladder at **45m** (`[20, 25, 30, 45]`) instead of `120m`, preventing long-idle cold misses (e.g. `791k` token `$0.0554` miss after a `91m` gap) while keeping idle ping spend near `$0.0021/hr`.
 ## 4.1-113 (versionCode 153)
 - Expand **Internal browser** settings with real WebView engine controls: **JavaScript**, **DOM storage**, **Third-party cookies**, **User-Agent mode** (`Clean mobile` / `Desktop` / `Default`), **Popups & new windows**, **Page load timeout** (`10s` / `20s` / `30s`), **Default `browser_read` cap** (`8k`–`60k`), and a **Clear cache** button alongside **Clear cookies & site data**.
 - All controls apply at runtime inside `BrowserController` and `BrowserReadTool` with zero prompt, schema, or cache impact.
