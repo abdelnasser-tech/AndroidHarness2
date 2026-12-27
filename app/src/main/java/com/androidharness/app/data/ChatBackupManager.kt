@@ -320,6 +320,10 @@ class ChatBackupManager(
         val out = options.password?.let { EncryptedBackupStream.encrypting(capped, it) } ?: capped
         var messages = 0
         var images = 0
+        val fitSkipped = mutableListOf<Pair<String, Long>>()
+        fun fits(file: File, perFileCap: Long = 16L * 1024 * 1024): Boolean =
+            file.length() <= perFileCap &&
+                capped.bytesWritten + file.length() + 8192 <= BackupArchiveCap.MAX_BYTES - 1024L * 1024
         ChatBackupArchive.Writer(out).use { archive ->
             archive.manifest(manifest)
             val wanted = LinkedHashSet<String>()
@@ -343,10 +347,13 @@ class ChatBackupManager(
                 coroutineContext.ensureActive()
                 val file = File(imagesDir, name).takeIf { it.isFile } ?: continue
                 if (!readable(file)) continue
+                if (!fits(file, 8L * 1024 * 1024)) { fitSkipped += "images/$name" to file.length(); continue }
                 file.inputStream().use { archive.image(name, original = false, it) }
                 images++
-                File(File(imagesDir, "originals"), name).takeIf { readable(it) }
-                    ?.inputStream()?.use { archive.image(name, original = true, it) }
+                File(File(imagesDir, "originals"), name).takeIf { readable(it) }?.let { original ->
+                    if (fits(original, 8L * 1024 * 1024)) original.inputStream().use { archive.image(name, original = true, it) }
+                    else fitSkipped += "images/originals/$name" to original.length()
+                }
             }
             if (everything != null) {
                 everything.settingsJson?.let { archive.text(ChatBackupArchive.SETTINGS, it) }
@@ -354,18 +361,34 @@ class ChatBackupManager(
                 everything.skillsJson?.let { archive.text(ChatBackupArchive.SKILLS, it) }
                 everything.worldbookJson?.let { archive.text(ChatBackupArchive.WORLDBOOK, it) }
                 everything.pluginsJson?.let { archive.text(ChatBackupArchive.PLUGINS, it) }
-                for ((relative, file) in pluginFiles) {
+                var pluginBytes = 0L
+                pluginFiles.groupBy { it.first.substringBefore('/') }.values
+                    .sortedBy { group -> group.sumOf { it.second.length() } }
+                    .forEach { group ->
+                        val groupBytes = group.sumOf { it.second.length() }
+                        val projected = capped.bytesWritten + groupBytes + group.size * 8192L
+                        if (groupBytes > 8L * 1024 * 1024 || pluginBytes + groupBytes > 12L * 1024 * 1024 ||
+                            projected > BackupArchiveCap.MAX_BYTES - 1024L * 1024) {
+                            group.forEach { fitSkipped += "plugins-files/${it.first}" to it.second.length() }
+                        } else {
+                            group.forEach { (relative, file) ->
+                                coroutineContext.ensureActive()
+                                archive.file(ChatBackupArchive.PLUGIN_FILES_PREFIX + relative, file)
+                            }
+                            pluginBytes += groupBytes
+                        }
+                    }
+                // Smallest first = drop largest first until actual streamed
+                // bytes fit, so core size is measured, not guessed.
+                for ((relative, file) in workspaceFiles.sortedWith(compareBy({ it.second.length() }, { it.first }))) {
                     coroutineContext.ensureActive()
-                    archive.file(ChatBackupArchive.PLUGIN_FILES_PREFIX + relative, file)
-                }
-                for ((relative, file) in workspaceFiles) {
-                    coroutineContext.ensureActive()
-                    archive.file(ChatBackupArchive.WORKSPACE_PREFIX + relative, file)
+                    if (fits(file)) archive.file(ChatBackupArchive.WORKSPACE_PREFIX + relative, file)
+                    else fitSkipped += "workspace/$relative" to file.length()
                 }
             }
         }
-        val skippedCount = (everything?.skippedCount ?: 0) + unreadable.size
-        val skippedBytes = (everything?.skippedBytes ?: 0L) + unreadableBytes
+        val skippedCount = (everything?.skippedCount ?: 0) + unreadable.size + fitSkipped.size
+        val skippedBytes = (everything?.skippedBytes ?: 0L) + unreadableBytes + fitSkipped.sumOf { it.second }
         return ExportResult(
             sessions = sessions.size,
             messages = messages,
@@ -378,8 +401,11 @@ class ChatBackupManager(
             skippedBytes = skippedBytes,
             skippedSummary = if (skippedCount > 0) {
                 "Skipped $skippedCount item(s) totaling " +
-                    "${BackupArchiveCap.formatBytes(skippedBytes)} ($skippedBytes bytes); " +
-                    "details are named in the backup manifest."
+                    "${BackupArchiveCap.formatBytes(skippedBytes)} ($skippedBytes bytes). " +
+                    (fitSkipped.sortedByDescending { it.second }.take(5)
+                        .joinToString(", ", prefix = "Largest skipped to fit: ") {
+                            "${it.first} (${BackupArchiveCap.formatBytes(it.second)})"
+                        }.takeIf { fitSkipped.isNotEmpty() } ?: "Details are named in the backup manifest.")
             } else null,
         )
     }

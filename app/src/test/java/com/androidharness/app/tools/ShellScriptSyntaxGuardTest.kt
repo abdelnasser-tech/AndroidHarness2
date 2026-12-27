@@ -217,26 +217,26 @@ class ShellScriptSyntaxGuardTest {
     }
 
     @Test
-    fun `valid python heredoc gets ast parse preflight, original preserved`() {
+    fun `valid python heredoc gets compile preflight, original preserved`() {
         val cmd = "python3 - <<'PY'\nprint('hi')\nPY"
         val out = prepare(cmd)
         assertTrue(out.startsWith(
-            "{ python3 -c 'import ast,sys; ast.parse(sys.argv[1]" +
+            "{ python3 -c 'import ast,sys; compile(sys.argv[1]" +
                 ".encode(\"utf-8\",\"surrogateescape\"))' "))
         // Body rides as one single-quoted argv string, quotes escaped '\''.
         assertTrue(out.contains("""'print('\''hi'\'')""" + "\n' || " +
             "{ echo '[note: blocked before execution: python syntax check failed " +
-            "for python3 heredoc (python3 ast.parse); the script did not run."))
+            "for python3 heredoc (python3 compile); the script did not run."))
         assertTrue(out.endsWith("} && $cmd"))
         // Idempotent: the marker stops a second insertion.
         assertEquals(out, prepare(out))
     }
 
     @Test
-    fun `invalid python heredoc gets same preflight so ast parse blocks it`() {
+    fun `invalid python heredoc gets same preflight so compile blocks it`() {
         val cmd = "python - <<'PY'\ndef broken(:\n    pass\nPY"
         val out = prepare(cmd)
-        assertTrue(out.startsWith("{ python -c 'import ast,sys; ast.parse("))
+        assertTrue(out.startsWith("{ python -c 'import ast,sys; compile("))
         assertTrue(out.contains("'def broken(:\n    pass\n'"))
         assertTrue(out.contains("python syntax check failed for python heredoc"))
         assertTrue(out.endsWith("} && $cmd"))
@@ -287,6 +287,8 @@ class ShellScriptSyntaxGuardTest {
         // Fallback / pipeline-stage semantics preserved, as for scripts.
         val fallback = "false || python3 - <<'PY'\nprint(1)\nPY"
         assertEquals(fallback, prepare(fallback))
+        val concat = "python3 - <<'PY'x\nprint(1)\nPY\nprint(2)\nPYx"
+        assertEquals(concat, prepare(concat))
     }
 
     @Test
@@ -315,5 +317,8 @@ class ShellScriptSyntaxGuardTest {
         assertTrue(invalidOut.contains(
             "[note: blocked before execution: python syntax check failed"))
         assertFalse(invalidOut.contains("ran-invalid"))
+        val (stageExit, stageOut) = run(prepare("python3 - <<'PY'\nprint('ran-stage')\nreturn 1\nPY"))
+        assertTrue(stageExit != 0)
+        assertFalse(stageOut.contains("ran-stage"))
     }
 }

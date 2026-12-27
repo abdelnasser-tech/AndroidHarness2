@@ -113,6 +113,7 @@ object BackupNotifications {
         error: String? = null,
         lastSuccessAt: Long = 0,
         repairNeeded: Boolean = false,
+        showRetry: Boolean = false,
         enabledSetting: Boolean = true,
         atMillis: Long = System.currentTimeMillis(),
     ): Boolean {
@@ -161,7 +162,7 @@ object BackupNotifications {
             if (repairNeeded) {
                 builder.addAction(Notification.Action.Builder(null, "Repair destination", actionIntent("repair", NOTIFICATION_ID + 1)).build())
             }
-            builder.addAction(Notification.Action.Builder(null, "Retry now", actionIntent("retry", NOTIFICATION_ID + 2)).build())
+            if (showRetry) builder.addAction(Notification.Action.Builder(null, "Retry now", actionIntent("retry", NOTIFICATION_ID + 2)).build())
         }
         val notification = builder.build()
         AppNotifications.post(context, NOTIFICATION_ID, notification)

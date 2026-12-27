@@ -78,6 +78,7 @@ data class DailyBackupSettings(
     val safetyCopyName: String? = null,
     /** A failure newer than the last success still needs a verified retry. */
     val retryDue: Boolean = false,
+    val lastFailureRetryable: Boolean? = null,
     /** idle, queued, running, success, failed, interrupted. Persisted so a tap is never invisible. */
     val runState: String = "idle",
     val runPhase: String? = null,
@@ -177,6 +178,7 @@ data class DailyBackupFailureInfo(
     val plainMessage: String,
     val repairNeeded: Boolean,
     val retryable: Boolean,
+    val retryAfterUserChange: Boolean = false,
 )
 
 object DailyBackupFailure {
@@ -203,11 +205,11 @@ object DailyBackupFailure {
             )
             noSpace -> DailyBackupFailureInfo(
                 "Not enough free storage space to write the backup. Free space, then retry.",
-                repairNeeded = false, retryable = false,
+                repairNeeded = false, retryable = false, retryAfterUserChange = true,
             )
             permission && phase == DailyBackupPhase.DESTINATION -> DailyBackupFailureInfo(
                 "Android denied access to the backup destination. The folder may belong to another app, or its access grant was revoked. Repair the destination once, then retry.",
-                repairNeeded = true, retryable = false,
+                repairNeeded = true, retryable = false, retryAfterUserChange = true,
             )
             permission -> DailyBackupFailureInfo(
                 "Android denied access while preparing the backup. Unreadable files are skipped, so retry once; if it repeats, copy diagnostics from Daily automatic backups.",
@@ -215,7 +217,7 @@ object DailyBackupFailure {
             )
             stale && phase == DailyBackupPhase.DESTINATION -> DailyBackupFailureInfo(
                 "The backup destination no longer exists or its access grant is stale. Choose the folder again, then retry.",
-                repairNeeded = true, retryable = false,
+                repairNeeded = true, retryable = false, retryAfterUserChange = true,
             )
             chain.any { it is IOException } -> DailyBackupFailureInfo(
                 "The backup could not be written (${phase.name.lowercase()} step). Retry; if it repeats, copy diagnostics from Daily automatic backups.",
@@ -296,7 +298,17 @@ object DailyBackupMigration {
         // Only reword a banner that is actually present; a dropped
         // banner keeps its failure timestamp as history and must not
         // resurrect on the next foreground migration.
-        if (isStaleFailure(next) && (next.lastStatus != null || next.repairNeeded)) {
+        val knownNonRetryable = next.lastFailureRetryable == false ||
+            next.lastErrorClass == "ExceededException" ||
+            next.lastStatus?.contains("Backup too large") == true
+        if (knownNonRetryable && isStaleFailure(next)) {
+            next = next.copy(retryDue = false, repairNeeded = false,
+                lastFailureRetryable = false,
+                runState = if (next.runState == "queued") "failed" else next.runState,
+                runPhase = if (next.runState == "queued") next.lastFailurePhase else next.runPhase,
+                enqueueState = if (next.runState == "queued") null else next.enqueueState)
+        }
+        if (!knownNonRetryable && isStaleFailure(next) && (next.lastStatus != null || next.repairNeeded)) {
             val raw = next.lastStatus.orEmpty()
             val plain = when {
                 raw.contains("EACCES", true) || raw.contains("Permission denied", true) ->
@@ -344,7 +356,7 @@ object DailyBackupMigration {
     /** Success clears stale failure only after publish plus readback verify. */
     fun clearAfterVerifiedSuccess(s: DailyBackupSettings, verified: Boolean): DailyBackupSettings =
         if (!verified) s else s.copy(
-            lastFailureAt = 0, repairNeeded = false, retryDue = false,
+            lastFailureAt = 0, repairNeeded = false, retryDue = false, lastFailureRetryable = null,
             runState = "success", runPhase = "complete", lastErrorClass = null,
             lastFailurePhase = null, safetyCopyName = null,
         )
@@ -410,6 +422,7 @@ class DailyBackupStore(context: Context, private val currentVersionCode: Int = 0
         repairNeeded = prefs.getBoolean("repairNeeded", false),
         safetyCopyName = prefs.getString("safetyCopyName", null),
         retryDue = prefs.getBoolean("retryDue", false),
+        lastFailureRetryable = if (prefs.contains("lastFailureRetryable")) prefs.getBoolean("lastFailureRetryable", false) else null,
         runState = prefs.getString("runState", "idle") ?: "idle",
         runPhase = prefs.getString("runPhase", null),
         runStartedAt = prefs.getLong("runStartedAt", 0),
@@ -454,6 +467,7 @@ class DailyBackupStore(context: Context, private val currentVersionCode: Int = 0
             .putBoolean("repairNeeded", next.repairNeeded)
             .putString("safetyCopyName", next.safetyCopyName)
             .putBoolean("retryDue", next.retryDue)
+            .apply { if (next.lastFailureRetryable == null) remove("lastFailureRetryable") else putBoolean("lastFailureRetryable", next.lastFailureRetryable) }
             .putString("runState", next.runState)
             .putString("runPhase", next.runPhase)
             .putLong("runStartedAt", next.runStartedAt)
@@ -525,7 +539,9 @@ class DailyBackupManager(
             enqueueRetryNow()
         } else if (settings.value.enabled &&
             settings.value.runState !in setOf("queued", "running") &&
-            DailyBackupSchedule.missedToday(settings.value.lastSuccessAt)) {
+            DailyBackupSchedule.missedToday(settings.value.lastSuccessAt) &&
+            !(settings.value.lastFailureRetryable == false &&
+              !DailyBackupSchedule.missedToday(settings.value.lastFailureAt))) {
             enqueueRetryNow()
         }
     }
@@ -826,8 +842,10 @@ class DailyBackupManager(
             store.update {
                 it.copy(
                     lastFailureAt = failedAt, lastStatus = message,
-                    repairNeeded = info.repairNeeded || it.repairNeeded,
-                    retryDue = true, runState = "failed",
+                    repairNeeded = info.repairNeeded,
+                    retryDue = info.retryable, lastFailureRetryable = info.retryable,
+                    enqueueState = if (info.retryable) it.enqueueState else null,
+                    runState = "failed",
                     runPhase = phase.name.lowercase(),
                     lastErrorClass = e.javaClass.simpleName,
                     lastFailurePhase = phase.name.lowercase(),
@@ -845,6 +863,7 @@ class DailyBackupManager(
                 error = info.plainMessage + safetyNote,
                 lastSuccessAt = s.lastSuccessAt,
                 repairNeeded = info.repairNeeded,
+                showRetry = info.retryable || info.retryAfterUserChange,
                 enabledSetting = s.notify,
                 atMillis = failedAt,
             )

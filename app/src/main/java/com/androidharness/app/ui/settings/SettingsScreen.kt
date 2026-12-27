@@ -3569,7 +3569,7 @@ private fun BackupPageSection(container: AppContainer) {
             }.isSuccess
             folderGrantFailed = !granted
             if (granted) {
-                container.dailyBackup.update { it.copy(folderUri = uri.toString(), repairNeeded = false, retryDue = it.retryDue || it.lastFailureAt > it.lastSuccessAt) }
+                container.dailyBackup.update { it.copy(folderUri = uri.toString(), repairNeeded = false, retryDue = it.retryDue || it.repairNeeded) }
             }
         }
     }
@@ -3601,8 +3601,9 @@ private fun BackupPageSection(container: AppContainer) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
+                    modifier = Modifier.weight(1f),
                     enabled = !backupRunning,
                     onClick = {
                         // Validate first: an invalid keep count blocks the backup and
@@ -3622,19 +3623,29 @@ private fun BackupPageSection(container: AppContainer) {
                     },
                 ) {
                     if (backupRunning) {
-                        CircularProgressIndicator(Modifier.width(16.dp), strokeWidth = 2.dp)
-                        Text("  Running: ${settings.runPhase ?: settings.runState}")
+CircularProgressIndicator(Modifier.width(16.dp), strokeWidth = 2.dp)
+                        Text(if (settings.runState == "queued") " Queued" else " Backing up", maxLines = 1, softWrap = false)
                     } else {
-                        Text(
+Text(
                             if (settings.repairNeeded || settings.retryDue) "Retry now"
                             else stringResource(R.string.daily_backup_now),
+                            maxLines = 1, softWrap = false,
                         )
                     }
                 }
-                OutlinedButton(onClick = { openRestore.launch(arrayOf("*/*")) }) {
-                    Text(stringResource(R.string.backup_action_restore))
+                OutlinedButton(onClick = { openRestore.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.backup_action_restore), maxLines = 1, softWrap = false)
                 }
             }
+            if (backupRunning) Text(
+                when (settings.runPhase) {
+                    "queued retry" -> "Queued, starting soon"
+                    "building archive" -> "Building archive"
+                    "publishing to destination and reading back" -> "Publishing and verifying"
+                    else -> settings.runPhase ?: settings.runState
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
             backupClickError?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error)
@@ -3692,7 +3703,7 @@ private fun BackupPageSection(container: AppContainer) {
                 }
                 if (settings.folderUri != null) {
                     OutlinedButton(onClick = {
-                        container.dailyBackup.update { it.copy(folderUri = null, repairNeeded = false, retryDue = it.retryDue || it.lastFailureAt > it.lastSuccessAt) }
+                        container.dailyBackup.update { it.copy(folderUri = null, repairNeeded = false, retryDue = it.retryDue || it.repairNeeded) }
                     }) { Text(stringResource(R.string.daily_backup_use_default)) }
                 }
             }
@@ -3703,9 +3714,12 @@ private fun BackupPageSection(container: AppContainer) {
                     color = MaterialTheme.colorScheme.error,
                 )
             }
-            if (settings.repairNeeded) {
+            if (settings.repairNeeded && settings.folderUri != null &&
+                context.contentResolver.persistedUriPermissions.none {
+                    it.uri.toString() == settings.folderUri && it.isReadPermission && it.isWritePermission
+                }) {
                 Text(
-                    "Backup destination needs repair. Android denied access, or the folder grant is stale. Choose the folder again to grant access, or use Downloads, then retry.",
+                    "Folder access expired. Re-grant this folder, or use Downloads.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
@@ -3796,13 +3810,13 @@ private fun BackupPageSection(container: AppContainer) {
         Icons.Rounded.Build,
         "Advanced",
         "Notifications, diagnostics, settings-only and chats-only backups",
-        anchors = setOf(R.string.settings_backup_title, R.string.settings_backup_chat_backup),
+        anchors = setOf(R.string.settings_backup_title, R.string.settings_backup_chat_backup, R.string.daily_backup_notify),
     ) {
         SettingsPanel(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(stringResource(R.string.daily_backup_notify), Modifier.padding(top = 12.dp))
+                        Text(stringResource(R.string.daily_backup_notify), Modifier.padding(top = 12.dp).settingsAnchor(R.string.daily_backup_notify))
                         Text(
                             stringResource(R.string.daily_backup_notify_desc),
                             style = MaterialTheme.typography.bodySmall,

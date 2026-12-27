@@ -1,6 +1,6 @@
 # AndroidHarness 2 handoff
 
-Last updated: 2026-12-25 (America/Chicago). This file is the cold-continuation
+Last updated: 2026-12-27 (America/Chicago). This file is the cold-continuation
 record for AndroidHarness 2. It contains no secrets: no keys, tokens,
 passwords, keystore material, or verification codes. Signing material lives
 outside the repo in CI secrets and the owner's local storage; never commit it.
@@ -337,3 +337,8 @@ and reports. Priority order:
    with the work, read back the pushed file, and report the commit link.
 5. Keep secrets out of the repo, this file, memory, and chat. Refer to
    credentials only by where they live, never by value.
+
+
+## 2026-12-27 v4.1-121/122
+- v4.1-121 commits f661c7c + 64d1609, Debug 52079079747, Release 52080672361, APK AndroidHarness2-4.1-121-arm64-v8a.apk 52,057,575 bytes SHA-256 d8894f9ec43190578bf4bb2a5abb5c62bb3154bf862627d39248824b2ea4a81b. Device proof Dec 27: cap abort worked, queued-retry loop and Restore wrap found.
+- v4.1-122 versionCode 162 skip-to-fit backup under 100 MB, retry-loop fix, UI/secret/heredoc fixes. Final run/APK hashes added post-release. Device proof owed: install over 121, manual backup succeeds under 100 MB with skip summary, no queued retry, Restore one line.

@@ -211,6 +211,7 @@ class SettingsBackupPolicyTest {
             java.io.IOException(secret) to "incomplete",
             java.security.GeneralSecurityException(secret) to "encryption",
             IllegalArgumentException(secret) to "provider",
+            IllegalArgumentException("too large: https://user:$secret@example.com/?api_key=$secret") to "provider",
             IllegalStateException(secret) to "try again",
         )
         for ((error, hint) in cases) {

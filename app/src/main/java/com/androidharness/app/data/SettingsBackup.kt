@@ -214,15 +214,14 @@ object SettingsBackupPolicy {
 fun settingsBackupExportError(error: Exception): String = when (error) {
     // Size errors carry only byte counts, never settings content, so the
     // actual size and limit can be shown instead of a generic hint.
-    is BackupArchiveCap.ExceededException -> "Export failed. ${error.message}"
+    is BackupArchiveCap.ExceededException -> "Export failed. Backup too large: at least ${error.actualBytes} bytes when stopped, over the 100 MB limit (${error.maxBytes} bytes). Partial backup deleted."
+    is BackupEncryption.TooLargeException -> "Export failed. Backup is too large: ${error.actualBytes} bytes, over the settings-backup limit (${error.maxBytes} bytes)."
     is SettingsBackupValidationException -> "Export failed. ${error.problem.hint}"
     is SettingsBackupCredentialsException -> "Export failed. Saved credentials could not be read. Check your API connections and search or voice keys."
     is SecurityException -> "Export failed. Choose a destination you can write to."
-    is java.io.IOException -> "Export failed. Check the destination and available space, then retry. Any partial file was deleted, so no incomplete backup remains."
+    is java.io.IOException -> "Export failed. Check the destination and available space, then retry. No incomplete backup was kept."
     is java.security.GeneralSecurityException -> "Export failed. Password encryption is unavailable on this device."
-    is IllegalArgumentException ->
-        if (error.message?.contains("too large") == true) "Export failed. ${error.message}"
-        else "Export failed. Check provider connections, model settings and password length."
+    is IllegalArgumentException -> "Export failed. Check provider connections, model settings and password length."
     else -> "Export failed. Check your settings and try again."
 }
 
@@ -459,13 +458,15 @@ class SettingsBackup(private val c: AppContainer) {
             BackupArchiveCap.requireWithinCap(encrypted.size.toLong())
             val raw = c.appContext.contentResolver.openOutputStream(uri, "wt")
                 ?: throw java.io.IOException("Cannot open backup destination.")
-            raw.use { BackupArchiveCap.CountingOutputStream(it).write(encrypted) }
-        } catch (e: Throwable) {
-            // Never leave a partial or oversized settings backup behind,
-            // including the empty document a picker may have created.
-            runCatching { c.appContext.contentResolver.delete(uri, null, null) }
-            runCatching { DocumentsContract.deleteDocument(c.appContext.contentResolver, uri) }
-            throw e
+            try {
+                raw.use { BackupArchiveCap.CountingOutputStream(it).write(encrypted) }
+            } catch (e: Throwable) {
+                // Delete only after successful open truncated destination;
+                // pre-open failure must preserve any prior backup there.
+                runCatching { c.appContext.contentResolver.delete(uri, null, null) }
+                runCatching { DocumentsContract.deleteDocument(c.appContext.contentResolver, uri) }
+                throw e
+            }
         } finally { password.fill('\u0000') }
     }
 
@@ -477,7 +478,7 @@ class SettingsBackup(private val c: AppContainer) {
                 while (true) {
                     val n = input.read(buffer)
                     if (n < 0) break
-                    require(out.size() + n <= BackupEncryption.MAX_BYTES) { "Backup is too large." }
+                    if (out.size() + n > BackupEncryption.MAX_BYTES) throw BackupEncryption.TooLargeException((out.size() + n).toLong())
                     out.write(buffer, 0, n)
                 }
                 out.toByteArray()

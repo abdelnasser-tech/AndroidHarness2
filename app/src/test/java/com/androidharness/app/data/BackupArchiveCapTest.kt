@@ -16,7 +16,8 @@ class BackupArchiveCapTest {
 
     @Test fun `cap is a true 100 MB and workspace limits sit under it`() {
         assertEquals(100L * 1024 * 1024, BackupArchiveCap.MAX_BYTES)
-        assertEquals(BackupArchiveCap.MAX_BYTES, FullBackupPolicy.MAX_TOTAL_BYTES)
+        assertEquals(64L * 1024 * 1024, FullBackupPolicy.MAX_TOTAL_BYTES)
+        assertTrue(FullBackupPolicy.MAX_TOTAL_BYTES < BackupArchiveCap.MAX_BYTES)
         assertEquals(16L * 1024 * 1024, FullBackupPolicy.MAX_FILE_BYTES)
     }
 

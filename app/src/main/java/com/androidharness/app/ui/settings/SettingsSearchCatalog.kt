@@ -728,7 +728,7 @@ internal val settingsControlEntries: List<SettingsSearchEntry> = listOfNotNull(
     SettingsSearchEntry(R.string.daily_backup_images, null, SettingsPage.BACKUP,
         "daily backup include images pictures photos archive chats", anchor = R.string.daily_backup_title),
     SettingsSearchEntry(R.string.daily_backup_notify, null, SettingsPage.BACKUP,
-        "daily backup notify notification success failure alert", anchor = R.string.daily_backup_title),
+        "daily backup notify notification success failure alert", anchor = R.string.daily_backup_notify),
     SettingsSearchEntry(R.string.daily_backup_now, null, SettingsPage.BACKUP,
         "daily backup now run immediately manual archive chats", anchor = R.string.daily_backup_title),
     SettingsSearchEntry(R.string.daily_backup_save_schedule, null, SettingsPage.BACKUP,

@@ -24,7 +24,7 @@ object FullBackupPolicy {
     /** Per-file workspace cap: repo blobs and other large binaries stay out. */
     const val MAX_FILE_BYTES = 16L * 1024 * 1024
     /** Raw workspace budget; the final archive is separately capped by [BackupArchiveCap]. */
-    const val MAX_TOTAL_BYTES = 100L * 1024 * 1024
+    const val MAX_TOTAL_BYTES = 64L * 1024 * 1024
     const val MAX_SKIPPED_NAMES = 50
 
     /** Directory names never carried, at any depth. */
@@ -114,7 +114,7 @@ object FullBackupPolicy {
             }
         val files = mutableListOf<Pair<String, File>>()
         var total = 0L
-        candidates.sortedBy { it.first }.forEach { (relative, file) ->
+        candidates.sortedWith(compareBy({it.second.length()},{it.first})).forEach { (relative, file) ->
             val size = file.length()
             if (total + size > maxTotalBytes) {
                 skipped += "$relative (backup size limit)" to size
@@ -123,10 +123,11 @@ object FullBackupPolicy {
                 files += relative to file
             }
         }
-        val sortedSkipped = skipped.sortedBy { it.first }
+        files.sortBy { it.first }
+        val sortedSkipped = skipped.sortedWith(compareByDescending<Pair<String,Long>>{it.second}.thenBy{it.first})
         return Selection(
             files = files,
-            skipped = sortedSkipped.take(MAX_SKIPPED_NAMES).map { it.first },
+            skipped = sortedSkipped.take(MAX_SKIPPED_NAMES).map { "${it.first} (${BackupArchiveCap.formatBytes(it.second)})" },
             totalSkipped = sortedSkipped.size,
             skippedBytes = sortedSkipped.sumOf { it.second },
         )

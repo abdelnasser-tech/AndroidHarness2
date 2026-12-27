@@ -25,13 +25,12 @@ object BackupEncryption {
 
     /** Bytes encryption adds: header plus GCM tag. */
     const val OVERHEAD_BYTES = HEADER_SIZE + TAG_BYTES
+    class TooLargeException(val actualBytes: Long, val maxBytes: Long = MAX_BYTES.toLong()) :
+        IllegalArgumentException("Backup is too large: $actualBytes bytes, over the settings-backup limit ($maxBytes bytes).")
 
     fun encrypt(plain: ByteArray, password: CharArray): ByteArray {
         require(password.size in MIN_PASSWORD_LENGTH..MAX_PASSWORD_LENGTH) { "Use a password between $MIN_PASSWORD_LENGTH and $MAX_PASSWORD_LENGTH characters." }
-        require(plain.size <= MAX_BYTES - OVERHEAD_BYTES) {
-            "Backup is too large: ${plain.size + OVERHEAD_BYTES} bytes encrypted, " +
-                "over the 4 MB settings-backup limit ($MAX_BYTES bytes)."
-        }
+        if (plain.size > MAX_BYTES - OVERHEAD_BYTES) throw TooLargeException(plain.size.toLong() + OVERHEAD_BYTES)
         val random = SecureRandom()
         val salt = ByteArray(16).also(random::nextBytes)
         val nonce = ByteArray(12).also(random::nextBytes)
@@ -40,12 +39,8 @@ object BackupEncryption {
     }
 
     fun decrypt(file: ByteArray, password: CharArray): ByteArray {
-        require(file.size in (HEADER_SIZE + TAG_BYTES)..MAX_BYTES) {
-            if (file.size > MAX_BYTES) {
-                "Backup is too large: ${file.size} bytes, over the 4 MB " +
-                    "settings-backup limit ($MAX_BYTES bytes)."
-            } else "Invalid backup size."
-        }
+        if (file.size > MAX_BYTES) throw TooLargeException(file.size.toLong())
+        require(file.size >= HEADER_SIZE + TAG_BYTES) { "Invalid backup size." }
         require(file.copyOfRange(0, magic.size).contentEquals(magic)) { "Unsupported settings backup." }
         require(password.size in MIN_PASSWORD_LENGTH..MAX_PASSWORD_LENGTH) { "Incorrect password or damaged backup." }
         return try {

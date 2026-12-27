@@ -32,7 +32,7 @@ import java.util.Locale
  *
  * Quoted Python heredocs (`python3 - <<'PY' ... PY`, also `python` and
  * `<<-"PY"`) get the analogous preflight: the same interpreter runs
- * `ast.parse` on the heredoc body (passed as one single-quoted argv string,
+ * `compile` on the heredoc body (passed as one single-quoted argv string,
  * re-encoded to bytes so a coding cookie behaves as it would on stdin)
  * immediately before the real execution, and a syntax error blocks it with
  * the same note/`false` shape. Only the quoted form is checked: an unquoted
@@ -330,7 +330,7 @@ internal object ShellScriptSyntaxGuard {
 
     /**
      * `python3 - <<'PY' ... PY`: syntax-check the heredoc body with the same
-     * interpreter's `ast.parse` before the script runs. Deliberately narrow,
+     * interpreter's `compile` before the script runs. Deliberately narrow,
      * anything else returns null (left untouched):
      * - the first argument word is exactly `-` (stdin script; `-c`/`-m`/flag
      *   shapes and a bare `python3 <<'PY'` are not checked),
@@ -354,7 +354,7 @@ internal object ShellScriptSyntaxGuard {
         val inSegment = heredocs.filter { it.operatorStart in segment.start until segment.end }
         if (inSegment.size != 1) return null
         val heredoc = inSegment.single()
-        if (!heredoc.quoted || !heredoc.terminated || heredoc.bodyStart < 0) return null
+        if (!heredoc.quoted || heredoc.ambiguousDelimiter || !heredoc.terminated || heredoc.bodyStart < 0) return null
         // A non-heredoc stdin redirect (< file, 0<&1, <>) could win over the
         // heredoc, making the checked body not the executed source.
         if (tokens.any { it.redirect && '<' in it.raw && !it.raw.matches(Regex("0?<<-?")) }) {
@@ -371,12 +371,12 @@ internal object ShellScriptSyntaxGuard {
         val escaped = body.replace("'", "'\\''")
         return Check(
             command = "$prefix${cmd.raw} -c " +
-                "'import ast,sys; ast.parse(sys.argv[1].encode(\"utf-8\",\"surrogateescape\"))' " +
+                "'import sys; compile(sys.argv[1] if sys.version_info[0]<3 else sys.argv[1].encode(\"utf-8\",\"surrogateescape\"),\"<stdin>\",\"exec\")' " +
                 "'$escaped'",
-            label = "$name ast.parse",
+            label = "$name compile",
             scriptValue = "$name heredoc",
             note = MARKER + " python syntax check failed for $name heredoc " +
-                "($name ast.parse); the script did not run. Fix the Python " +
+                "($name compile); the script did not run. Fix the Python " +
                 "syntax, then retry.]",
         )
     }
@@ -619,6 +619,7 @@ internal object ShellScriptSyntaxGuard {
         val delim: String,
         val stripTabs: Boolean,
         val quoted: Boolean,
+        val ambiguousDelimiter: Boolean = false,
     ) {
         var bodyStart: Int = -1
         var bodyEnd: Int = -1
@@ -722,7 +723,24 @@ internal object ShellScriptSyntaxGuard {
             if (j >= command.length || command[j] != quote) return null
             j++
         }
-        return HeredocInfo(i, delim, stripTabs, quoted = quote != null) to j
+        if (j >= command.length || command[j] in " \t\r\n;&|<>()") {
+            return HeredocInfo(i, delim, stripTabs, quoted = quote != null) to j
+        }
+        // Concatenated delimiter word <<'PY'x: true delim is PYx.
+        val full = StringBuilder(delim)
+        while (j < command.length && command[j] !in " \t\r\n;&|<>()") {
+            when (command[j]) {
+                '\'', '"' -> {
+                    val end = skipQuoted(command, j, command[j])
+                    val closed = end > j + 1 && end <= command.length && command[end - 1] == command[j]
+                    full.append(command.substring(j + 1, if (closed) end - 1 else end))
+                    j = end
+                }
+                '\\' -> { if (j + 1 < command.length && command[j + 1] != '\n') full.append(command[j + 1]); j += 2 }
+                else -> { full.append(command[j]); j++ }
+            }
+        }
+        return HeredocInfo(i, full.toString(), stripTabs, quoted = quote != null, ambiguousDelimiter = true) to j
     }
 
     /**
