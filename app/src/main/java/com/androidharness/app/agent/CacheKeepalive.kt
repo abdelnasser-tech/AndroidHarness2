@@ -360,8 +360,8 @@ internal object CacheKeepalivePolicy {
      * stale (Meta can change eviction under us) and re-probes
      * from the ladder instead of trusting or capping forever.
      */
-    val PROBE_LADDER_MINUTES = listOf(20, 25, 30, 45, 60, 90, 120)
-    const val PROBE_CAP_MINUTES = 120
+    val PROBE_LADDER_MINUTES = listOf(20, 25, 30, 45)
+    const val PROBE_CAP_MINUTES = 45
     const val EVIDENCE_STALE_MS = 30L * 24L * 60L * 60L * 1_000L
     /** Single-eviction ceiling is provisional; decays/retests after this. */
     const val PROVISIONAL_CEILING_TTL_MS = 7L * 24L * 60L * 60L * 1_000L
