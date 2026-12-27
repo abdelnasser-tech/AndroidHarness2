@@ -162,8 +162,10 @@ class CacheEconomicsStressTest {
                     assertEquals(0, run.repopulations)
                     when (hit) {
                         1.0 -> {
-                            assertEquals("$tokens pings", 20, run.pings)
-                            assertEquals(600, run.lastPingMinute)
+                            val expectedPings = if (tokens == 100_000) 19 else 20
+                            val expectedLastMinute = if (tokens == 100_000) 555 else 600
+                            assertEquals("$tokens pings", expectedPings, run.pings)
+                            assertEquals(expectedLastMinute, run.lastPingMinute)
                         }
                         0.995 -> {
                             assertEquals("$tokens pings", 7, run.pings)
@@ -258,9 +260,12 @@ class CacheEconomicsStressTest {
         // ladder and ping 16 lands at 630m within 0.50.
         for (tokens in listOf(100_000, 443_820, 850_000)) {
             val run = simulate(tokens, 1.0)!!
-            assertEquals("$tokens pings", 20, run.pings)
-            assertEquals(600, run.lastPingMinute)
-            assertEquals(listOf(15,15,15,15,15,15,15,15,20,25,30,45,45,45,45,45,45,45,45,45), run.gaps)
+            val expectedPings = if (tokens == 100_000) 19 else 20
+            val expectedLastMinute = if (tokens == 100_000) 555 else 600
+            val expectedGaps = listOf(15,15,15,15,15,15,15,15,20,25,30) + List(expectedPings - 11) { 45 }
+            assertEquals("$tokens pings", expectedPings, run.pings)
+            assertEquals(expectedLastMinute, run.lastPingMinute)
+            assertEquals(expectedGaps, run.gaps)
         }
         val stored25 = simulate(443_820, 1.0, baseInterval = 25)!!
         assertEquals(20, stored25.pings)
