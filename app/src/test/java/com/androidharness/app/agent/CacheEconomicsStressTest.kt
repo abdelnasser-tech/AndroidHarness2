@@ -156,14 +156,14 @@ class CacheEconomicsStressTest {
                     // miss. Exact counts are scale-invariant.
                     assertTrue("$tokens/$hit spent ${run.spentUsd} over base budget",
                         run.spentUsd <=
-                            CacheKeepalivePolicy.BASE_BUDGET_FRACTION *
+                            CacheKeepalivePolicy.OVERNIGHT_BUDGET_FRACTION *
                             run.coldMissExtraUsd + 1e-9)
                     assertTrue(run.spentUsd < run.coldMissExtraUsd)
                     assertEquals(0, run.repopulations)
                     when (hit) {
                         1.0 -> {
-                            assertEquals("$tokens pings", 16, run.pings)
-                            assertEquals(630, run.lastPingMinute)
+                            assertEquals("$tokens pings", 20, run.pings)
+                            assertEquals(600, run.lastPingMinute)
                         }
                         0.995 -> {
                             assertEquals("$tokens pings", 7, run.pings)
@@ -198,7 +198,7 @@ class CacheEconomicsStressTest {
         assertEquals(15, CacheKeepalivePolicy.START_INTERVAL_MINUTES)
         assertEquals(15, CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES)
         assertEquals(120, CacheKeepalivePolicy.DENSE_PHASE_MINUTES)
-        assertEquals(listOf(20, 25, 30, 45, 60, 90, 120),
+        assertEquals(listOf(20, 25, 30, 45),
             CacheKeepalivePolicy.PROBE_LADDER_MINUTES)
         // Stored 10/15/25 are auto (dense 15); >=30 is the user's
         // sparse opt-out and is kept exact, even in the dense phase.
@@ -231,9 +231,9 @@ class CacheEconomicsStressTest {
         }
         assertEquals(
             listOf(15, 15, 15, 15, 15, 15, 15, 15,
-                20, 25, 30, 45, 60, 90, 120, 120), gaps)
-        assertEquals(630, minute)
-        assertEquals(630, CacheKeepalivePolicy.probeCoverageMinutes(16))
+                20, 25, 30, 45, 45, 45, 45, 45), gaps)
+        assertEquals(420, minute)
+        assertEquals(420, CacheKeepalivePolicy.probeCoverageMinutes(16))
         assertEquals(0, CacheKeepalivePolicy.probeCoverageMinutes(0))
         assertEquals(15, CacheKeepalivePolicy.probeCoverageMinutes(1))
         assertEquals(120, CacheKeepalivePolicy.probeCoverageMinutes(8))
@@ -248,7 +248,7 @@ class CacheEconomicsStressTest {
             15, 300, 12, capped, now))
         val proven90 = CacheKeepalivePolicy.Evidence(
             provenSurvivalMinutes = 90, updatedAt = now)
-        assertEquals(90, CacheKeepalivePolicy.nextIntervalMinutes(
+        assertEquals(45, CacheKeepalivePolicy.nextIntervalMinutes(
             15, 300, 9, proven90, now))
     }
 
@@ -258,13 +258,13 @@ class CacheEconomicsStressTest {
         // ladder and ping 16 lands at 630m within 0.50.
         for (tokens in listOf(100_000, 443_820, 850_000)) {
             val run = simulate(tokens, 1.0)!!
-            assertEquals("$tokens pings", 16, run.pings)
-            assertEquals(630, run.lastPingMinute)
-            assertEquals(listOf(15,15,15,15,15,15,15,15,20,25,30,45,60,90,120,120), run.gaps)
+            assertEquals("$tokens pings", 20, run.pings)
+            assertEquals(600, run.lastPingMinute)
+            assertEquals(listOf(15,15,15,15,15,15,15,15,20,25,30,45,45,45,45,45,45,45,45,45), run.gaps)
         }
         val stored25 = simulate(443_820, 1.0, baseInterval = 25)!!
-        assertEquals(16, stored25.pings)
-        assertEquals(630, stored25.lastPingMinute)
+        assertEquals(20, stored25.pings)
+        assertEquals(600, stored25.lastPingMinute)
         // Short idle spans only buy the pings that fit.
         assertEquals(0, simulate(443_820, 1.0, idleMinutes = 14)!!.pings)
         assertEquals(1, simulate(443_820, 1.0, idleMinutes = 15)!!.pings)
