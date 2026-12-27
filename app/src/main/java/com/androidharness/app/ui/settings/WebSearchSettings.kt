@@ -618,6 +618,21 @@ Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         }
     }
 }
+Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Text("Search frequency", style = MaterialTheme.typography.bodySmall)
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        listOf(false to "Standard", true to "Search more").forEach { (v, label) ->
+            if (settings.searchMoreNudge == v) {
+                Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(label) }
+            } else {
+                OutlinedButton(onClick = { scope.launch { container.settings.setSearchMoreNudge(v) } }) { Text(label) }
+            }
+        }
+    }
+}
 }
 }
 }
