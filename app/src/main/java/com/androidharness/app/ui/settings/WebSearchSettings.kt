@@ -613,7 +613,7 @@ Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (selected) {
                 Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(label) }
             } else {
-                OutlinedButton(onClick = onClick) { Text(label) }
+                OutlinedButton(onClick = { onClick() }) { Text(label) }
             }
         }
     }
