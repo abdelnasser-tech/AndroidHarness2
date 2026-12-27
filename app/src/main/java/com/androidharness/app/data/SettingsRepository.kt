@@ -129,6 +129,7 @@ val searchTrioEngineCount: Int = 3,
 val searchTrioCount: Int = 10,
 val searchTrioMaxAttempts: Int = 3,
 val serpApiAiMode: Boolean = false,
+val serpApiAutoMode: Boolean = false,
 val browserAiModeSettleMs: Int = 7_200,
     val searchMoreNudge: Boolean = false,
     val maxIntelligenceNudge: Boolean = false,
@@ -541,6 +542,7 @@ val SEARCH_TRIO_ENGINE_COUNT = intPreferencesKey("search_trio_engine_count")
 val SEARCH_TRIO_COUNT = intPreferencesKey("search_trio_count")
 val SEARCH_TRIO_MAX_ATTEMPTS = intPreferencesKey("search_trio_max_attempts")
 val SERPAPI_AI_MODE = booleanPreferencesKey("serpapi_ai_mode")
+val SERPAPI_AUTO_MODE = booleanPreferencesKey("serpapi_auto_mode")
 val BROWSER_AI_MODE_SETTLE_MS = intPreferencesKey("browser_ai_mode_settle_ms")
 val SEARCH_MORE_NUDGE = booleanPreferencesKey("search_more_nudge")
 val MAX_INTELLIGENCE_NUDGE = booleanPreferencesKey("max_intelligence_nudge")
@@ -745,6 +747,7 @@ searchTrioEngineCount = (prefs[Keys.SEARCH_TRIO_ENGINE_COUNT] ?: 3).coerceIn(1, 
 searchTrioCount = (prefs[Keys.SEARCH_TRIO_COUNT] ?: 10).coerceIn(3, 20),
 searchTrioMaxAttempts = (prefs[Keys.SEARCH_TRIO_MAX_ATTEMPTS] ?: 3).coerceIn(1, 3),
 serpApiAiMode = prefs[Keys.SERPAPI_AI_MODE] ?: false,
+serpApiAutoMode = prefs[Keys.SERPAPI_AUTO_MODE] ?: false,
 browserAiModeSettleMs = (prefs[Keys.BROWSER_AI_MODE_SETTLE_MS] ?: 7_200).coerceIn(0, 20_000),
 searchMoreNudge = prefs[Keys.SEARCH_MORE_NUDGE] ?: false,
         maxIntelligenceNudge = prefs[Keys.MAX_INTELLIGENCE_NUDGE] ?: false,
@@ -953,6 +956,7 @@ p[Keys.SEARCH_TRIO_ENGINE_COUNT] = s.searchTrioEngineCount.coerceIn(1, 3)
 p[Keys.SEARCH_TRIO_COUNT] = s.searchTrioCount.coerceIn(3, 20)
 p[Keys.SEARCH_TRIO_MAX_ATTEMPTS] = s.searchTrioMaxAttempts.coerceIn(1, 3)
 p[Keys.SERPAPI_AI_MODE] = s.serpApiAiMode
+p[Keys.SERPAPI_AUTO_MODE] = s.serpApiAutoMode
 p[Keys.BROWSER_AI_MODE_SETTLE_MS] = s.browserAiModeSettleMs.coerceIn(0, 20_000)
 p[Keys.SEARCH_MORE_NUDGE] = s.searchMoreNudge
         p[Keys.MAX_INTELLIGENCE_NUDGE] = s.maxIntelligenceNudge
@@ -1114,6 +1118,11 @@ context.settingsStore.edit { it[Keys.SEARCH_TRIO_MAX_ATTEMPTS] = v }
 suspend fun setSerpApiAiMode(enabled: Boolean) {
 SearchControls.serpApiAiMode = enabled
 context.settingsStore.edit { it[Keys.SERPAPI_AI_MODE] = enabled }
+}
+
+suspend fun setSerpApiAutoMode(enabled: Boolean) {
+SearchControls.serpApiAutoMode = enabled
+context.settingsStore.edit { it[Keys.SERPAPI_AUTO_MODE] = enabled }
 }
 
 suspend fun setBrowserAiModeSettleMs(ms: Int) {
