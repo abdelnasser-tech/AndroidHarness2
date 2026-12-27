@@ -26,14 +26,14 @@ class DataWorkspaceManagersExtractionTest {
         val app = source("HarnessApp.kt")
         val delegates = listOf(
             "val images = buildImages()",
-            "val imageText = buildImageText()",
+            "val imageText by lazy { buildImageText() }",
             "val sessions = buildSessions()",
             "val memory = buildMemory()",
             "val chatModels = buildChatModels()",
             "val chatBackup by lazy { buildChatBackup() }",
             "val fullBackup by lazy { buildFullBackup() }",
             "val dailyBackup by lazy { buildDailyBackup() }",
-            "val snippets = buildSnippets()",
+            "val snippets by lazy { buildSnippets() }",
             "val sshConnections = buildSshConnections()",
             "val workspace = buildWorkspace()",
             "val fileHistory = buildFileHistory()",

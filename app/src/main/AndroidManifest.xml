@@ -314,14 +314,14 @@
             android:permission="android.permission.BIND_VOICE_INTERACTION"
             android:exported="true" />
         <!-- Android requires an assistant to name a recognizer; this one declines
-             politely (ERROR_CLIENT, never opens the microphone, holds no data),
-             so an arbitrary binder gains nothing. No BIND_* permission is added:
-             there is no platform bind permission for RecognitionService that the
-             system assistant flow is documented to hold, and a wrong one would
-             silently drop the app from the assistant list. -->
+             politely (ERROR_CLIENT, never opens the microphone, holds no data).
+             Guarded by the platform speech-recognition bind permission, which
+             only the system holds, so arbitrary apps cannot bind to it; the
+             assistant flow binds as the system and is unaffected. -->
         <service
             android:name=".assistant.HarnessRecognitionService"
             android:label="@string/assistant_service_label"
+            android:permission="android.permission.BIND_SPEECH_RECOGNITION_SERVICE"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.speech.RecognitionService" />

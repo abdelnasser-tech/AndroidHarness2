@@ -3,6 +3,7 @@ package com.androidharness.app
 import android.app.Application.ActivityLifecycleCallbacks
 import androidx.compose.foundation.ComposeFoundationFlags
 import androidx.compose.foundation.ExperimentalFoundationApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -51,16 +52,16 @@ internal fun HarnessApp.runStartup(memoryScope: CoroutineScope, publish: (AppCon
     // screen's path; failure leaves rows unknown and retries next
     // start, never blocks startup or touches history.
     memoryScope.launch {
-        runCatching {
+        runCatchingStartup {
             container.sessions.backfillProviderAttribution(
                 container.providers.providers.first(),
             )
         }
     }
     // A force stop clears every alarm without telling the app, so set them again on each start.
-    memoryScope.launch { runCatching { container.reminders.rescheduleAll() } }
+    memoryScope.launch { runCatchingStartup { container.reminders.rescheduleAll() } }
     // WorkManager survives reboot; re-anchor after force-stop or time changes.
-    memoryScope.launch { runCatching { container.dailyBackup.reschedule() } }
+    memoryScope.launch { runCatchingStartup { container.dailyBackup.reschedule() } }
     com.androidharness.app.plugins.PluginAutoUpdateScheduler.schedule(this)
     // Foreground/resume trigger, in addition to the app-start pass and
     // the hourly worker: a long-lived process that is only resumed
@@ -78,13 +79,28 @@ internal fun HarnessApp.runStartup(memoryScope: CoroutineScope, publish: (AppCon
     // saved toggle/interval, and refresh stale catalogs shortly after
     // start, away from the first screen's work. Silent either way.
     memoryScope.launch {
-        runCatching {
+        runCatchingStartup {
             val saved = container.settings.settings.first()
             com.androidharness.app.data.ModelAutoRefreshScheduler.schedule(
                 this@runStartup, saved.modelAutoRefreshEnabled, saved.modelAutoRefreshIntervalHours,
             )
         }
         kotlinx.coroutines.delay(20_000)
-        runCatching { container.providers.refreshAllStaleCatalogs() }
+        runCatchingStartup { container.providers.refreshAllStaleCatalogs() }
     }
 }
+
+/**
+ * runCatching for startup work that must not swallow cancellation:
+ * a cancelled startup coroutine stays cancelled (structured
+ * concurrency), every other failure is contained exactly as
+ * runCatching contained it.
+ */
+internal suspend inline fun <T> runCatchingStartup(block: suspend () -> T): Result<T> =
+    try {
+        Result.success(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Result.failure(e)
+    }

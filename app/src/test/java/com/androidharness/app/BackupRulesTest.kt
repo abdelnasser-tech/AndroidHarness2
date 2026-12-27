@@ -42,6 +42,7 @@ class BackupRulesTest {
         "database" to "debug-log.db",
         "file" to "provider-debug-traces.enc",
         "file" to "cache-prefix-snapshots",
+        "file" to "cache-state-v1.tsv",
         "file" to "workspace-file-history",
         "file" to "config-bindings.json",
         "file" to "config",

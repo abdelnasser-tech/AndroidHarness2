@@ -55,6 +55,7 @@
     <exclude domain="file" path="provider-debug-traces.enc" />
     <exclude domain="file" path="cache-prefix-snapshots" />
     <exclude domain="file" path="cache-prefix-snapshots.tsv" />
+    <exclude domain="file" path="cache-state-v1.tsv" />
     <exclude domain="file" path="workspace-file-history" />
     <exclude domain="file" path=".harness-scratch" />
     <exclude domain="file" path="daily-backup-staging" />
@@ -93,6 +94,7 @@
     <exclude domain="file" path="provider-debug-traces.enc" />
     <exclude domain="file" path="cache-prefix-snapshots" />
     <exclude domain="file" path="cache-prefix-snapshots.tsv" />
+    <exclude domain="file" path="cache-state-v1.tsv" />
     <exclude domain="file" path="workspace-file-history" />
     <exclude domain="file" path=".harness-scratch" />
     <exclude domain="file" path="daily-backup-staging" />

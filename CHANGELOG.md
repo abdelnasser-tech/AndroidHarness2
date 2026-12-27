@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.1-136 (versionCode 176)
+- HarnessRecognitionService now guarded by android.permission.BIND_SPEECH_RECOGNITION_SERVICE, the platform bind permission only the system holds, so arbitrary apps cannot bind to the declining recognizer stub; assistant flow binds as system.
+- Backup and data-extraction rules now also exclude cache-state-v1.tsv (routing metadata) in legacy backup, cloud backup, and device transfer, alongside the existing token/trust/debug exclusions.
+- Startup runCatching no longer swallows CancellationException: runCatchingStartup rethrows cancellation, contains other failures as before.
+- AppContainer declaration order documented as load-bearing and pinned by extraction tests; non-critical managers (Edge voice catalogue/version, editor draft/tab stores, image text, snippets) are lazy so cold start skips constructing them until first use.
+
 ## 4.1-135 (versionCode 175)
 - About page now identifies AndroidHarness 2 (AH2), Abdelnasser fork abdelnasser-tech/AndroidHarness2 based on Sanuu7/AndroidHarness 096fcfd2 Dec 19 2026 MIT, package com.androidharness.app2 arm64-v8a, with capabilities list: root shell, JADX decompile, skills/plugins/MCP, memory, cache diagnostics, device incident, backup.
 - Self-model in env_status is strength-first and unlimited by design: routes before any limit claim, UI automation last resort not forbidden, limits only proven hard limits with evidence, policy caps named honestly and routed around. Ephemeral tool-result guidance only, no frozen prefix change.

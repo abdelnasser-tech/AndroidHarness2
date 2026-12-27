@@ -61,15 +61,15 @@ class AppStartupExtractionTest {
             "com.androidharness.app.data.env.StorageGate.installPrivilegedRoute { cwd ->",
             "memoryScope.launch { container.settings.ensureRumbleCombo() }",
             "container.sessions.backfillProviderAttribution(",
-            "memoryScope.launch { runCatching { container.reminders.rescheduleAll() } }",
-            "memoryScope.launch { runCatching { container.dailyBackup.reschedule() } }",
+            "memoryScope.launch { runCatchingStartup { container.reminders.rescheduleAll() } }",
+            "memoryScope.launch { runCatchingStartup { container.dailyBackup.reschedule() } }",
             "com.androidharness.app.plugins.PluginAutoUpdateScheduler.schedule(this)",
             "registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {",
             "override fun onActivityResumed(activity: android.app.Activity) { container.onForeground() }",
             "val saved = container.settings.settings.first()",
             "com.androidharness.app.data.ModelAutoRefreshScheduler.schedule(",
             "kotlinx.coroutines.delay(20_000)",
-            "runCatching { container.providers.refreshAllStaleCatalogs() }",
+            "runCatchingStartup { container.providers.refreshAllStaleCatalogs() }",
         )
         val indices = sequence.map { literal ->
             val index = startup.indexOf(literal)

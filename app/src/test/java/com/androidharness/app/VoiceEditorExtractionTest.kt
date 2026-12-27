@@ -27,12 +27,12 @@ class VoiceEditorExtractionTest {
         val app = source("HarnessApp.kt")
         val delegates = listOf(
             "val voiceProviders = buildVoiceProviders()",
-            "val edgeVoices = buildEdgeVoices()",
-            "val edgeVersion = buildEdgeVersion()",
+            "val edgeVoices by lazy { buildEdgeVoices() }",
+            "val edgeVersion by lazy { buildEdgeVersion() }",
             "val tts = buildTts()",
             "internal val editorScope = buildEditorScope()",
-            "internal val editorDrafts = buildEditorDrafts()",
-            "internal val editorTabs = buildEditorTabs()",
+            "internal val editorDrafts by lazy { buildEditorDrafts() }",
+            "internal val editorTabs by lazy { buildEditorTabs() }",
             "val localModels = buildLocalModels()",
             "val chatGpt = buildChatGpt()",
             "val providers: ProviderRepository = buildProviders()",

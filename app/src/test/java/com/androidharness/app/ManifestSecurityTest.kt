@@ -55,7 +55,6 @@ class ManifestSecurityTest {
     fun exportedComponentsAreGatedOrDocumentedExceptions() {
         val documented = setOf(
             ".MainActivity", ".ShareToChat",
-            ".assistant.HarnessRecognitionService",
         )
         val manifest = parse("src/main/AndroidManifest.xml")
         val exported = listOf("activity", "activity-alias", "service", "receiver", "provider")
@@ -66,6 +65,11 @@ class ManifestSecurityTest {
             .map { it.android("name") }
             .toSet()
         assertTrue("ungated exported: $ungated", ungated == documented)
+        val recognition = exported.single { it.android("name") == ".assistant.HarnessRecognitionService" }
+        assertEquals(
+            "android.permission.BIND_SPEECH_RECOGNITION_SERVICE",
+            recognition.android("permission"),
+        )
         val shizuku = exported.single { it.android("name") == "rikka.shizuku.ShizukuProvider" }
         assertEquals(
             "android.permission.INTERACT_ACROSS_USERS_FULL",

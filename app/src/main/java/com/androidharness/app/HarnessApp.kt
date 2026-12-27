@@ -63,6 +63,16 @@ class HarnessApp : Application() {
     }
 }
 
+/**
+ * Declaration order below is load-bearing: builders and init blocks
+ * read only members declared earlier. Do not reorder declarations
+ * without updating the extraction tests that pin this order
+ * (VoiceEditorExtractionTest, DataWorkspaceManagersExtractionTest,
+ * AppStartupExtractionTest); they fail if the sequence changes.
+ * Non-critical managers (Edge voice catalogue/version, editor
+ * draft/tab stores, image text, snippets) are lazy so cold start
+ * does not construct them until first use.
+ */
 class AppContainer(val appContext: Context) {
     /** Shared scope for unmanaged IO work, supervised by [BackgroundWork]. */
     internal val ioScope = BackgroundWork.ioScope("container")
@@ -111,17 +121,17 @@ class AppContainer(val appContext: Context) {
     /** Voice providers (speech-to-text and text-to-speech) with per-provider keys. Delegates to [buildVoiceProviders] in VoiceEditorWiring.kt. */
     val voiceProviders = buildVoiceProviders()
     /** Microsoft Edge voice catalogue, cached on disk for a day. Delegates to [buildEdgeVoices] in VoiceEditorWiring.kt. */
-    val edgeVoices = buildEdgeVoices()
+    val edgeVoices by lazy { buildEdgeVoices() }
     /** Keeps the advertised Edge build current so read-aloud is not refused. Delegates to [buildEdgeVersion] in VoiceEditorWiring.kt. */
-    val edgeVersion = buildEdgeVersion()
+    val edgeVersion by lazy { buildEdgeVersion() }
     /** Reads assistant replies with Android TTS or the selected voice provider. Delegates to [buildTts] in VoiceEditorWiring.kt. */
     val tts = buildTts()
     /** Delegates to [buildEditorScope] in VoiceEditorWiring.kt. */
     internal val editorScope = buildEditorScope()
     /** Delegates to [buildEditorDrafts] in VoiceEditorWiring.kt. */
-    internal val editorDrafts = buildEditorDrafts()
+    internal val editorDrafts by lazy { buildEditorDrafts() }
     /** Delegates to [buildEditorTabs] in VoiceEditorWiring.kt. */
-    internal val editorTabs = buildEditorTabs()
+    internal val editorTabs by lazy { buildEditorTabs() }
     /** Delegates to [buildLocalModels] in VoiceEditorWiring.kt. */
     val localModels = buildLocalModels()
     /** Delegates to [buildChatGpt] in VoiceEditorWiring.kt; its callbacks read runManager at call time, as before. */
@@ -137,7 +147,7 @@ class AppContainer(val appContext: Context) {
     /** Delegates to [buildImages] in DataWorkspaceManagers.kt. */
     val images = buildImages()
     /** On-device text reading for models that cannot see images. Delegates to [buildImageText] in DataWorkspaceManagers.kt. */
-    val imageText = buildImageText()
+    val imageText by lazy { buildImageText() }
     /** Delegates to [buildSessions] in DataWorkspaceManagers.kt. */
     val sessions = buildSessions()
     /** Delegates to [buildMemory] in DataWorkspaceManagers.kt. */
@@ -158,7 +168,7 @@ class AppContainer(val appContext: Context) {
     /** Delegates to [buildDailyBackup] in DataWorkspaceManagers.kt; still lazy. */
     val dailyBackup by lazy { buildDailyBackup() }
     /** Delegates to [buildSnippets] in DataWorkspaceManagers.kt. */
-    val snippets = buildSnippets()
+    val snippets by lazy { buildSnippets() }
 
     /** Delegates to [buildSshConnections] in DataWorkspaceManagers.kt. */
     val sshConnections = buildSshConnections()
