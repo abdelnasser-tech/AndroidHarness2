@@ -448,6 +448,58 @@ internal object ShellScriptSyntaxGuard {
                 }
                 j - i
             }
+            "doas" -> {
+                var j = i + 1
+                while (true) {
+                    val v = word(j)?.value ?: break
+                    when {
+                        v == "--" -> { j = after(j); break }
+                        v == "-u" || v == "-C" -> j = after(after(j))
+                        v in setOf("-L", "-n", "-s") -> j = after(j)
+                        v.startsWith("-") -> return -1
+                        else -> break
+                    }
+                }
+                j - i
+            }
+            "flock" -> {
+                var j = i + 1
+                while (true) {
+                    val v = word(j)?.value ?: return -1
+                    when {
+                        v in setOf("-w", "--timeout", "-E", "--conflict-exit-code") ->
+                            j = after(after(j))
+                        v.startsWith("--timeout=") || v.startsWith("--conflict-exit-code=") ->
+                            j = after(j)
+                        v in setOf("-s", "-x", "-n", "-u", "-o", "-e", "--shared",
+                            "--exclusive", "--nonblock", "--nb", "--unlock", "--close",
+                            "--no-fork", "-F") -> j = after(j)
+                        v.startsWith("-") && v != "-" -> return -1
+                        else -> break
+                    }
+                }
+                if (word(j) == null) return -1
+                after(j) - i // also consume the lockfile/fd
+            }
+            "runuser" -> {
+                var j = i + 1
+                while (true) {
+                    val v = word(j)?.value ?: break
+                    when {
+                        v == "--" -> { j = after(j); break }
+                        v in setOf("-u", "--user", "-g", "--group", "-G", "--supp-group",
+                            "-s", "--shell") -> j = after(after(j))
+                        v.startsWith("--user=") || v.startsWith("--group=") ||
+                            v.startsWith("--supp-group=") || v.startsWith("--shell=") ->
+                            j = after(j)
+                        v in setOf("-l", "--login", "-m", "-p", "--preserve-environment",
+                            "--pty", "-P", "--reset-env", "-w") -> j = after(j)
+                        v.startsWith("-") -> return -1 // -c/--command: inline command, not a script file
+                        else -> break
+                    }
+                }
+                j - i
+            }
             else -> null
         }
     }
