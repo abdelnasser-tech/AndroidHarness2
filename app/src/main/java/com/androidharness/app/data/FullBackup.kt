@@ -22,7 +22,7 @@ import java.nio.file.Files
  */
 object FullBackupPolicy {
     const val MAX_FILE_BYTES = 64L * 1024 * 1024
-    const val MAX_TOTAL_BYTES = 1024L * 1024 * 1024
+    const val MAX_TOTAL_BYTES = 100L * 1024 * 1024
     const val MAX_SKIPPED_NAMES = 50
 
     /** Directory names never carried, at any depth. */
