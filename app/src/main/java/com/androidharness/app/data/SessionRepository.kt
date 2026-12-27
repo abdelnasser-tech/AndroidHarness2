@@ -47,8 +47,85 @@ internal object FindInChatSearch {
         Role.USER.name -> com.androidharness.app.core.response.UserMessageContent.visibleText(row.text)
         else -> row.text
     }
+
+    // Final assistant bodies often quote the tool/memory output they are
+    // summarising (Search result cards, Memory ID/Folder/Keywords dumps,
+    // .harness/attachments paths, stdout JSON). That quoted dump is not
+    // prose: default search strips it so a query that only occurs inside
+    // the quote does not surface the message, and snippets centre on the
+    // prose match. Tools opt-in searches the full raw text instead.
+    private val dumpBlockStart = Regex(
+        "(?i)^\\s*(search result|tool result|tool output|harness context)\\b.*")
+    private val dumpLine = Regex(
+        "(?i)(" +
+            "memory id\\s*[:`]|" +
+            "\\[folder\\s*:|\\[keywords\\s*:|" +
+            "-\\s*folder\\s*:.*keywords\\s*:|" +
+            "^\\s*[-*•]?\\s*id\\s*:\\s*`?[0-9a-f]{8}-[0-9a-f-]{20,}|" +
+            "^\\s*keywords\\s*:|" +
+            "\\.harness/attachments/|" +
+            "^\\s*package:[a-z][\\w.]*\\s*$|" +
+            "^\\s*(stdout|stderr|exit[_ ]?code)\\s*[:=]|" +
+            "<harness-context>|^\\s*\\[harness context" +
+            ")")
+    private val jsonWall = Regex("^\\s*\\{.*\"(stdout|stderr|exitCode|exit_code)\"")
+    private val attachmentPath = Regex("\\S*(?:\\.harness/)?attachments/\\S+")
+    private val uuidToken = Regex("`?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`?")
+    private val dumpFenceLabels = setOf("tool", "output", "log", "json", "shell", "bash", "sh", "console", "text", "stdout")
+
+    fun stripEmbeddedDumps(text: String): String {
+        val out = ArrayList<String>()
+        var skippingBlock = false
+        var fenceLabel: String? = null
+        var fenceBuffer: ArrayList<String>? = null
+        for (line in text.lines()) {
+            val trimmed = line.trim()
+            if (fenceBuffer != null) {
+                if (trimmed.startsWith("```")) {
+                    val body = fenceBuffer.joinToString("\n")
+                    val isDump = fenceLabel in dumpFenceLabels ||
+                        dumpLine.containsMatchIn(body) || jsonWall.containsMatchIn(body)
+                    if (!isDump) {
+                        out += "```" + fenceLabel.orEmpty()
+                        out += fenceBuffer
+                        out += "```"
+                    }
+                    fenceBuffer = null
+                    fenceLabel = null
+                } else fenceBuffer += line
+                continue
+            }
+            if (trimmed.startsWith("```")) {
+                fenceLabel = trimmed.removePrefix("```").trim().lowercase()
+                fenceBuffer = ArrayList()
+                continue
+            }
+            if (skippingBlock) {
+                if (trimmed.isEmpty()) skippingBlock = false
+                continue
+            }
+            if (dumpBlockStart.containsMatchIn(line)) { skippingBlock = true; continue }
+            if (dumpLine.containsMatchIn(line) || jsonWall.containsMatchIn(line)) continue
+            val cleaned = attachmentPath.replace(uuidToken.replace(line, " "), " ")
+                .replace(Regex("[ \\t]{2,}"), " ").trimEnd()
+            // A line that was only a path/ID/table scaffolding leaves no prose.
+            if (cleaned.isNotBlank() && cleaned.replace(Regex("[|\\s`-]"), "").isNotEmpty()) out += cleaned
+            else if (trimmed.isEmpty()) out += ""
+        }
+        // Unterminated fence: keep it only if it does not look like a dump.
+        fenceBuffer?.let { buffer ->
+            val body = buffer.joinToString("\n")
+            if (fenceLabel !in dumpFenceLabels && !dumpLine.containsMatchIn(body)) out += buffer
+        }
+        return out.joinToString("\n").replace(Regex("\\n{3,}"), "\n\n").trim()
+    }
+
+    /** Default-scope text: user body as-is, assistant prose without quoted dumps. */
+    fun proseText(row: MessageEntity): String =
+        if (row.role == Role.ASSISTANT.name) stripEmbeddedDumps(visibleText(row)) else visibleText(row)
+
     fun searchableText(row: MessageEntity, includeToolsAndThoughts: Boolean): String =
-        if (!includeToolsAndThoughts) visibleText(row)
+        if (!includeToolsAndThoughts) proseText(row)
         else listOf(row.text, row.thinking, row.toolCallsJson, row.toolName.orEmpty()).joinToString("\n")
     /** Persisted intermediate assistant rounds carry toolCallsJson even though toolCallId is null. */
     fun isVisibleMessage(row: MessageEntity): Boolean {
@@ -655,7 +732,7 @@ class SessionRepository(
         // user + final assistant only, no tool/memory/harness duplicates.
         val rows = FindInChatSearch.filter(candidates, q, false, FindRoleFilter.ALL, candidateLimit, exactPhrase = fuzzy)
             .distinctBy { it.id }
-            .distinctBy { Triple(it.sessionId, it.createdAt, FindInChatSearch.visibleText(it)) }
+            .distinctBy { Triple(it.sessionId, it.createdAt, FindInChatSearch.proseText(it)) }
             .take(limit)
         if (rows.isEmpty()) return emptyList()
         val matches = db.dao().sessionsByIds(rows.map { it.sessionId }.distinct()).associateBy { it.id }
@@ -664,7 +741,9 @@ class SessionRepository(
                 messageId = row.id,
                 sessionId = row.sessionId,
                 sessionTitle = matches[row.sessionId]?.title.orEmpty(),
-                text = FindInChatSearch.visibleText(row),
+                // Snippet source is the same stripped prose that matched,
+                // never the quoted Search result/memory/attachment dump.
+                text = FindInChatSearch.proseText(row),
                 createdAt = row.createdAt,
                 kind = ConversationConfig.decode(matches[row.sessionId]?.conversationJson).kind,
                 role = row.role,

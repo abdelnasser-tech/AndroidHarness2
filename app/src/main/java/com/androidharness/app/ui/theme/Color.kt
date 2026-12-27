@@ -18,6 +18,15 @@ import androidx.compose.ui.graphics.Color
  * chips/badges is exactly what made the old design feel noisy.
  */
 
+/**
+ * Search-match highlight (Find in chat bubbles, snippet drawer, sidebar
+ * Messages): solid red with white bold text, by explicit user request,
+ * replacing the old amber/yellow. Fixed tokens, not scheme-derived, so
+ * the match stays red under every palette; white on this red is >4.5:1.
+ */
+internal val SearchHighlightBackground = Color(0xFFC62828)
+internal val SearchHighlightForeground = Color(0xFFFFFFFF)
+
 internal val LightColors = lightColorScheme(
     primary = Color(0xFF0B57D0),
     onPrimary = Color(0xFFFFFFFF),

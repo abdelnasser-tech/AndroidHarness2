@@ -2,6 +2,7 @@ package com.androidharness.app.data
 
 import com.androidharness.app.data.db.MessageEntity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -39,6 +40,47 @@ class FindInChatSearchTest {
         assertEquals(listOf("final2", "new-assistant"), FindInChatSearch.filter(rows, "Gallery", false, FindRoleFilter.ASSISTANT, 200).map { it.id })
         val ordered = FindInChatSearch.filter(rows, "Gallery", false, FindRoleFilter.ALL, 200)
         assertEquals(800L, ordered.first().createdAt)
+    }
+
+    // v126 device evidence: final bodies quoting Search result/memory
+    // dumps and attachment paths surfaced in default search and sidebar.
+    private val dumpQuotingFinal = row(
+        "dump-final", "ASSISTANT",
+        """
+        Saved VERIFIED:
+        - Memory ID: `38a112ed-afd7-4106-9c86-0879f06961d8` - Folder: Device & System - Keywords: samsung gallery, gpu lag - Text: "User reported Samsung Gallery is fine"
+
+        Search result
+        ... ID: `38a112ed-afd7-4106-9c86-0879f06961d8` - Folder: Device & System - Keywords: samsung gallery
+
+        | clip | 16.69 | .harness/attachments/1225-203730-Screen_Recording_Gallery.mp4 |
+        """.trimIndent(), 900)
+    private val proseAndDumpFinal = row(
+        "prose-final", "ASSISTANT",
+        "Gallery lag was the GPU cap, not the app.\n" +
+            "- Memory ID: `38a112ed-afd7-4106-9c86-0879f06961d8` - Folder: Device & System - Keywords: gallery\n" +
+            "Closing prose about the fix.", 950)
+
+    @Test fun embeddedDumpExcludedByDefaultIncludedWithTools() {
+        val all = listOf(dumpQuotingFinal, proseAndDumpFinal)
+        // Query only inside the quoted dump: no default hit, Tools hits.
+        assertTrue(FindInChatSearch.filter(all, "Gallery", false, FindRoleFilter.ALL, 200)
+            .map { it.id } == listOf("prose-final"))
+        assertTrue(FindInChatSearch.filter(all, "Gallery", true, FindRoleFilter.ALL, 200)
+            .map { it.id }.containsAll(listOf("dump-final", "prose-final")))
+        assertTrue(FindInChatSearch.filter(all, "Folder", false, FindRoleFilter.ALL, 200).isEmpty())
+        assertTrue(FindInChatSearch.filter(all, "Folder", true, FindRoleFilter.ALL, 200).isNotEmpty())
+        assertTrue(FindInChatSearch.filter(all, "attachments", false, FindRoleFilter.ALL, 200).isEmpty())
+        // Stripped prose (sidebar snippet source) keeps prose, drops dump.
+        val prose = FindInChatSearch.proseText(proseAndDumpFinal)
+        assertTrue(prose.contains("Gallery lag was the GPU cap"))
+        assertTrue(prose.contains("Closing prose"))
+        assertFalse(prose.contains("Folder"))
+        assertFalse(prose.contains("38a112ed"))
+        val dumpProse = FindInChatSearch.proseText(dumpQuotingFinal)
+        assertFalse(dumpProse.contains("Gallery", ignoreCase = true))
+        assertFalse(dumpProse.contains("attachments"))
+        assertFalse(dumpProse.contains("Search result"))
     }
 
     @Test fun galleryCountsReconcileAndToolsOnlyAdds() {

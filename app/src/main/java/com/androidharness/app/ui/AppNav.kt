@@ -1342,7 +1342,11 @@ internal fun MessageHitRow(
             append(snippet.text)
             for (r in snippet.ranges) {
                 addStyle(
-                    SpanStyle(color = scheme.primary, fontWeight = FontWeight.SemiBold),
+                    SpanStyle(
+                        background = SearchHighlightBackground,
+                        color = SearchHighlightForeground,
+                        fontWeight = FontWeight.Bold,
+                    ),
                     r.first,
                     r.last + 1,
                 )

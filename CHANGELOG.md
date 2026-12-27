@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1-127 (versionCode 167)
+- Find in chat and global Messages search now strip quoted Search result/tool-output/memory dumps (Memory ID, Folder, Keywords) and attachment paths out of final assistant bodies before matching, so default search and snippets use visible prose only; the Tools chip still searches the full raw text.
+- Find filter chips scroll horizontally within the leftover width and the Results/Hide results toggle stays fixed and fully visible on one line instead of truncating at the right edge on narrow screens.
+- Search match highlights are now solid red with white bold text in Find bubbles, the snippet drawer, and sidebar Messages, replacing amber/yellow.
+
 ## 4.1-126 (versionCode 166)
 - Fixed Find in chat device failures: intermediate assistant rounds with tool calls, Search result/tool rows, thoughts, activity, and harness/memory dumps are excluded by default; only user and final assistant bodies count, so All = You + Assistant and Tools is the only opt-in that adds rows.
 - Find chips now reset to All with Tools off on open, selected chips are filled and unambiguous, stale search results cannot overwrite newer chip state, and global Messages search uses the same visible-only scope with duplicate removal.

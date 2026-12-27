@@ -103,6 +103,8 @@ import com.androidharness.app.ui.files.CodeTokenColors
 import com.androidharness.app.ui.files.CodeTokenizer
 import com.androidharness.app.ui.theme.HarnessMono
 import com.androidharness.app.ui.theme.LocalGranularColors
+import com.androidharness.app.ui.theme.SearchHighlightBackground
+import com.androidharness.app.ui.theme.SearchHighlightForeground
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.androidharness.app.ui.common.IconButton
@@ -122,7 +124,7 @@ internal fun AnnotatedString.withFindHighlight(query: String): AnnotatedString {
     while (true) {
         val idx = text.indexOf(q, cursor, ignoreCase = true)
         if (idx < 0) break
-        builder.addStyle(SpanStyle(background = Color(0xFFFFC107), color = Color.Black, fontWeight = FontWeight.Bold), idx, idx + q.length)
+        builder.addStyle(SpanStyle(background = SearchHighlightBackground, color = SearchHighlightForeground, fontWeight = FontWeight.Bold), idx, idx + q.length)
         cursor = idx + q.length
     }
     return builder.toAnnotatedString()

@@ -2286,7 +2286,12 @@ private fun ChatScreenContent(
                                         if (findOpen && findQuery.isNotBlank()) {
                                             Spacer(Modifier.height(6.dp))
                                             com.androidharness.app.ui.chat.components.HighlightedFindText(
-                                                com.androidharness.app.ui.chat.components.findSnippet(message.text, findQuery),
+                                                // Snippet from the hit's matched text (stripped
+                                                // prose by default), not the raw body, so a
+                                                // quoted dump cannot become the snippet.
+                                                com.androidharness.app.ui.chat.components.findSnippet(
+                                                    findHits.firstOrNull { it.messageId == activeFindId }?.text ?: message.text,
+                                                    findQuery),
                                                 findQuery, Modifier.fillMaxWidth(), maxLines = 4,
                                             )
                                         }

@@ -1,6 +1,7 @@
 package com.androidharness.app.ui.chat.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -25,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -46,6 +48,8 @@ import com.androidharness.app.R
 import com.androidharness.app.data.FindRoleFilter
 import com.androidharness.app.data.MessageHit
 import com.androidharness.app.ui.common.IconButton
+import com.androidharness.app.ui.theme.SearchHighlightBackground
+import com.androidharness.app.ui.theme.SearchHighlightForeground
 import java.text.DateFormat
 import java.util.Date
 
@@ -69,7 +73,7 @@ internal fun HighlightedFindText(text: String, query: String, modifier: Modifier
                 val idx = text.indexOf(q, cursor, ignoreCase = true)
                 if (idx < 0) { append(text.substring(cursor)); break }
                 append(text.substring(cursor, idx))
-                withStyle(SpanStyle(background = Color(0xFFFFC107), color = Color.Black, fontWeight = FontWeight.Bold)) {
+                withStyle(SpanStyle(background = SearchHighlightBackground, color = SearchHighlightForeground, fontWeight = FontWeight.Bold)) {
                     append(text.substring(idx, idx + q.length))
                 }
                 cursor = idx + q.length
@@ -78,6 +82,19 @@ internal fun HighlightedFindText(text: String, query: String, modifier: Modifier
     }
     Text(annotated, modifier = modifier, style = MaterialTheme.typography.bodySmall,
         maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+}
+
+/**
+ * Chip-row layout contract at 360dp: the filter chips live in a
+ * horizontally scrollable row that takes the leftover width, and the
+ * Results/Hide results toggle is fixed outside that scroll area, so it
+ * is always fully visible on one line and never truncated at the edge.
+ * Chip and toggle touch targets keep their default heights.
+ */
+internal object FindChipRowLayout {
+    const val CHIPS_SCROLLABLE = true
+    const val RESULTS_TOGGLE_FIXED_OUTSIDE_SCROLL = true
+    const val RESULTS_TOGGLE_MAX_LINES = 1
 }
 
 internal data class FindFilterState(
@@ -181,18 +198,30 @@ internal fun FindInChatBar(
                 }
             }
             Row(
-                Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 4.dp),
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FindChip("All", roleFilter == FindRoleFilter.ALL, { onRoleFilter(FindRoleFilter.ALL) })
-                FindChip("You", roleFilter == FindRoleFilter.USER, { onRoleFilter(FindRoleFilter.USER) },
-                    Modifier.padding(start = 6.dp))
-                FindChip("Assistant", roleFilter == FindRoleFilter.ASSISTANT, { onRoleFilter(FindRoleFilter.ASSISTANT) },
-                    Modifier.padding(start = 6.dp))
-                FindChip("Tools", includeTools, { onIncludeTools(!includeTools) },
-                    Modifier.padding(start = 6.dp))
+                // Chips scroll within the leftover width; the Results
+                // toggle stays fixed and fully visible (see
+                // FindChipRowLayout), instead of truncating at 360dp.
+                Row(
+                    Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    FindChip("All", roleFilter == FindRoleFilter.ALL, { onRoleFilter(FindRoleFilter.ALL) })
+                    FindChip("You", roleFilter == FindRoleFilter.USER, { onRoleFilter(FindRoleFilter.USER) },
+                        Modifier.padding(start = 6.dp))
+                    FindChip("Assistant", roleFilter == FindRoleFilter.ASSISTANT, { onRoleFilter(FindRoleFilter.ASSISTANT) },
+                        Modifier.padding(start = 6.dp))
+                    FindChip("Tools", includeTools, { onIncludeTools(!includeTools) },
+                        Modifier.padding(start = 6.dp, end = 6.dp))
+                }
                 if (total > 0) TextButton(onClick = { onResultsOpen(!resultsOpen) }) {
-                    Text(if (resultsOpen) "Hide results" else "Results", maxLines = 1, softWrap = false)
+                    Text(
+                        if (resultsOpen) "Hide results" else "Results",
+                        maxLines = FindChipRowLayout.RESULTS_TOGGLE_MAX_LINES,
+                        softWrap = false,
+                    )
                 }
             }
             if (query.isNotBlank() && total == 0 && !includeTools) {
