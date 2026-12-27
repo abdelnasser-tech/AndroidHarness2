@@ -1337,7 +1337,7 @@ internal fun MessageHitRow(
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     val scheme = MaterialTheme.colorScheme
     val annotated = run {
-        val snippet = ChatSearch.snippet(hit.text, ChatSearch.highlightNeedles(query, fuzzy))
+        val snippet = ChatSearch.snippet(hit.text, ChatSearch.highlightNeedles(query, fuzzy), maxLen = 110)
         buildAnnotatedString {
             append(snippet.text)
             for (r in snippet.ranges) {

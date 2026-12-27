@@ -57,9 +57,18 @@ class ChatSearchTest {
         assertEquals(52, s.text.length)
         assertTrue(s.text.startsWith("…"))
         assertTrue(s.text.endsWith("…"))
-        // Needle lands at flat index 100, window starts at 100 - 50/3 = 84.
-        assertEquals(listOf(100 - 84 + 1 + 0..100 - 84 + 1 + 5), s.ranges)
+        // Needle is centered: window starts at 100 - (50 - 6) / 2 = 78.
+        assertEquals(listOf(23..28), s.ranges)
         assertEquals("NEEDLE", s.text.substring(s.ranges[0].first, s.ranges[0].last + 1))
+    }
+
+    @Test
+    fun `sidebar snippet never clips matched word`() {
+        val text = "x".repeat(300) + " Samsung Gallery is fine " + "y".repeat(300)
+        val s = ChatSearch.snippet(text, listOf("Gallery"), maxLen = 110)
+        assertTrue(s.text.contains("Gallery"))
+        assertEquals("Gallery", s.text.substring(s.ranges[0].first, s.ranges[0].last + 1))
+        assertTrue(s.ranges[0].first in 40..70)
     }
 
     @Test

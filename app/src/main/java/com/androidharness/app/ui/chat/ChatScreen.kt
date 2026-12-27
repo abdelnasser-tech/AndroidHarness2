@@ -832,7 +832,11 @@ private fun ChatScreenContent(
             return@LaunchedEffect
         }
         delay(250)
-        val hits = viewModel.findInConversation(findQuery, findIncludeTools, findRoleFilter)
+        val queryAtStart = findQuery
+        val toolsAtStart = findIncludeTools
+        val roleAtStart = findRoleFilter
+        val hits = viewModel.findInConversation(queryAtStart, toolsAtStart, roleAtStart)
+        if (findQuery != queryAtStart || findIncludeTools != toolsAtStart || findRoleFilter != roleAtStart) return@LaunchedEffect
         findHits = hits
         findPosition = 0
         findTargetId = hits.firstOrNull()?.messageId
@@ -1865,6 +1869,9 @@ private fun ChatScreenContent(
                 showWebPreviewShortcut = webPreviewAvailable,
                 onOpenWebPreview = { webPreviewUrl = null; showWebPreview = true },
                 onFind = {
+                    findRoleFilter = com.androidharness.app.data.FindRoleFilter.ALL
+                    findIncludeTools = false
+                    findResultsOpen = false
                     findOpen = true
                     pinnedToBottom = false
                 },

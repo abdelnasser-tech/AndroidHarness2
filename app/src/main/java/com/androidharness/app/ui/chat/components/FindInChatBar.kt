@@ -19,6 +19,7 @@ import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -77,6 +78,38 @@ internal fun HighlightedFindText(text: String, query: String, modifier: Modifier
     }
     Text(annotated, modifier = modifier, style = MaterialTheme.typography.bodySmall,
         maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+}
+
+internal data class FindFilterState(
+    val role: FindRoleFilter = FindRoleFilter.ALL,
+    val includeTools: Boolean = false,
+    val resultsOpen: Boolean = false,
+) {
+    fun selectRole(next: FindRoleFilter) = copy(role = next)
+    fun toggleTools() = copy(includeTools = !includeTools)
+}
+
+@Composable
+private fun FindChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal) },
+        modifier = modifier,
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = scheme.primary,
+            selectedLabelColor = scheme.onPrimary,
+            containerColor = Color.Transparent,
+            labelColor = scheme.onSurface,
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = scheme.outline,
+            selectedBorderColor = scheme.primary,
+        ),
+    )
 }
 
 @Composable
@@ -151,15 +184,15 @@ internal fun FindInChatBar(
                 Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                FilterChip(selected = roleFilter == FindRoleFilter.ALL, onClick = { onRoleFilter(FindRoleFilter.ALL) }, label = { Text("All") })
-                FilterChip(selected = roleFilter == FindRoleFilter.USER, onClick = { onRoleFilter(FindRoleFilter.USER) }, label = { Text("You") },
-                    modifier = Modifier.padding(start = 6.dp))
-                FilterChip(selected = roleFilter == FindRoleFilter.ASSISTANT, onClick = { onRoleFilter(FindRoleFilter.ASSISTANT) }, label = { Text("Assistant") },
-                    modifier = Modifier.padding(start = 6.dp))
-                FilterChip(selected = includeTools, onClick = { onIncludeTools(!includeTools) }, label = { Text("Tools") },
-                    modifier = Modifier.padding(start = 6.dp))
+                FindChip("All", roleFilter == FindRoleFilter.ALL, { onRoleFilter(FindRoleFilter.ALL) })
+                FindChip("You", roleFilter == FindRoleFilter.USER, { onRoleFilter(FindRoleFilter.USER) },
+                    Modifier.padding(start = 6.dp))
+                FindChip("Assistant", roleFilter == FindRoleFilter.ASSISTANT, { onRoleFilter(FindRoleFilter.ASSISTANT) },
+                    Modifier.padding(start = 6.dp))
+                FindChip("Tools", includeTools, { onIncludeTools(!includeTools) },
+                    Modifier.padding(start = 6.dp))
                 if (total > 0) TextButton(onClick = { onResultsOpen(!resultsOpen) }) {
-                    Text(if (resultsOpen) "Hide results" else "Results")
+                    Text(if (resultsOpen) "Hide results" else "Results", maxLines = 1, softWrap = false)
                 }
             }
             if (query.isNotBlank() && total == 0 && !includeTools) {

@@ -50,19 +50,34 @@ internal object FindInChatSearch {
     fun searchableText(row: MessageEntity, includeToolsAndThoughts: Boolean): String =
         if (!includeToolsAndThoughts) visibleText(row)
         else listOf(row.text, row.thinking, row.toolCallsJson, row.toolName.orEmpty()).joinToString("\n")
-    fun matches(row: MessageEntity, query: String, includeToolsAndThoughts: Boolean, roleFilter: FindRoleFilter): Boolean {
-        if (!includeToolsAndThoughts) {
-            if (row.role !in setOf(Role.USER.name, Role.ASSISTANT.name)) return false
-            if (row.role == Role.ASSISTANT.name && row.toolCallId != null) return false
+    /** Persisted intermediate assistant rounds carry toolCallsJson even though toolCallId is null. */
+    fun isVisibleMessage(row: MessageEntity): Boolean {
+        val text = visibleText(row).trimStart()
+        if (text.startsWith("<harness-context>") || text.startsWith("[Harness context") ||
+            text.startsWith("[Notice]") || text.startsWith("Search result\n")) return false
+        return when (row.role) {
+            Role.USER.name -> row.toolCallId == null && row.toolName == null
+            Role.ASSISTANT.name -> row.toolCallId == null && row.toolName == null &&
+                row.toolCallsJson.trim().let { it.isEmpty() || it == "[]" }
+            else -> false
         }
+    }
+    fun matches(row: MessageEntity, query: String, includeToolsAndThoughts: Boolean, roleFilter: FindRoleFilter): Boolean {
+        if (!includeToolsAndThoughts && !isVisibleMessage(row)) return false
+        // Tools scope adds TOOL/SYSTEM/intermediate rows only under All;
+        // You stays user-only and Assistant may add assistant thoughts/activity.
+        if (includeToolsAndThoughts && roleFilter == FindRoleFilter.USER && row.role != Role.USER.name) return false
+        if (includeToolsAndThoughts && roleFilter == FindRoleFilter.ASSISTANT &&
+            row.role !in setOf(Role.ASSISTANT.name, Role.TOOL.name)) return false
         if (roleFilter == FindRoleFilter.USER && row.role != Role.USER.name) return false
         if (roleFilter == FindRoleFilter.ASSISTANT && row.role != Role.ASSISTANT.name) return false
         val hay = searchableText(row, includeToolsAndThoughts).lowercase()
         val tokens = query.lowercase().split(Regex("[^\\p{L}\\p{N}_]+")).filter { it.isNotBlank() }
         return if (tokens.isEmpty()) hay.contains(query.lowercase()) else tokens.all { hay.contains(it) }
     }
-    fun filter(rows: List<MessageEntity>, query: String, includeToolsAndThoughts: Boolean, roleFilter: FindRoleFilter, limit: Int): List<MessageEntity> =
-        rows.filter { matches(it, query, includeToolsAndThoughts, roleFilter) }
+    fun filter(rows: List<MessageEntity>, query: String, includeToolsAndThoughts: Boolean, roleFilter: FindRoleFilter, limit: Int, exactPhrase: Boolean = false): List<MessageEntity> =
+        rows.filter { matches(it, query, includeToolsAndThoughts, roleFilter) &&
+            (!exactPhrase || searchableText(it, includeToolsAndThoughts).contains(query, ignoreCase = true)) }
             .sortedWith(compareByDescending<MessageEntity> { it.createdAt }.thenByDescending { it.id })
             .take(limit)
 }
@@ -629,23 +644,30 @@ class SessionRepository(
     suspend fun searchMessages(rawQuery: String, fuzzy: Boolean, limit: Int = 80): List<MessageHit> {
         val q = rawQuery.trim()
         if (q.isEmpty()) return emptyList()
-        val rows: List<MessageEntity> = if (fuzzy) {
-            db.dao().searchLike(ChatSearch.likePattern(q), limit)
+        val candidateLimit = (limit * 20).coerceIn(limit, 2000)
+        val candidates: List<MessageEntity> = if (fuzzy) {
+            db.dao().searchLike(ChatSearch.likePattern(q), candidateLimit)
         } else {
             val match = ChatSearch.ftsMatchQuery(q) ?: return emptyList()
-            db.dao().searchFts(match, limit)
-        }.filterNot { it.role == Role.ASSISTANT.name && it.toolCallId != null }
+            db.dao().searchFts(match, candidateLimit)
+        }
+        // Global Messages uses the same visible scope as Find in chat:
+        // user + final assistant only, no tool/memory/harness duplicates.
+        val rows = FindInChatSearch.filter(candidates, q, false, FindRoleFilter.ALL, candidateLimit, exactPhrase = fuzzy)
+            .distinctBy { it.id }
+            .distinctBy { Triple(it.sessionId, it.createdAt, FindInChatSearch.visibleText(it)) }
+            .take(limit)
         if (rows.isEmpty()) return emptyList()
         val matches = db.dao().sessionsByIds(rows.map { it.sessionId }.distinct()).associateBy { it.id }
-        return rows.filter { row ->
-            !ConversationConfig.decode(matches[row.sessionId]?.conversationJson).isChat || row.role in setOf("USER", "ASSISTANT")
-        }.map { row ->
+        return rows.map { row ->
             MessageHit(
                 messageId = row.id,
                 sessionId = row.sessionId,
                 sessionTitle = matches[row.sessionId]?.title.orEmpty(),
-                text = if (row.role == Role.ASSISTANT.name) com.androidharness.app.core.response.RichResponse.plainText(row.text) else com.androidharness.app.core.response.UserMessageContent.visibleText(row.text),
+                text = FindInChatSearch.visibleText(row),
                 createdAt = row.createdAt,
+                kind = ConversationConfig.decode(matches[row.sessionId]?.conversationJson).kind,
+                role = row.role,
             )
         }
     }

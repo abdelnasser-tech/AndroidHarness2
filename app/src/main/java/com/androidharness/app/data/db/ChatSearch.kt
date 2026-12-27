@@ -68,8 +68,14 @@ object ChatSearch {
         }
         if (firstAt == -1) return Snippet(flat.take(maxLen) + "…", emptyList())
 
-        val start = (firstAt - maxLen / 3).coerceAtLeast(0)
-        val end = minOf(flat.length, start + maxLen)
+        val needleLen = needles.maxOfOrNull { it.length } ?: 0
+        var start = (firstAt - (maxLen - needleLen).coerceAtLeast(0) / 2).coerceAtLeast(0)
+        var end = minOf(flat.length, start + maxLen)
+        if (end < firstAt + needleLen) {
+            end = minOf(flat.length, firstAt + needleLen)
+            start = (end - maxLen).coerceAtLeast(0)
+        }
+        if (end - start < maxLen) start = (end - maxLen).coerceAtLeast(0)
         val window = flat.substring(start, end)
         val windowLower = window.lowercase(Locale.ROOT)
         val ranges = ArrayList<IntRange>()

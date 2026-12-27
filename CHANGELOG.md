@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.1-126 (versionCode 166)
+- Fixed Find in chat device failures: intermediate assistant rounds with tool calls, Search result/tool rows, thoughts, activity, and harness/memory dumps are excluded by default; only user and final assistant bodies count, so All = You + Assistant and Tools is the only opt-in that adds rows.
+- Find chips now reset to All with Tools off on open, selected chips are filled and unambiguous, stale search results cannot overwrite newer chip state, and global Messages search uses the same visible-only scope with duplicate removal.
+
 ## 4.1-125 (versionCode 165)
 - Find in chat now defaults to visible user/assistant message bodies only in every session type, newest first. Tool outputs, thoughts, and activity rows are excluded unless the Tools chip or the no-matches opt-in is enabled.
 - Added All/You/Assistant filters, a collapsible highlighted results snippet drawer with role and timestamp, and amber highlighting of the active query in message bubbles and the search-result card.
