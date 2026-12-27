@@ -22,6 +22,8 @@ object SearchControls {
     @Volatile var browserReadMaxChars: Int = 20_000
     @Volatile var browserClearCacheRequested: Boolean = false
     @Volatile var searchMoreNudge: Boolean = false
+    /** Ephemeral-tail deep-debug / max-intelligence nudge (opt-in, default false so tail byte tests stay green). */
+    @Volatile var maxIntelligenceNudge: Boolean = false
     
     fun apply(
         engineCount: Int = trioEngineCount,
