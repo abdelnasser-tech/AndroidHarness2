@@ -142,13 +142,14 @@ internal class SerpApiBackend(keys: List<String>) : KeyedSearchBackend(keys) {
     override val label = "SerpApi"
 
     override fun request(key: String, query: String, count: Int, options: SearchOptions): Request {
+        val useAiMode = SearchControls.useSerpApiAiMode(query, googleRange(options.freshness) != null)
         val url = "https://serpapi.com/search.json".toHttpUrl().newBuilder()
-            .addQueryParameter("engine",if (SearchControls.serpApiAiMode) "google_ai_mode" else  "google")
+            .addQueryParameter("engine", if (useAiMode) "google_ai_mode" else "google")
             .addQueryParameter("q", query)
             .addQueryParameter("api_key", key)
         lowerOption(options.country)?.let { url.addQueryParameter("gl", it) }
         lowerOption(options.language)?.let { url.addQueryParameter("hl", it) }
-       if (!SearchControls.serpApiAiMode)  googleRange(options.freshness)?.let { url.addQueryParameter("tbs", it) }
+        if (!useAiMode) googleRange(options.freshness)?.let { url.addQueryParameter("tbs", it) }
         return Request.Builder().url(url.build()).header("Accept", "application/json").build()
     }
 
