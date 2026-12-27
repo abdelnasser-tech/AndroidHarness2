@@ -609,11 +609,11 @@ Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        listOf(false to "Google + Overview", true to "AI Mode").forEach { (v, label) ->
-            if (settings.serpApiAiMode == v) {
+        listOf(Triple("Google + Overview", !settings.serpApiAutoMode && !settings.serpApiAiMode, { scope.launch { container.settings.setSerpApiAutoMode(false); container.settings.setSerpApiAiMode(false) } }), Triple("AI Mode", !settings.serpApiAutoMode && settings.serpApiAiMode, { scope.launch { container.settings.setSerpApiAutoMode(false); container.settings.setSerpApiAiMode(true) } }), Triple("Auto", settings.serpApiAutoMode, { scope.launch { container.settings.setSerpApiAutoMode(true) } })).forEach { (label, selected, onClick) ->
+            if (selected) {
                 Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(label) }
             } else {
-                OutlinedButton(onClick = { scope.launch { container.settings.setSerpApiAiMode(v) } }) { Text(label) }
+                OutlinedButton(onClick = onClick) { Text(label) }
             }
         }
     }
@@ -676,7 +676,7 @@ private fun InternalBrowserCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    listOf(0 to "Off", 5000 to "5s", 8000 to "8s", 12000 to "12s", 20000 to "20s").forEach { (ms, label) ->
+                    listOf(0 to "Off", 5000 to "5s", 8000 to "8s", 10000 to "10s", 12000 to "12s", 20000 to "20s").forEach { (ms, label) ->
                         if (settings.browserAiModeSettleMs == ms) {
                             Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(label) }
                         } else {
