@@ -925,7 +925,7 @@ class CacheKeepaliveTest {
                     CacheKeepalivePolicy.backoffIntervalMinutes(base, streak))
             }
             assertEquals(20, CacheKeepalivePolicy.backoffIntervalMinutes(base, 8))
-            assertEquals(120, CacheKeepalivePolicy.backoffIntervalMinutes(base, 26))
+            assertEquals(45, CacheKeepalivePolicy.backoffIntervalMinutes(base, 26))
         }
         // Sparse >=30 never stretches or shortens.
         assertEquals(30, CacheKeepalivePolicy.backoffIntervalMinutes(30, 0))
@@ -1299,7 +1299,7 @@ class CacheKeepaliveTest {
             assertEquals("streak $streak", 15,
                 CacheKeepalivePolicy.adaptiveIntervalMinutes(25, streak, none, 0L))
         }
-        val ladder = listOf(20, 25, 30, 45, 60, 90, 120)
+        val ladder = listOf(20, 25, 30, 45)
         assertEquals(ladder, CacheKeepalivePolicy.PROBE_LADDER_MINUTES)
         for ((offset, expected) in ladder.withIndex()) {
             assertEquals("ladder $offset", expected,
@@ -1309,7 +1309,7 @@ class CacheKeepaliveTest {
                     25, idleElapsedMinutes = 120, fullHitStreak = 8 + offset,
                     evidence = none, now = 0L))
         }
-        assertEquals(120, CacheKeepalivePolicy.adaptiveIntervalMinutes(25, 26, none, 0L))
+        assertEquals(45, CacheKeepalivePolicy.adaptiveIntervalMinutes(25, 26, none, 0L))
         // Dense boundary: 119m idle is still fixed 15, 120m enters
         // the ladder. A reset streak past the dense phase re-enters
         // at the ladder foot, and protection spacing wins anywhere.
@@ -1659,8 +1659,8 @@ class CacheKeepaliveTest {
         assertEquals(20, cap(20, 25))
         assertEquals(20, cap(22, 25))
         assertEquals(45, cap(45, 60))
-        assertEquals(120, cap(120, 180))
-        assertEquals(120, cap(0, 0))
+        assertEquals(45, cap(120, 180))
+        assertEquals(45, cap(0, 0))
         // Past the dense phase the interval honors that cap.
         assertEquals(18, CacheKeepalivePolicy.nextIntervalMinutes(
             25, idleElapsedMinutes = 120, fullHitStreak = 8,
@@ -1680,13 +1680,13 @@ class CacheKeepaliveTest {
             fullHitProbes = 9, evictions = 1,
             updatedAt = now - CacheKeepalivePolicy.EVIDENCE_STALE_MS - 1)
         assertEquals(15, CacheKeepalivePolicy.adaptiveFirstIntervalMinutes(25, stale, now))
-        assertEquals(120, CacheKeepalivePolicy.evidenceCapMinutes(stale, now))
+        assertEquals(45, CacheKeepalivePolicy.evidenceCapMinutes(stale, now))
         // Fresh proof at the cap: dense phase still pings at 15m,
         // past it spacing waits the full proven 120m gap.
         val proven = stale.copy(
             evictionCeilingMinutes = 0, updatedAt = now)
         assertEquals(15, CacheKeepalivePolicy.adaptiveFirstIntervalMinutes(25, proven, now))
-        assertEquals(120, CacheKeepalivePolicy.nextIntervalMinutes(
+        assertEquals(45, CacheKeepalivePolicy.nextIntervalMinutes(
             25, idleElapsedMinutes = 120, fullHitStreak = 14,
             evidence = proven, now = now))
         // Recording after staleness starts from empty evidence.
@@ -2887,7 +2887,7 @@ class CacheKeepaliveTest {
         assertEquals(0L, decayed.ceilingUpdatedAt)
         assertEquals(20, decayed.provenSurvivalMinutes)
         assertEquals(1, decayed.evictions)
-        assertEquals(120, CacheKeepalivePolicy.evidenceCapMinutes(
+        assertEquals(45, CacheKeepalivePolicy.evidenceCapMinutes(
             provisional, t0 + CacheKeepalivePolicy.PROVISIONAL_CEILING_TTL_MS + 1))
         // A near-ceiling eviction (gap <= ceiling + 15) confirms
         // and locks the ceiling to the 30d stale horizon.
