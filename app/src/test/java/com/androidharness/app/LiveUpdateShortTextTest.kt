@@ -36,12 +36,13 @@ class LiveUpdateShortTextTest {
     }
 
     @Test
-    fun `tool actions fall back to a truncated first line`() {
+    fun `tool actions fall back to stable chip text`() {
         assertNull(liveUpdateShortLabel(AgentRunStatus.FreeForm("Reading build.gradle.kts")))
         // Free-form text that merely starts like a known state is not a state.
         assertNull(liveUpdateShortLabel(AgentRunStatus.FreeForm("Thinking about the design doc")))
-        assertEquals("Reading bu", liveUpdateFallbackText("Reading build.gradle.kts\nsecond line"))
-        assertEquals("1234567890", liveUpdateFallbackText("123456789012345678901234567890"))
+        assertEquals("Working", liveUpdateFallbackText("Reading build.gradle.kts\nsecond line"))
+        assertEquals("Working", liveUpdateFallbackText("123456789012345678901234567890"))
+        assertEquals("Working", liveUpdateFallbackText(""))
     }
 }
 

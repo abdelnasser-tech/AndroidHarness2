@@ -9,6 +9,8 @@ import com.androidharness.app.HarnessApp
 import com.androidharness.app.MainActivity
 import com.androidharness.app.R
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /** Keeps a user-enabled on-device shell alive; no connection lifetime limit. */
 class WirelessAdbService : Service() {
@@ -43,7 +45,10 @@ class WirelessAdbService : Service() {
             stopForeground(STOP_FOREGROUND_REMOVE); stopSelf()
         }
         if (status?.isActive != true) status = scope.launch {
-            manager.state.collect { notifications.notify(ID, notification()) }
+            // Only connected/disconnected changes the card; dedupe state
+            // emissions so unchanged text never reposts.
+            manager.state.map { manager.isConnected }.distinctUntilChanged()
+                .collect { notifications.notify(ID, notification()) }
         }
         return START_STICKY
     }

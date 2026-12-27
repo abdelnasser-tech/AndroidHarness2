@@ -360,3 +360,7 @@ and reports. Priority order:
 ## 2026-12-27 v4.1-132/133
 - v4.1-132 head 60f31345, Release 52174811999 success, APK 52,094,439 bytes SHA-256 349f59674c38f3884b283d0b41838696c2308392e2836c112b3ba1955ce2cedb.
 - v4.1-133 versionCode 173: 9101 throttle 1s to 15s, activity repost 5s to 15s, dedupe unchanged, no progressSegments. Skill wifi verbatim-line and charger-online rules.
+
+## 2026-12-27 v4.1-133/134
+- v4.1-133 head 258f79ab, Release 52176117417 success, APK 52,094,439 bytes SHA-256 eadcd7803ac6a708b671d0c33d8d6cbd31e5f6ada8d892830e52f8f85a7ef869. Proof: OngoingActivity 595/60s 9.917/s vs 67 1.117/s, SystemUI CPU 0 both.
+- v4.1-134 versionCode 174: stable chip shortText, Wireless ADB notify dedupe, wifi never-toggle/never-forget-connected skill rule.

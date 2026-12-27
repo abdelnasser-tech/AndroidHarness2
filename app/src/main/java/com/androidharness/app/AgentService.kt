@@ -267,9 +267,12 @@ internal fun liveUpdateShortLabel(status: AgentRunStatus): Int? = when (status) 
     is AgentRunStatus.FreeForm -> null
 }
 
-internal fun liveUpdateFallbackText(status: String): String =
-    status.lineSequence().firstOrNull()?.trim().orEmpty().take(10)
-        .ifBlank { "Working" }
+/**
+ * Stable chip text for free-form status. Truncating the live activity
+ * line changed the short text on every tool step and churned the
+ * SystemUI ongoing chip; the card body still shows the full text.
+ */
+internal fun liveUpdateFallbackText(status: String): String = "Working"
 
 /**
  * One blocking prompt (tool approval, ask_user question, environment install)

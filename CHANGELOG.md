@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.1-134 (versionCode 174)
+- Live Update chip short text is stable for free-form status (constant Working) instead of truncating the live activity line, ending chip text churn on every tool step. Card body still shows full status. Wireless ADB ongoing notification dedupes unchanged connected state. 9101 remains single-entry deduped and 15s throttled; prompt alerts keep separate ids.
+- Device-incident skill: never toggle wifi/radios, never forget a currently connected network the user uses, ask before any network change; verbose wifi log loops are system verbosity, not user fault.
+
 ## 4.1-133 (versionCode 173)
 - Ongoing notification 9101 text/extra reposts throttled from 1s to 15s and activity-driven reposts from 5s to 15s, so elapsed/progress duration ticks stop churning the SystemUI ongoing chip. Identical title/text/extra still deduped, promoted/prompt/alerts flips still immediate, no progress style or progressSegments extras.
 - Device-incident skill: WifiNetworkFactory samples need the verbatim log line or an unproven label; charger online state checked before any charging-rejection claim.
