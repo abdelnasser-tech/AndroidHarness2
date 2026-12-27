@@ -170,4 +170,40 @@ class FullBackupPolicyTest {
         assertEquals("groq", remapped.models.getValue("audio").providerId)
         assertEquals(listOf("new-9"), remapped.fallbacks.getValue("memory").map { it.providerId })
     }
+
+    @Test fun `workspace selection skips ah2clone at any depth with size summary`() {
+        val root = temp.newFolder("workspace")
+        write(root, "notes.md", "keep")
+        write(root, "ah2clone/repo/big.bin", "1234567890")
+        write(root, "ah2clone/repo/src/Main.kt", "12345")
+        write(root, "nested/project/ah2clone/blob.pack", "1234567")
+        write(root, "nested/project/readme.md", "hi")
+
+        val selection = FullBackupPolicy.selectWorkspaceFiles(root)
+        assertEquals(
+            listOf("nested/project/readme.md", "notes.md"),
+            selection.files.map { it.first },
+        )
+        assertTrue(selection.skipped.any { it == "ah2clone/" })
+        assertTrue(selection.skipped.any { it == "nested/project/ah2clone/" })
+        // Two skipped folders, contents counted: 10 + 5 + 7 bytes.
+        assertEquals(2, selection.totalSkipped)
+        assertEquals(22L, selection.skippedBytes)
+        val summary = selection.skippedSummary()!!
+        assertTrue(summary.contains("Skipped 2"))
+        assertTrue(summary.contains("22 bytes"))
+    }
+
+    @Test fun `workspace selection skips files over the 16 MB per-file cap by default`() {
+        val root = temp.newFolder("workspace")
+        write(root, "small.txt", "x")
+        val blob = File(root, "repo-blob.bin")
+        java.io.RandomAccessFile(blob, "rw").use {
+            it.setLength(FullBackupPolicy.MAX_FILE_BYTES + 1)
+        }
+        val selection = FullBackupPolicy.selectWorkspaceFiles(root)
+        assertEquals(listOf("small.txt"), selection.files.map { it.first })
+        assertTrue(selection.skipped.any { it.startsWith("repo-blob.bin (over 16 MB)") })
+        assertEquals(FullBackupPolicy.MAX_FILE_BYTES + 1, selection.skippedBytes)
+    }
 }

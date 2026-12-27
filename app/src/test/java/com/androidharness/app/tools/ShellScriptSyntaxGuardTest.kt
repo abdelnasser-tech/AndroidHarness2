@@ -1,8 +1,10 @@
 package com.androidharness.app.tools
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
 import java.nio.file.Files
@@ -212,5 +214,106 @@ class ShellScriptSyntaxGuardTest {
 
         assertEquals("runuser -u root -c 'sh /tmp/a.sh'", prepare("runuser -u root -c 'sh /tmp/a.sh'"))
         assertEquals("flock -n", prepare("flock -n"))
+    }
+
+    @Test
+    fun `valid python heredoc gets ast parse preflight, original preserved`() {
+        val cmd = "python3 - <<'PY'\nprint('hi')\nPY"
+        val out = prepare(cmd)
+        assertTrue(out.startsWith(
+            "{ python3 -c 'import ast,sys; ast.parse(sys.argv[1]" +
+                ".encode(\"utf-8\",\"surrogateescape\"))' "))
+        // Body rides as one single-quoted argv string, quotes escaped '\''.
+        assertTrue(out.contains("""'print('\''hi'\'')""" + "\n' || " +
+            "{ echo '[note: blocked before execution: python syntax check failed " +
+            "for python3 heredoc (python3 ast.parse); the script did not run."))
+        assertTrue(out.endsWith("} && $cmd"))
+        // Idempotent: the marker stops a second insertion.
+        assertEquals(out, prepare(out))
+    }
+
+    @Test
+    fun `invalid python heredoc gets same preflight so ast parse blocks it`() {
+        val cmd = "python - <<'PY'\ndef broken(:\n    pass\nPY"
+        val out = prepare(cmd)
+        assertTrue(out.startsWith("{ python -c 'import ast,sys; ast.parse("))
+        assertTrue(out.contains("'def broken(:\n    pass\n'"))
+        assertTrue(out.contains("python syntax check failed for python heredoc"))
+        assertTrue(out.endsWith("} && $cmd"))
+    }
+
+    @Test
+    fun `python heredoc variants - strip tabs, args, wrapper, double-quoted delim`() {
+        val stripTabs = prepare("python3 - <<-\"PY\"\n\tprint(1)\n\tPY")
+        assertTrue(stripTabs.contains("'print(1)\n'")) // leading tab stripped for the check
+        assertTrue(stripTabs.endsWith("} && python3 - <<-\"PY\"\n\tprint(1)\n\tPY"))
+
+        val withArgs = prepare("python3 - arg1 <<'PY'\nimport sys; print(sys.argv)\nPY")
+        assertTrue(withArgs.startsWith("{ python3 -c 'import ast,sys;"))
+        assertTrue(withArgs.endsWith("} && python3 - arg1 <<'PY'\nimport sys; print(sys.argv)\nPY"))
+
+        val wrapped = prepare("timeout 30 python3 - <<'PY'\nprint(1)\nPY")
+        assertTrue(wrapped.startsWith("{ timeout 30 python3 -c 'import ast,sys;"))
+
+        val afterEdit = prepare("sed -i 's/old/new/' x.py && python3 - <<'PY'\nprint(1)\nPY")
+        assertTrue(afterEdit.startsWith("sed -i 's/old/new/' x.py && { python3 -c 'import ast,sys;"))
+
+        // Two heredocs on one line: the check embeds the Python body (the
+        // second body), not the cat body that precedes it.
+        val multi = prepare("cat <<'A' && python3 - <<'PY'\nhello\nA\nprint(5)\nPY")
+        assertTrue(multi.contains("'print(5)\n'"))
+        assertFalse(multi.contains("'hello\n'"))
+    }
+
+    @Test
+    fun `non-python and unquoted heredocs unchanged`() {
+        val cat = "cat > x.py <<'PY'\ndef broken(:\nPY"
+        assertEquals(cat, prepare(cat))
+        val shHeredoc = "sh - <<'EOF'\necho hi\nEOF"
+        assertEquals(shHeredoc, prepare(shHeredoc))
+        // Unquoted delimiter: shell expansion happens first, raw body is not
+        // the Python source, so no check.
+        val unquoted = "python3 - <<PY\nprint(\$HOME)\nPY"
+        assertEquals(unquoted, prepare(unquoted))
+        // Other Python shapes are out of scope and untouched.
+        assertEquals("python3 -c 'print(1)'", prepare("python3 -c 'print(1)'"))
+        assertEquals("python3 script.py", prepare("python3 script.py"))
+        val noDash = "python3 <<'PY'\nprint(1)\nPY"
+        assertEquals(noDash, prepare(noDash))
+        val stdinRedirect = "python3 - < script.py <<'PY'\nprint(1)\nPY"
+        assertEquals(stdinRedirect, prepare(stdinRedirect))
+        val unterminated = "python3 - <<'PY'\nprint(1)"
+        assertEquals(unterminated, prepare(unterminated))
+        // Fallback / pipeline-stage semantics preserved, as for scripts.
+        val fallback = "false || python3 - <<'PY'\nprint(1)\nPY"
+        assertEquals(fallback, prepare(fallback))
+    }
+
+    @Test
+    fun `prepared python heredoc runs when valid and is blocked when invalid`() {
+        val pythonAvailable = runCatching {
+            ProcessBuilder("sh", "-c", "python3 --version").redirectErrorStream(true)
+                .start().waitFor() == 0
+        }.getOrDefault(false)
+        assumeTrue("sh/python3 not available in this test environment", pythonAvailable)
+
+        fun run(command: String): Pair<Int, String> {
+            val process = ProcessBuilder("sh", "-c", command)
+                .redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().readText()
+            return process.waitFor() to output
+        }
+
+        val (validExit, validOut) = run(prepare("python3 - <<'PY'\nprint('ran-valid')\nPY"))
+        assertEquals(0, validExit)
+        assertTrue(validOut.contains("ran-valid"))
+        assertFalse(validOut.contains("blocked before execution"))
+
+        val (invalidExit, invalidOut) =
+            run(prepare("python3 - <<'PY'\nprint('ran-invalid')\ndef broken(:\nPY"))
+        assertTrue(invalidExit != 0)
+        assertTrue(invalidOut.contains(
+            "[note: blocked before execution: python syntax check failed"))
+        assertFalse(invalidOut.contains("ran-invalid"))
     }
 }

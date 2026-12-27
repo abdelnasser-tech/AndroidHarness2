@@ -88,6 +88,7 @@ import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -133,13 +134,21 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import com.androidharness.app.AppContainer
 import com.androidharness.app.R
 import com.androidharness.app.agent.PermissionMode
 import com.androidharness.app.llm.effectiveApiKey
 import com.androidharness.app.data.AppSettings
+import com.androidharness.app.data.BackupNotificationContentBuilder
 import com.androidharness.app.data.ChatBackupException
+import com.androidharness.app.data.DailyBackupDiagnostics
+import com.androidharness.app.data.DailyBackupMigration
+import com.androidharness.app.data.DailyBackupSchedule
+import com.androidharness.app.data.EncryptedBackupStream
 import com.androidharness.app.data.ThemeMode
 import kotlin.math.roundToInt
 import com.androidharness.app.ui.chat.components.FullAccessOrange
@@ -590,11 +599,7 @@ private fun SettingsScreenContent(
                         SettingsPage.ENVIRONMENT -> TerminalSection(container, envState, shizukuState, serviceState)
                         SettingsPage.TROUBLESHOOTING -> TroubleshootingSection(container, ::openPage)
                         SettingsPage.PROVIDER_DEBUG -> ProviderDebugSection(container)
-                        SettingsPage.BACKUP -> {
-                            SettingsPanel(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) { Text("All backups", style = MaterialTheme.typography.titleSmall); Text("Settings backups (.hbackup), daily automatic backups, and chat/workspace backups are consolidated here. Max backup file size: 100 MB.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) } }; SettingsBackupSection(container)
-                            DailyBackupSection(container)
-                            ChatsBackupSection(container)
-                        }
+                        SettingsPage.BACKUP -> BackupPageSection(container)
                         SettingsPage.UPDATES -> UpdatesCard(container)
                         SettingsPage.SYNC -> com.androidharness.app.ui.transfer.SyncSettingsSection(container)
                         SettingsPage.FTP_SERVER -> com.androidharness.app.ui.transfer.FtpServerSection(container)
@@ -3509,6 +3514,384 @@ private fun ExternalLinkIcon() {
         tint = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.size(18.dp),
     )
+}
+
+/**
+ * Consolidated Backups page: one primary card for the unified full
+ * backup/restore flow (the daily-backup engine, which backs up everything,
+ * plus the shared restore sheet), and one collapsed-by-default Advanced
+ * disclosure holding every secondary/legacy option. All controls and wiring
+ * are the ones previously spread across the daily, settings-only and
+ * chats-only cards; nothing was dropped, only moved.
+ */
+@Composable
+private fun BackupPageSection(container: AppContainer) {
+    val context = LocalContext.current
+    val settings by container.dailyBackup.settings.collectAsStateWithLifecycle()
+    var keepText by remember(settings.keep) { mutableStateOf(settings.keep.toString()) }
+    val keepValue = keepText.toIntOrNull()
+    val keepValid = keepValue != null && keepValue in 1..365
+    var encryptPassword by remember { mutableStateOf("") }
+    var encryptConfirm by remember { mutableStateOf("") }
+    var hasPassword by remember { mutableStateOf(container.dailyBackup.hasEncryptionPassword()) }
+    var passwordError by remember { mutableStateOf(false) }
+    var notificationsAllowed by remember {
+        mutableStateOf(
+            NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+                (Build.VERSION.SDK_INT < 33 ||
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED),
+        )
+    }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        notificationsAllowed = granted && NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+    fun requestNotificationsIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            notificationsAllowed = NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }
+    }
+
+    var folderGrantFailed by remember { mutableStateOf(false) }
+    var backupClickError by remember { mutableStateOf<String?>(null) }
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            // Only store the folder when the grant actually persisted.
+            // Storing a URI without a grant is how the nightly run dies.
+            val granted = runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }.isSuccess
+            folderGrantFailed = !granted
+            if (granted) {
+                container.dailyBackup.update { it.copy(folderUri = uri.toString(), repairNeeded = false, retryDue = it.retryDue || it.lastFailureAt > it.lastSuccessAt) }
+            }
+        }
+    }
+
+    /** Commits the keep count only when it is a valid 1..365 value. Never clamps. */
+    fun commitKeep(): Boolean {
+        val keep = keepText.toIntOrNull()
+        if (keep == null || keep !in 1..365) return false
+        if (keep != settings.keep) container.dailyBackup.update { it.copy(keep = keep) }
+        return true
+    }
+
+    // Restore uses the same shared sheet as the chats-only card below; it
+    // restores full (everything) archives as well as chats-only ones.
+    var sheet by remember { mutableStateOf<BackupSheetMode?>(null) }
+    val openRestore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) sheet = BackupSheetMode.Restore(uri)
+    }
+    sheet?.let { mode -> BackupRestoreSheet(container, mode, onDismiss = { sheet = null }) }
+
+    val backupRunning = settings.runState in setOf("queued", "running") &&
+        !DailyBackupMigration.isStuck(settings, System.currentTimeMillis())
+
+    SettingsPanel(Modifier.fillMaxWidth().settingsAnchor(R.string.daily_backup_title)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.daily_backup_title), style = MaterialTheme.typography.titleSmall)
+            Text(
+                stringResource(R.string.daily_backup_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    enabled = !backupRunning,
+                    onClick = {
+                        // Validate first: an invalid keep count blocks the backup and
+                        // the error under the field explains why. Any other
+                        // failure is shown here, never swallowed.
+                        backupClickError = null
+                        try {
+                            if (commitKeep()) {
+                                if (settings.notify) requestNotificationsIfNeeded()
+                                container.dailyBackup.backupNow()
+                            } else {
+                                backupClickError = "Fix the keep-last count below, then tap Backup now again."
+                            }
+                        } catch (e: Exception) {
+                            backupClickError = "Backup now could not start: ${e.message ?: e.javaClass.simpleName}"
+                        }
+                    },
+                ) {
+                    if (backupRunning) {
+                        CircularProgressIndicator(Modifier.width(16.dp), strokeWidth = 2.dp)
+                        Text("  Running: ${settings.runPhase ?: settings.runState}")
+                    } else {
+                        Text(
+                            if (settings.repairNeeded || settings.retryDue) "Retry now"
+                            else stringResource(R.string.daily_backup_now),
+                        )
+                    }
+                }
+                OutlinedButton(onClick = { openRestore.launch(arrayOf("*/*")) }) {
+                    Text(stringResource(R.string.backup_action_restore))
+                }
+            }
+            backupClickError?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error)
+            }
+            Text(
+                if (settings.lastSuccessAt > 0) {
+                    "Last backup: " +
+                        java.text.DateFormat.getDateTimeInstance()
+                            .format(java.util.Date(settings.lastSuccessAt)) +
+                        " • " + BackupNotificationContentBuilder.formatSize(settings.lastSizeBytes)
+                } else {
+                    "No backup yet"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(stringResource(R.string.daily_backup_enable), Modifier.padding(top = 12.dp))
+                Switch(
+                    checked = settings.enabled,
+                    onCheckedChange = { on ->
+                        container.dailyBackup.update { it.copy(enabled = on) }
+                    },
+                )
+            }
+            OutlinedTextField(
+                keepText,
+                { input ->
+                    keepText = input.filter(Char::isDigit)
+                    // Commit on every valid change; an invalid value stays
+                    // uncommitted and shows the error below instead of clamping.
+                    val keep = keepText.toIntOrNull()
+                    if (keep != null && keep in 1..365 && keep != settings.keep) {
+                        container.dailyBackup.update { it.copy(keep = keep) }
+                    }
+                },
+                label = { Text(stringResource(R.string.daily_backup_keep)) },
+                singleLine = true,
+                isError = !keepValid,
+                supportingText = if (keepValid) null else ({
+                    Text(stringResource(R.string.daily_backup_keep_error))
+                }),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.width(220.dp),
+            )
+            Text(
+                if (settings.folderUri == null) stringResource(R.string.daily_backup_default_folder)
+                else stringResource(R.string.daily_backup_custom_folder),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { folderPicker.launch(null) }) {
+                    Text(stringResource(R.string.daily_backup_choose_folder))
+                }
+                if (settings.folderUri != null) {
+                    OutlinedButton(onClick = {
+                        container.dailyBackup.update { it.copy(folderUri = null, repairNeeded = false, retryDue = it.retryDue || it.lastFailureAt > it.lastSuccessAt) }
+                    }) { Text(stringResource(R.string.daily_backup_use_default)) }
+                }
+            }
+            if (folderGrantFailed) {
+                Text(
+                    "Could not keep access to that folder. Choose it again and allow access.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            if (settings.repairNeeded) {
+                Text(
+                    "Backup destination needs repair. Android denied access, or the folder grant is stale. Choose the folder again to grant access, or use Downloads, then retry.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            settings.safetyCopyName?.let { safety ->
+                Text(
+                    "Safety copy kept inside the app: $safety. It is not in the backup destination yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(stringResource(R.string.daily_backup_encrypt), Modifier.padding(top = 12.dp))
+                Switch(
+                    checked = settings.encrypt,
+                    onCheckedChange = { on -> container.dailyBackup.update { it.copy(encrypt = on) } },
+                )
+            }
+            if (settings.encrypt) {
+                Text(
+                    stringResource(R.string.daily_backup_encrypt_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    stringResource(
+                        if (hasPassword) R.string.daily_backup_encrypt_saved
+                        else R.string.daily_backup_encrypt_missing,
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                OutlinedTextField(
+                    encryptPassword,
+                    { if (it.length <= EncryptedBackupStream.MAX_PASSWORD_LENGTH) encryptPassword = it },
+                    label = {
+                        Text(stringResource(R.string.daily_backup_encrypt_password,
+                            EncryptedBackupStream.MIN_PASSWORD_LENGTH.toString()))
+                    },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    encryptConfirm,
+                    { if (it.length <= EncryptedBackupStream.MAX_PASSWORD_LENGTH) encryptConfirm = it },
+                    label = { Text(stringResource(R.string.daily_backup_encrypt_confirm)) },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (passwordError) {
+                    Text(stringResource(R.string.daily_backup_encrypt_mismatch),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        if (encryptPassword.length >= EncryptedBackupStream.MIN_PASSWORD_LENGTH &&
+                            encryptPassword == encryptConfirm
+                        ) {
+                            val chars = encryptPassword.toCharArray()
+                            try {
+                                container.dailyBackup.setEncryptionPassword(chars)
+                                hasPassword = true
+                                passwordError = false
+                            } finally {
+                                chars.fill('\u0000')
+                            }
+                            encryptPassword = ""
+                            encryptConfirm = ""
+                        } else {
+                            passwordError = true
+                        }
+                    }) { Text(stringResource(R.string.daily_backup_encrypt_set)) }
+                    if (hasPassword) {
+                        OutlinedButton(onClick = {
+                            container.dailyBackup.setEncryptionPassword(null)
+                            hasPassword = false
+                        }) { Text(stringResource(R.string.daily_backup_encrypt_clear)) }
+                    }
+                }
+            }
+        }
+    }
+    SettingsDisclosure(
+        Icons.Rounded.Build,
+        "Advanced",
+        "Notifications, diagnostics, settings-only and chats-only backups",
+        anchors = setOf(R.string.settings_backup_title, R.string.settings_backup_chat_backup),
+    ) {
+        SettingsPanel(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(stringResource(R.string.daily_backup_notify), Modifier.padding(top = 12.dp))
+                        Text(
+                            stringResource(R.string.daily_backup_notify_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (settings.notify && !notificationsAllowed) {
+                            Text(
+                                stringResource(R.string.daily_backup_notify_permission),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = settings.notify,
+                        onCheckedChange = { on ->
+                            container.dailyBackup.update { it.copy(notify = on) }
+                            if (on) requestNotificationsIfNeeded()
+                        },
+                    )
+                }
+                OutlinedButton(onClick = {
+                    val diagnostics = DailyBackupDiagnostics.build(
+                        settings,
+                        Build.VERSION.SDK_INT,
+                        if (settings.retryDue) System.currentTimeMillis() else if (settings.enabled) DailyBackupSchedule.nextMidnightMillis() else 0,
+                    )
+                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                    clipboard?.setPrimaryClip(
+                        android.content.ClipData.newPlainText("Daily backup diagnostics", diagnostics),
+                    )
+                    android.widget.Toast.makeText(
+                        context, "Backup diagnostics copied", android.widget.Toast.LENGTH_SHORT,
+                    ).show()
+                }) { Text("Copy diagnostics") }
+                if (settings.runState != "idle") {
+                    Text(
+                        "Backup state: ${settings.runState}" +
+                            (settings.runPhase?.let { " ($it)" } ?: "") +
+                            (settings.enqueueState?.let { ", $it" } ?: ""),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (settings.lastSuccessAt > 0) {
+                    Text(
+                        stringResource(
+                            R.string.daily_backup_last_success,
+                            java.text.DateFormat.getDateTimeInstance().format(java.util.Date(settings.lastSuccessAt)),
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (settings.lastSuccessAt > 0) {
+                    Text(
+                        settings.lastFileName?.let { file ->
+                            "Last file: $file (${BackupNotificationContentBuilder.formatSize(settings.lastSizeBytes)})" +
+                                (settings.lastSha256?.let { ", SHA-256 ${it.take(12)}..." } ?: ", SHA-256 unknown")
+                        } ?: "Last file: unknown (not recorded by the older build and not provable from the destination listing)",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                settings.lastDestination?.let { destination ->
+                    Text(
+                        "Destination: $destination",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                if (settings.retryDue) {
+                    Text(
+                        "Retry due: now (the failed backup does not wait for the next midnight run)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                } else if (settings.enabled) {
+                    Text(
+                        "Next run: about " + java.text.DateFormat.getDateTimeInstance()
+                            .format(java.util.Date(DailyBackupSchedule.nextMidnightMillis())),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                settings.lastStatus?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        SettingsBackupSection(container)
+        ChatsBackupSection(container)
+    }
 }
 
 @Composable

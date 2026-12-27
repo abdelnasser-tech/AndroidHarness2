@@ -29,6 +29,17 @@ import java.util.Locale
  * `$(...)`/backticks/heredoc bodies/`sh -c '...'` strings, bare script
  * names resolved through PATH (a `-n` check would look in cwd instead),
  * and unknown wrapper/flag shapes.
+ *
+ * Quoted Python heredocs (`python3 - <<'PY' ... PY`, also `python` and
+ * `<<-"PY"`) get the analogous preflight: the same interpreter runs
+ * `ast.parse` on the heredoc body (passed as one single-quoted argv string,
+ * re-encoded to bytes so a coding cookie behaves as it would on stdin)
+ * immediately before the real execution, and a syntax error blocks it with
+ * the same note/`false` shape. Only the quoted form is checked: an unquoted
+ * heredoc body undergoes shell expansion first, so the raw text is not the
+ * Python source. Bodies over [MAX_PYTHON_HEREDOC_BYTES] are left unchecked
+ * rather than risking an argv-length (MAX_ARG_STRLEN) exec failure in the
+ * check itself false-blocking a valid script.
  */
 internal object ShellScriptSyntaxGuard {
 
@@ -42,6 +53,12 @@ internal object ShellScriptSyntaxGuard {
 
     private const val MARKER = "[note: blocked before execution:"
 
+    /** `python`, `python3`, `python3.11` (basename, already lowercased). */
+    private val PYTHON_NAME = Regex("python(3(\\.\\d+)?)?")
+
+    /** Single-argv cap for the embedded heredoc body; see class doc. */
+    private const val MAX_PYTHON_HEREDOC_BYTES = 100_000
+
     /**
      * Returns [command] with a syntax check inserted before each detected
      * script execution, or the command unchanged. [cwd] is only used to read
@@ -49,14 +66,14 @@ internal object ShellScriptSyntaxGuard {
      */
     fun prepare(command: String, cwd: File?): String {
         if (command.isBlank() || command.contains(MARKER)) return command
-        val segments = splitSegments(command)
+        val (segments, heredocs) = splitSegments(command)
         val insertions = mutableListOf<Pair<Int, String>>()
         var prevTokens: List<Token> = emptyList()
         for ((index, segment) in segments.withIndex()) {
             val text = command.substring(segment.start, segment.end)
             val tokens = tokenize(text, segment.start)
             val nextOp = segments.getOrNull(index + 1)?.prevOp
-            val guard = analyze(segment, tokens, nextOp, command, cwd, prevTokens)
+            val guard = analyze(segment, tokens, nextOp, command, cwd, prevTokens, heredocs)
             if (guard != null) insertions += guard
             if (tokens.isNotEmpty()) prevTokens = tokens
         }
@@ -131,6 +148,7 @@ internal object ShellScriptSyntaxGuard {
         command: String,
         cwd: File?,
         prevTokens: List<Token>,
+        heredocs: List<HeredocInfo>,
     ): Pair<Int, String>? {
         // Fallback / pipeline-stage / negation semantics must not change.
         if (segment.prevOp in setOf("||", "|", "|&")) return null
@@ -184,6 +202,11 @@ internal object ShellScriptSyntaxGuard {
                 interpreterCheck(tokens, i, effectivePrefix)
             cmd.value == "." || cmd.value == "source" ->
                 sourceCheck(tokens, i, effectivePrefix)
+            basename(cmd.value).matches(PYTHON_NAME) ->
+                pythonHeredocCheck(tokens, i, effectivePrefix, segment, heredocs, command)
+                    // A path'd file merely named python3 keeps the old
+                    // direct-exec (shebang/extension) treatment.
+                    ?: if ('/' in cmd.value) directCheck(cmd, effectivePrefix, cwd) else null
             '/' in cmd.value ->
                 directCheck(cmd, effectivePrefix, cwd)
             else -> null
@@ -192,11 +215,11 @@ internal object ShellScriptSyntaxGuard {
         // Already checked by the immediately preceding `interp -n script &&`.
         if (segment.prevOp == "&&" && isSyntaxCheckOf(prevTokens, check.scriptValue)) return null
 
-        val note = MARKER + " syntax check failed for ${check.scriptValue.take(120)} " +
+        val note = check.note ?: (MARKER + " syntax check failed for ${check.scriptValue.take(120)} " +
             "(${check.label}); the script did not run. Fix the syntax, run " +
             "${check.label} on it until it passes, then retry. Common cause: an " +
             "inline # comment inserted inside a case/if block comments out the " +
-            "rest of that line, including ;; or fi/done.]"
+            "rest of that line, including ;; or fi/done.]")
         val insertion = "{ ${check.command} || { echo '${note.replace("'", "'\\''")}' >&2; false; }; } && "
         return insertAt to insertion
     }
@@ -207,7 +230,13 @@ internal object ShellScriptSyntaxGuard {
         return if (j < command.length) j + 1 else command.length
     }
 
-    private class Check(val command: String, val label: String, val scriptValue: String)
+    private class Check(
+        val command: String,
+        val label: String,
+        val scriptValue: String,
+        /** Full block note; null uses the shell-script note in [analyze]. */
+        val note: String? = null,
+    )
 
     /** `sh [flags] script ...` / `busybox sh script ...`. */
     private fun interpreterCheck(tokens: List<Token>, cmdIndex: Int, prefix: String): Check? {
@@ -298,6 +327,59 @@ internal object ShellScriptSyntaxGuard {
         "bash -n/sh -n",
         script.value,
     )
+
+    /**
+     * `python3 - <<'PY' ... PY`: syntax-check the heredoc body with the same
+     * interpreter's `ast.parse` before the script runs. Deliberately narrow,
+     * anything else returns null (left untouched):
+     * - the first argument word is exactly `-` (stdin script; `-c`/`-m`/flag
+     *   shapes and a bare `python3 <<'PY'` are not checked),
+     * - exactly one heredoc in the segment, with a quoted delimiter (an
+     *   unquoted body is shell-expanded before Python sees it) and a
+     *   terminator line present,
+     * - no other stdin redirect that could override the heredoc.
+     * Args after `-` are fine: they are the script's argv, not its source.
+     */
+    private fun pythonHeredocCheck(
+        tokens: List<Token>,
+        cmdIndex: Int,
+        prefix: String,
+        segment: Segment,
+        heredocs: List<HeredocInfo>,
+        command: String,
+    ): Check? {
+        val cmd = tokens[cmdIndex]
+        val firstArg = nextWord(tokens, cmdIndex + 1)?.first ?: return null
+        if (firstArg.value != "-") return null
+        val inSegment = heredocs.filter { it.operatorStart in segment.start until segment.end }
+        if (inSegment.size != 1) return null
+        val heredoc = inSegment.single()
+        if (!heredoc.quoted || !heredoc.terminated || heredoc.bodyStart < 0) return null
+        // A non-heredoc stdin redirect (< file, 0<&1, <>) could win over the
+        // heredoc, making the checked body not the executed source.
+        if (tokens.any { it.redirect && '<' in it.raw && !it.raw.matches(Regex("0?<<-?")) }) {
+            return null
+        }
+        var body = command.substring(heredoc.bodyStart, heredoc.bodyEnd)
+        if (heredoc.stripTabs) {
+            // <<- strips leading tabs (only tabs) from each body line.
+            body = body.split('\n').joinToString("\n") { it.trimStart('\t') }
+        }
+        if ('\u0000' in body) return null // cannot ride in an argv string
+        if (body.toByteArray(Charsets.UTF_8).size > MAX_PYTHON_HEREDOC_BYTES) return null
+        val name = basename(cmd.value)
+        val escaped = body.replace("'", "'\\''")
+        return Check(
+            command = "$prefix${cmd.raw} -c " +
+                "'import ast,sys; ast.parse(sys.argv[1].encode(\"utf-8\",\"surrogateescape\"))' " +
+                "'$escaped'",
+            label = "$name ast.parse",
+            scriptValue = "$name heredoc",
+            note = MARKER + " python syntax check failed for $name heredoc " +
+                "($name ast.parse); the script did not run. Fix the Python " +
+                "syntax, then retry.]",
+        )
+    }
 
     private fun isScriptFileToken(t: Token): Boolean =
         !t.redirect && !t.hasSubstitution && !t.hasGlob &&
@@ -527,14 +609,33 @@ internal object ShellScriptSyntaxGuard {
     // -- segment splitting ------------------------------------------------------
 
     /**
+     * One heredoc operator and, once its body line range is scanned, where
+     * the body sits in the full command. [bodyStart]/[bodyEnd] delimit the
+     * raw body (excluding the terminator line); [terminated] is false when
+     * no terminator line was found before EOF.
+     */
+    private class HeredocInfo(
+        val operatorStart: Int,
+        val delim: String,
+        val stripTabs: Boolean,
+        val quoted: Boolean,
+    ) {
+        var bodyStart: Int = -1
+        var bodyEnd: Int = -1
+        var terminated: Boolean = false
+    }
+
+    /**
      * Splits into top-level segments at `;`, `&&`, `||`, `|`, `&`, newline,
      * `;;`, and standalone `(`/`)`. Quotes, `$(...)`, backticks, comments,
      * and heredoc bodies are opaque. Each segment records the operator that
-     * preceded it.
+     * preceded it. Also returns every heredoc found, with body ranges, so
+     * [pythonHeredocCheck] can recover a Python heredoc's source.
      */
-    private fun splitSegments(command: String): List<Segment> {
+    private fun splitSegments(command: String): Pair<List<Segment>, List<HeredocInfo>> {
         val segments = mutableListOf<Segment>()
-        val heredocs = ArrayDeque<Pair<String, Boolean>>() // delimiter, strip tabs
+        val heredocs = ArrayDeque<HeredocInfo>()
+        val allHeredocs = mutableListOf<HeredocInfo>()
         var start = 0
         var prevOp = ""
         var i = 0
@@ -564,6 +665,7 @@ internal object ShellScriptSyntaxGuard {
                     val parsed = parseHeredoc(command, i)
                     if (parsed != null) {
                         heredocs.addLast(parsed.first)
+                        allHeredocs += parsed.first
                         i = parsed.second
                     } else i++
                 }
@@ -571,8 +673,13 @@ internal object ShellScriptSyntaxGuard {
                     emit(i, "\n", i + 1)
                     i++
                     while (heredocs.isNotEmpty() && i < n) {
-                        val (delim, stripTabs) = heredocs.removeFirst()
-                        i = skipHeredocBody(command, i, delim, stripTabs)
+                        val heredoc = heredocs.removeFirst()
+                        val (next, bodyEnd, terminated) =
+                            skipHeredocBody(command, i, heredoc.delim, heredoc.stripTabs)
+                        heredoc.bodyStart = i
+                        heredoc.bodyEnd = bodyEnd
+                        heredoc.terminated = terminated
+                        i = next
                     }
                     start = i
                 }
@@ -593,11 +700,11 @@ internal object ShellScriptSyntaxGuard {
             }
         }
         emit(n, "", n)
-        return segments
+        return segments to allHeredocs
     }
 
-    /** Parses `<<[-]['"]DELIM['"]` at [i]; returns (delim, stripTabs) to end offset. */
-    private fun parseHeredoc(command: String, i: Int): Pair<Pair<String, Boolean>, Int>? {
+    /** Parses `<<[-]['"]DELIM['"]` at [i]; returns the heredoc to end offset. */
+    private fun parseHeredoc(command: String, i: Int): Pair<HeredocInfo, Int>? {
         var j = i + 2
         var stripTabs = false
         if (j < command.length && command[j] == '-') { stripTabs = true; j++ }
@@ -615,19 +722,30 @@ internal object ShellScriptSyntaxGuard {
             if (j >= command.length || command[j] != quote) return null
             j++
         }
-        return (delim to stripTabs) to j
+        return HeredocInfo(i, delim, stripTabs, quoted = quote != null) to j
     }
 
-    private fun skipHeredocBody(command: String, from: Int, delim: String, stripTabs: Boolean): Int {
+    /**
+     * Skips a heredoc body starting at [from]. Returns (offset after the
+     * terminator line, offset where the body ends, terminator found). The
+     * skip itself is unchanged from before body ranges were recorded.
+     */
+    private fun skipHeredocBody(
+        command: String,
+        from: Int,
+        delim: String,
+        stripTabs: Boolean,
+    ): Triple<Int, Int, Boolean> {
         var i = from
         while (i < command.length) {
             val lineEnd = command.indexOf('\n', i).let { if (it < 0) command.length else it }
             val line = command.substring(i, lineEnd)
             val candidate = if (stripTabs) line.trimStart('\t') else line
-            i = if (lineEnd < command.length) lineEnd + 1 else lineEnd
-            if (candidate == delim) return i
+            val next = if (lineEnd < command.length) lineEnd + 1 else lineEnd
+            if (candidate == delim) return Triple(next, i, true)
+            i = next
         }
-        return i
+        return Triple(i, command.length, false)
     }
 
     private fun skipQuoted(s: String, i: Int, quote: Char): Int {

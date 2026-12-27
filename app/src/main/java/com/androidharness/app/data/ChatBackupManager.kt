@@ -17,6 +17,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FilterOutputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.UUID
@@ -42,6 +43,9 @@ data class EverythingPayload(
     val includesKeys: Boolean = false,
     val skipped: List<String> = emptyList(),
     val appDataJson: String? = null,
+    /** Workspace items left out by [FullBackupPolicy], for the result summary. */
+    val skippedCount: Int = 0,
+    val skippedBytes: Long = 0,
 )
 
 /**
@@ -70,6 +74,94 @@ data class EverythingResult(
     val notes: List<String> = emptyList(),
 )
 
+
+/**
+ * Hard cap on the final backup file, counted on the bytes actually
+ * streamed to the destination, so zip overhead and encryption framing
+ * (header, per-frame length and GCM tags, final frame) all count.
+ * Pure JVM logic so the cap is unit-testable without Android.
+ *
+ * A write that would cross the cap is refused before any of that chunk
+ * is written and throws [ExceededException]; the caller deletes the
+ * partial file/document, so an oversized or truncated backup is never
+ * left behind and nothing is silently truncated to fit.
+ */
+object BackupArchiveCap {
+    const val MAX_BYTES = 100L * 1024 * 1024
+
+    /** [actualBytes] is the size reached when the cap stopped the write. */
+    class ExceededException(
+        val actualBytes: Long,
+        val maxBytes: Long = MAX_BYTES,
+    ) : ChatBackupException(
+        "Backup too large: at least $actualBytes bytes when stopped, over the " +
+            "${if (maxBytes == BackupArchiveCap.MAX_BYTES) "100 MB" else BackupArchiveCap.formatBytes(maxBytes)} " +
+            "limit ($maxBytes bytes). Partial backup deleted.",
+    )
+
+    fun formatBytes(bytes: Long): String = when {
+        bytes < 1024 -> "$bytes B"
+        bytes < 1024L * 1024 -> "%.1f KB".format(java.util.Locale.US, bytes / 1024.0)
+        bytes < 1024L * 1024 * 1024 -> "%.1f MB".format(java.util.Locale.US, bytes / (1024.0 * 1024))
+        else -> "%.2f GB".format(java.util.Locale.US, bytes / (1024.0 * 1024 * 1024))
+    }
+
+    /** Throws [ExceededException] naming the actual size when [actualBytes] is over [maxBytes]. */
+    fun requireWithinCap(actualBytes: Long, maxBytes: Long = MAX_BYTES) {
+        if (actualBytes > maxBytes) throw ExceededException(actualBytes, maxBytes)
+    }
+
+    /** Counts every byte handed to [out] and refuses the chunk that would cross [maxBytes]. */
+    class CountingOutputStream(
+        out: OutputStream,
+        val maxBytes: Long = MAX_BYTES,
+    ) : FilterOutputStream(out) {
+        var bytesWritten: Long = 0
+            private set
+
+        private fun count(len: Int) {
+            if (len <= 0) return
+            val attempted = bytesWritten + len
+            if (attempted > maxBytes) throw ExceededException(attempted, maxBytes)
+            bytesWritten = attempted
+        }
+
+        override fun write(b: Int) {
+            count(1)
+            out.write(b)
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            count(len)
+            out.write(b, off, len)
+        }
+    }
+
+    /**
+     * Writes a backup to a plain [file] under the cap. On any failure,
+     * including crossing the cap, the partial file is deleted before the
+     * error propagates. A finished file is re-checked by length, so a
+     * writer that bypassed the counting stream still cannot leave an
+     * oversized file behind.
+     */
+    suspend fun <T> writeToFile(
+        file: File,
+        maxBytes: Long = MAX_BYTES,
+        write: suspend (OutputStream) -> T,
+    ): T {
+        try {
+            val result = file.outputStream().buffered(256 * 1024).use { raw ->
+                write(CountingOutputStream(raw, maxBytes))
+            }
+            requireWithinCap(file.length(), maxBytes)
+            return result
+        } catch (e: Throwable) {
+            runCatching { file.delete() }
+            throw e
+        }
+    }
+}
+
 /**
  * Backs chats up to, and restores them from, SAF documents. Export streams one chat at a time
  * into a [ChatBackupArchive], so a phone with hundreds of long coding chats never holds more than
@@ -94,7 +186,21 @@ class ChatBackupManager(
         /** Non-null adds the backup-everything extras after the images. */
         val everything: EverythingPayload? = null,
     )
-    data class ExportResult(val sessions: Int, val messages: Int, val memories: Int = 0, val snippets: Int = 0, val images: Int = 0, val skippedFiles: Int = 0)
+    data class ExportResult(
+        val sessions: Int,
+        val messages: Int,
+        val memories: Int = 0,
+        val snippets: Int = 0,
+        val images: Int = 0,
+        /** Files promised by the payload that turned out unreadable. */
+        val skippedFiles: Int = 0,
+        /** Final archive size as streamed to the destination, encryption included. */
+        val archiveBytes: Long = 0,
+        /** All skipped items (workspace policy plus unreadable) and their total size. */
+        val skippedCount: Int = 0,
+        val skippedBytes: Long = 0,
+        val skippedSummary: String? = null,
+    )
     data class ImportResult(
         val sessions: Int,
         val messages: Int,
@@ -144,7 +250,9 @@ class ChatBackupManager(
         onProgress: (BackupProgress) -> Unit = {},
     ): ExportResult = withContext(Dispatchers.IO) {
         try {
-            file.outputStream().buffered(256 * 1024).use { write(it, options, onProgress) }
+            // write() counts the final bytes again under the cap; this
+            // wrapper owns the plain file and deletes any partial.
+            BackupArchiveCap.writeToFile(file) { out -> write(out, options, onProgress) }
         } catch (e: Throwable) {
             withContext(NonCancellable) { runCatching { file.delete() } }
             if (e is OutOfMemoryError) {
@@ -175,11 +283,12 @@ class ChatBackupManager(
         fun readable(file: File): Boolean =
             file.isFile && runCatching { file.inputStream().use { it.read() }; true }.getOrDefault(false)
         val unreadable = mutableListOf<String>()
+        var unreadableBytes = 0L
         val pluginFiles = everything?.pluginFiles.orEmpty().filter { (relative, file) ->
-            readable(file).also { if (!it && file.isFile) unreadable += "plugins-files/$relative (not readable by the app)" }
+            readable(file).also { if (!it && file.isFile) { unreadable += "plugins-files/$relative (not readable by the app)"; unreadableBytes += file.length() } }
         }
         val workspaceFiles = everything?.workspaceFiles.orEmpty().filter { (relative, file) ->
-            readable(file).also { if (!it && file.isFile) unreadable += "workspace/$relative (not readable by the app)" }
+            readable(file).also { if (!it && file.isFile) { unreadable += "workspace/$relative (not readable by the app)"; unreadableBytes += file.length() } }
         }
         require(pluginFiles.all { ChatBackupArchive.safeEntryPath(ChatBackupArchive.PLUGIN_FILES_PREFIX + it.first) } &&
             pluginFiles.distinctBy { it.first }.size == pluginFiles.size) { "Unsafe plugin file path in backup" }
@@ -205,7 +314,10 @@ class ChatBackupManager(
             includesKeys = everything?.includesKeys ?: false,
             skipped = (everything?.skipped.orEmpty() + unreadable.take(50)).distinct(),
         )
-        val out = options.password?.let { EncryptedBackupStream.encrypting(rawOut, it) } ?: rawOut
+        // Count at the destination, under the encryption envelope, so
+        // header/frame/tag overhead counts toward the 100 MB cap.
+        val capped = BackupArchiveCap.CountingOutputStream(rawOut)
+        val out = options.password?.let { EncryptedBackupStream.encrypting(capped, it) } ?: capped
         var messages = 0
         var images = 0
         ChatBackupArchive.Writer(out).use { archive ->
@@ -252,7 +364,24 @@ class ChatBackupManager(
                 }
             }
         }
-        return ExportResult(sessions.size, messages, memories.size, snippets.size, images, unreadable.size)
+        val skippedCount = (everything?.skippedCount ?: 0) + unreadable.size
+        val skippedBytes = (everything?.skippedBytes ?: 0L) + unreadableBytes
+        return ExportResult(
+            sessions = sessions.size,
+            messages = messages,
+            memories = memories.size,
+            snippets = snippets.size,
+            images = images,
+            skippedFiles = unreadable.size,
+            archiveBytes = capped.bytesWritten,
+            skippedCount = skippedCount,
+            skippedBytes = skippedBytes,
+            skippedSummary = if (skippedCount > 0) {
+                "Skipped $skippedCount item(s) totaling " +
+                    "${BackupArchiveCap.formatBytes(skippedBytes)} ($skippedBytes bytes); " +
+                    "details are named in the backup manifest."
+            } else null,
+        )
     }
 
     suspend fun prepareImport(uri: Uri, password: CharArray? = null): ChatImportPreview = withContext(Dispatchers.IO) {

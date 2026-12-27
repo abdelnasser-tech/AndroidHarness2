@@ -21,13 +21,18 @@ import java.nio.file.Files
  * separate from [FullBackup] so it is unit-testable without Android.
  */
 object FullBackupPolicy {
-    const val MAX_FILE_BYTES = 64L * 1024 * 1024
+    /** Per-file workspace cap: repo blobs and other large binaries stay out. */
+    const val MAX_FILE_BYTES = 16L * 1024 * 1024
+    /** Raw workspace budget; the final archive is separately capped by [BackupArchiveCap]. */
     const val MAX_TOTAL_BYTES = 100L * 1024 * 1024
     const val MAX_SKIPPED_NAMES = 50
 
     /** Directory names never carried, at any depth. */
     val SKIPPED_DIRS = setOf(
         ".git", "node_modules", ".gradle", "build", "caches", "__pycache__",
+        // Nested repo clones (for example ~/workspace/ah2clone) are
+        // re-cloneable and must never crowd chats out of the cap.
+        "ah2clone",
         // Credential stores; MassTransfer.isSecretPath does not know these.
         ".ssh", ".aws", ".gnupg",
     )
@@ -38,7 +43,14 @@ object FullBackupPolicy {
         /** Skipped relative paths, capped at [MAX_SKIPPED_NAMES]. */
         val skipped: List<String>,
         val totalSkipped: Int,
-    )
+        /** Total size of everything skipped; skipped folders count their contents. */
+        val skippedBytes: Long = 0,
+    ) {
+        /** User-facing skip summary with count and total size, or null when nothing was skipped. */
+        fun skippedSummary(): String? = if (totalSkipped <= 0) null else
+            "Skipped $totalSkipped workspace item(s) totaling " +
+                "${BackupArchiveCap.formatBytes(skippedBytes)} ($skippedBytes bytes)"
+    }
 
     /** Secret-looking workspace path: [MassTransfer.isSecretPath] plus SSH private keys. */
     fun isSecretWorkspacePath(relative: String): Boolean {
@@ -61,22 +73,27 @@ object FullBackupPolicy {
         maxTotalBytes: Long = MAX_TOTAL_BYTES,
     ): Selection {
         if (!root.isDirectory) return Selection(emptyList(), emptyList(), 0)
-        val skipped = mutableListOf<String>()
+        // Name to skipped size, so the summary can total what was left out.
+        val skipped = mutableListOf<Pair<String, Long>>()
         val candidates = mutableListOf<Pair<String, File>>()
         root.walkTopDown()
             .onEnter { dir ->
                 when {
                     dir == root -> true
                     Files.isSymbolicLink(dir.toPath()) -> {
-                        skipped += dir.relativeTo(root).invariantSeparatorsPath + "/ (symlink)"
+                        skipped += dir.relativeTo(root).invariantSeparatorsPath + "/ (symlink)" to 0L
                         false
                     }
                     !dir.canRead() -> {
-                        skipped += dir.relativeTo(root).invariantSeparatorsPath + "/ (not readable by the app)"
+                        skipped += dir.relativeTo(root).invariantSeparatorsPath +
+                            "/ (not readable by the app)" to directoryBytes(dir)
                         false
                     }
                     isSkippedDirName(dir.name) -> {
-                        skipped += dir.relativeTo(root).invariantSeparatorsPath + "/"
+                        // ah2clone and friends are skipped whole, at any
+                        // depth, before any per-file or total budgeting.
+                        skipped += dir.relativeTo(root).invariantSeparatorsPath + "/" to
+                            directoryBytes(dir)
                         false
                     }
                     else -> true
@@ -86,11 +103,12 @@ object FullBackupPolicy {
                 if (file == root || file.isDirectory) return@forEach
                 val relative = file.relativeTo(root).invariantSeparatorsPath
                 when {
-                    Files.isSymbolicLink(file.toPath()) -> skipped += "$relative (symlink)"
-                    !file.isFile -> skipped += relative
-                    !file.canRead() -> skipped += "$relative (not readable by the app)"
-                    isSecretWorkspacePath(relative) -> skipped += relative
-                    file.length() > maxFileBytes -> skipped += "$relative (over ${maxFileBytes / (1024 * 1024)} MB)"
+                    Files.isSymbolicLink(file.toPath()) -> skipped += "$relative (symlink)" to 0L
+                    !file.isFile -> skipped += relative to 0L
+                    !file.canRead() -> skipped += "$relative (not readable by the app)" to file.length()
+                    isSecretWorkspacePath(relative) -> skipped += relative to file.length()
+                    file.length() > maxFileBytes -> skipped +=
+                        "$relative (over ${maxFileBytes / (1024 * 1024)} MB)" to file.length()
                     else -> candidates += relative to file
                 }
             }
@@ -99,14 +117,34 @@ object FullBackupPolicy {
         candidates.sortedBy { it.first }.forEach { (relative, file) ->
             val size = file.length()
             if (total + size > maxTotalBytes) {
-                skipped += "$relative (backup size limit)"
+                skipped += "$relative (backup size limit)" to size
             } else {
                 total += size
                 files += relative to file
             }
         }
-        val sortedSkipped = skipped.sorted()
-        return Selection(files, sortedSkipped.take(MAX_SKIPPED_NAMES), sortedSkipped.size)
+        val sortedSkipped = skipped.sortedBy { it.first }
+        return Selection(
+            files = files,
+            skipped = sortedSkipped.take(MAX_SKIPPED_NAMES).map { it.first },
+            totalSkipped = sortedSkipped.size,
+            skippedBytes = sortedSkipped.sumOf { it.second },
+        )
+    }
+
+    /**
+     * Total size of the regular files under a skipped folder, for the skip
+     * summary. Symlinks are never followed, so a link out of the workspace
+     * contributes nothing; unreadable folders contribute what can be seen.
+     */
+    private fun directoryBytes(dir: File): Long {
+        var total = 0L
+        dir.walkTopDown()
+            .onEnter { !Files.isSymbolicLink(it.toPath()) }
+            .forEach { file ->
+                if (file.isFile && !Files.isSymbolicLink(file.toPath())) total += file.length()
+            }
+        return total
     }
 
     /** A restore path must be relative, forward-slashed and free of traversal segments. */
@@ -226,9 +264,8 @@ class FullBackup(private val container: AppContainer) {
             val pluginsJson = json.encodeToString(ListSerializer(InstalledPlugin.serializer()), pluginRecords)
 
             val selection = FullBackupPolicy.selectWorkspaceFiles(container.workspace.appPrivateRoot)
-            if (selection.totalSkipped > 0) {
-                notes += "Workspace files skipped (${selection.totalSkipped}): " +
-                    selection.skipped.joinToString(", ") +
+            selection.skippedSummary()?.let { summary ->
+                notes += "$summary: " + selection.skipped.joinToString(", ") +
                     (if (selection.totalSkipped > selection.skipped.size) ", and more" else "")
             }
 
@@ -246,7 +283,7 @@ class FullBackup(private val container: AppContainer) {
             }
             notes += "Not included: local models, Linux environment, caches, Android keystore, " +
                 "ChatGPT sign-in, device-access grants (Shizuku, wireless ADB), " +
-                "empty folders, secret-looking files, and build/VCS folders (.git, node_modules, .gradle, build, caches, __pycache__)."
+                "empty folders, secret-looking files, workspace files over 16 MB, and build/VCS/clone folders (.git, node_modules, .gradle, build, caches, __pycache__, ah2clone)."
 
             EverythingPayload(
                 settingsJson = settingsJson,
@@ -261,6 +298,8 @@ class FullBackup(private val container: AppContainer) {
                 plugins = pluginRecords.size,
                 includesKeys = includeKeys,
                 skipped = notes,
+                skippedCount = selection.totalSkipped,
+                skippedBytes = selection.skippedBytes,
             )
         }
 

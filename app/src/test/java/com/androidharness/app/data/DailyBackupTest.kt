@@ -350,4 +350,14 @@ class DailyBackupTest {
         assertFalse(content.bigText.contains("content://"))
         assertFalse(content.bigText.contains("/storage/emulated"))
     }
+
+    @Test fun `over cap failure names actual size and 100 MB limit without repair or retry`() {
+        val error = BackupArchiveCap.ExceededException(BackupArchiveCap.MAX_BYTES + 123)
+        val info = DailyBackupFailure.classify(error, DailyBackupPhase.STAGE)
+        assertFalse(info.repairNeeded)
+        assertFalse(info.retryable)
+        assertTrue(info.plainMessage.contains("${BackupArchiveCap.MAX_BYTES + 123} bytes"))
+        assertTrue(info.plainMessage.contains("100 MB"))
+        assertTrue(info.plainMessage.contains("Partial backup deleted"))
+    }
 }

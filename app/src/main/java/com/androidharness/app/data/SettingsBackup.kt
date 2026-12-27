@@ -1,6 +1,7 @@
 package com.androidharness.app.data
 
 import android.net.Uri
+import android.provider.DocumentsContract
 import com.androidharness.app.AppContainer
 import com.androidharness.app.llm.HarnessProvider
 import com.androidharness.app.llm.ProviderConfig
@@ -211,12 +212,17 @@ object SettingsBackupPolicy {
 
 /** Never show raw exceptions: provider URLs and file-provider errors may contain secrets. */
 fun settingsBackupExportError(error: Exception): String = when (error) {
+    // Size errors carry only byte counts, never settings content, so the
+    // actual size and limit can be shown instead of a generic hint.
+    is BackupArchiveCap.ExceededException -> "Export failed. ${error.message}"
     is SettingsBackupValidationException -> "Export failed. ${error.problem.hint}"
     is SettingsBackupCredentialsException -> "Export failed. Saved credentials could not be read. Check your API connections and search or voice keys."
     is SecurityException -> "Export failed. Choose a destination you can write to."
-    is java.io.IOException -> "Export failed. Check the destination and available space, then retry. The file may be incomplete."
+    is java.io.IOException -> "Export failed. Check the destination and available space, then retry. Any partial file was deleted."
     is java.security.GeneralSecurityException -> "Export failed. Password encryption is unavailable on this device."
-    is IllegalArgumentException -> "Export failed. Check provider connections, model settings and password length."
+    is IllegalArgumentException ->
+        if (error.message?.contains("too large") == true) "Export failed. ${error.message}"
+        else "Export failed. Check provider connections, model settings and password length."
     else -> "Export failed. Check your settings and try again."
 }
 
@@ -447,8 +453,19 @@ class SettingsBackup(private val c: AppContainer) {
             val file = buildFile(includeKeys)
             val plain = encodeFile(file).toByteArray(Charsets.UTF_8)
             val encrypted = try { BackupEncryption.encrypt(plain, password) } finally { plain.fill(0) }
-            c.appContext.contentResolver.openOutputStream(uri, "wt")?.use { it.write(encrypted) }
+            // BackupEncryption already caps this at 4 MB; check the final
+            // encrypted size against the 100 MB cap before opening the
+            // destination, and count the bytes as they are written.
+            BackupArchiveCap.requireWithinCap(encrypted.size.toLong())
+            val raw = c.appContext.contentResolver.openOutputStream(uri, "wt")
                 ?: throw java.io.IOException("Cannot open backup destination.")
+            raw.use { BackupArchiveCap.CountingOutputStream(it).write(encrypted) }
+        } catch (e: Throwable) {
+            // Never leave a partial or oversized settings backup behind,
+            // including the empty document a picker may have created.
+            runCatching { c.appContext.contentResolver.delete(uri, null, null) }
+            runCatching { DocumentsContract.deleteDocument(c.appContext.contentResolver, uri) }
+            throw e
         } finally { password.fill('\u0000') }
     }
 

@@ -1,4 +1,9 @@
 # Changelog
+## 4.1-121 (versionCode 161)
+- Consolidated the backup page into one primary card, with less-used backup options under an `Advanced` section.
+- Made the 100 MB backup cap a true total cap, with a skip summary naming what was skipped to stay under it.
+- Fixed `60%%` → `60%` in the keepalive cost disclosure (`cache_keepalive_cost_disclosure`) across all 22 locales.
+- Shell guard now syntax-checks quoted Python heredocs (`python3 - <<'PY'`) with `ast.parse` before execution and blocks invalid Python with the same blocked-before-execution note as shell scripts.
 ## 4.1-120 (versionCode 160)
 - Moved `Debug rigor` (`Standard` / `Max intelligence`) out of Web Search into Agent settings with a cache-safety explanation.
 - Consolidated backup settings under an `All backups` header in Backup settings.

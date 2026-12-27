@@ -193,7 +193,14 @@ object DailyBackupFailure {
         val stale = chain.any { it is FileNotFoundException } ||
             text.contains("unavailable", ignoreCase = true) ||
             text.contains("does not exist", ignoreCase = true)
+        val capExceeded = chain.filterIsInstance<BackupArchiveCap.ExceededException>().firstOrNull()
         return when {
+            // Over the 100 MB cap: retrying the same data cannot help and
+            // the destination is not at fault, so no repair, no retry.
+            capExceeded != null -> DailyBackupFailureInfo(
+                capExceeded.message ?: "Backup too large for the 100 MB limit. Partial backup deleted.",
+                repairNeeded = false, retryable = false,
+            )
             noSpace -> DailyBackupFailureInfo(
                 "Not enough free storage space to write the backup. Free space, then retry.",
                 repairNeeded = false, retryable = false,
@@ -746,9 +753,7 @@ class DailyBackupManager(
             phase = DailyBackupPhase.PRUNE; reportPhase(phase, "pruning old backups")
             prune(s, keepName = target.displayName)
             clearSafetyCopies()
-            val skippedNote = if (result.skippedFiles > 0) {
-                " ${result.skippedFiles} unreadable file(s) were skipped and named in the backup manifest."
-            } else ""
+            val skippedNote = result.skippedSummary?.let { " $it" } ?: ""
             val message = if (payload != null) {
                 "Backed up ${result.sessions} chats, ${payload.skills} skills, " +
                     "${payload.plugins} plugins and ${payload.workspaceFiles.size} workspace files " +
@@ -798,7 +803,8 @@ class DailyBackupManager(
             // labeled safety copy. It is not the daily backup destination.
             var safetyName: String? = null
             val stageFile = staged
-            if (phase == DailyBackupPhase.DESTINATION && stageFile != null && stageFile.isFile && stagedName != null) {
+            if (phase == DailyBackupPhase.DESTINATION && stageFile != null && stageFile.isFile &&
+                stageFile.length() <= BackupArchiveCap.MAX_BYTES && stagedName != null) {
                 safetyName = runCatching {
                     val dir = File(appContext.filesDir, "daily-backup-safety").apply { mkdirs() }
                     val dest = File(dir, stagedName)
@@ -882,6 +888,9 @@ class DailyBackupManager(
     /** Verifies size, hash, and (plaintext) the archive manifest before publishing. */
     private suspend fun verifyStaged(file: File, encrypted: Boolean): String {
         if (!file.isFile || file.length() <= 0) throw IOException("The staged backup is empty")
+        // Final staged size, encryption overhead included, must fit the
+        // cap before anything is published; the caller deletes the stage.
+        BackupArchiveCap.requireWithinCap(file.length())
         val header = ByteArray(64)
         val read = file.inputStream().use { it.read(header) }
         if (encrypted) {
@@ -933,7 +942,7 @@ class DailyBackupManager(
         try {
             val out = resolver.openOutputStream(uri, "wt") ?: resolver.openOutputStream(uri)
                 ?: throw IOException("Could not open the backup destination for writing")
-            out.use { staged.inputStream().use { input -> input.copyTo(it, 64 * 1024) } }
+            out.use { raw -> staged.inputStream().use { input -> input.copyTo(BackupArchiveCap.CountingOutputStream(raw), 64 * 1024) } }
             if (sha256(uri) != expectedSha256) {
                 throw IOException("The written backup did not match the verified archive")
             }
@@ -978,7 +987,7 @@ class DailyBackupManager(
             val out = appContext.contentResolver.openOutputStream(temp.uri, "wt")
                 ?: appContext.contentResolver.openOutputStream(temp.uri)
                 ?: throw IOException("Could not open the backup destination for writing")
-            out.use { staged.inputStream().use { input -> input.copyTo(it, 64 * 1024) } }
+            out.use { raw -> staged.inputStream().use { input -> input.copyTo(BackupArchiveCap.CountingOutputStream(raw), 64 * 1024) } }
             if (sha256(temp.uri) != expectedSha256) {
                 throw IOException("The written backup did not match the verified archive")
             }
@@ -1003,8 +1012,13 @@ class DailyBackupManager(
             dir.listFiles()?.map { it.name }?.toSet().orEmpty(),
         )
         val temp = File(dir, ".$finalName.part")
-        staged.copyTo(temp, overwrite = true)
         try {
+            temp.outputStream().buffered(256 * 1024).use { raw ->
+                staged.inputStream().use { input ->
+                    input.copyTo(BackupArchiveCap.CountingOutputStream(raw), 64 * 1024)
+                }
+            }
+            BackupArchiveCap.requireWithinCap(temp.length())
             if (sha256(temp) != expectedSha256) {
                 throw IOException("The written backup did not match the verified archive")
             }
