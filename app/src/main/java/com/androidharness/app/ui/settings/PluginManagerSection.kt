@@ -229,8 +229,13 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
             try { block() }
             catch (e: CancellationException) { throw e }
             catch (e: PluginUpToDate) {
+                // Manual Update must never look like a no-op: show the
+                // result and refresh catalog + installed state so a stale
+                // Update-available badge/count/button clears immediately.
                 notice = e.message
                 installed = withContext(Dispatchers.IO) { runCatching { manager.store.list() }.getOrDefault(installed) }
+                sections = null
+                search()
             }
             catch (e: MarketplaceChoices) { choices = e.listings }
             catch (e: InstallerNeeded) { installer = PluginRequest.RunInstaller(e.command, "", e.message.orEmpty()) }
@@ -527,7 +532,7 @@ internal fun PluginManagerSection(container: AppContainer, managerOverride: Plug
                                 val nextAt = PluginAutoUpdatePolicy.nextAttemptAt(
                                     record, System.currentTimeMillis(), 60 * 60 * 1000L)
                                 PluginAutoUpdatePolicy.updateStatusLines(record, nextAt)
-                                    .filter { it.first in setOf("Remote revision", "Last checked", "Last update result", "Next retry") }
+                                    .filter { it.first in setOf("Remote revision", "Last checked", "Last update result", "Next check") }
                                     .forEach { (name, value) ->
                                         Text("$name: $value", style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant)

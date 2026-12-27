@@ -93,6 +93,14 @@ object PluginCatalog {
      */
     fun hasUpdate(listing: PluginListing, record: InstalledPlugin): Boolean {
         if (record.origin.kind in setOf("archive", "folder", "builtin", "installer")) return false
+        // A checked remote revision is authoritative over pushed dates and
+        // version labels: same revision means up to date even when the
+        // repository was pushed after install (superpowers Dec 27: rev
+        // 522986d installed, remote 522986d..., pushed later, phantom badge).
+        if (PluginAutoUpdatePolicy.sameRevision(record.revision, record.remoteRevision)) return false
+        if (record.revision.isNotBlank() && record.remoteRevision.isNotBlank() &&
+            record.origin.kind in PluginAutoUpdatePolicy.updatableKinds) return true
+        if (PluginAutoUpdatePolicy.sameRevision(record.revision, listing.origin.ref)) return false
         val listed = PluginIdentity.displayVersion(listing)
             ?: if (listing.origin.kind == "mcp") listing.origin.ref.trim().takeIf(String::isNotBlank) else null
         val installed = PluginIdentity.displayVersion(record)

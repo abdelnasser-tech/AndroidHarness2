@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.1-124 (versionCode 164)
+- Fixed phantom plugin Update available: a checked remote revision equal to the installed revision (full or short form) is authoritative over repository pushed dates and version labels, so same-revision plugins no longer badge, count, or prompt auto-update. A different checked remote revision still badges.
+- Manual plugin Update when already current now shows the up-to-date result and refreshes installed/catalog state so stale badges clear instead of looking like a no-op. Scheduled status renamed Next retry to Next check.
+
 ## 4.1-123 (versionCode 163)
 - Max intelligence L1 verification is now bounded verify-on-stop: finishing right after an unverified failed shell command, file edit, or thermal/clock clamp gets at most one automatic continuation per user turn with the ephemeral verification tail instructing a single bounded check; the Recheck needed card remains the fallback if that check fails or budget ends.
 - Large-context hygiene hint rides only the ephemeral tail when estimated context exceeds 250k tokens and Max intelligence is on: brief todo_write plans and single bounded checks instead of sleep polling loops that can trip the 180s hang guard. Frozen system prompt, history, tool schemas, and routing prefix unchanged.

@@ -95,9 +95,19 @@ object PluginAutoUpdatePolicy {
         if (!willAutoUpdate(record)) 0
         else (record.checkedAt + every).takeIf { it > now } ?: 0
 
-    /** Exact revision identity; short labels are display only and never compared. */
-    fun sameRevision(installed: String, remote: String): Boolean =
-        installed.isNotBlank() && remote.isNotBlank() && installed.trim() == remote.trim()
+    /**
+     * Revision identity. Exact values match, and a hex short revision
+     * (7+ chars) matches the full revision it prefixes, because some
+     * records store only the short form while checks resolve the full SHA.
+     */
+    fun sameRevision(installed: String, remote: String): Boolean {
+        val a = installed.trim().lowercase(); val b = remote.trim().lowercase()
+        if (a.isBlank() || b.isBlank()) return false
+        if (a == b) return true
+        val (short, full) = if (a.length < b.length) a to b else b to a
+        return short.length >= 7 && short.all { it.isDigit() || it in 'a'..'f' } &&
+            full.all { it.isDigit() || it in 'a'..'f' } && full.startsWith(short)
+    }
 
     fun updateStatusLines(record: InstalledPlugin, nextAttemptAt: Long): List<Pair<String, String>> {
         fun time(at: Long): String = if (at <= 0) "never" else
@@ -114,7 +124,7 @@ object PluginAutoUpdatePolicy {
         lines += "Last update result" to record.lastUpdateResult.ifBlank { "never attempted" }
         if (record.lastUpdatePhase.isNotBlank()) lines += "Last update phase" to record.lastUpdatePhase
         if (record.lastUpdateError.isNotBlank()) lines += "Last update error" to record.lastUpdateError
-        lines += "Next retry" to when {
+        lines += "Next check" to when {
             !record.autoUpdate -> "automatic update off"
             record.autoUpdateUnconfirmed -> "automatic update paused — confirm in Plugins"
             record.origin.kind !in updatableKinds -> "manual only"

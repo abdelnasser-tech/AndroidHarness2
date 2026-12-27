@@ -77,6 +77,28 @@ class PluginCatalogTest {
         assertFalse(PluginCatalog.hasUpdate(PluginListing("x", "", "9.0.0", local), record(local, "1.0.0")))
     }
 
+    @Test fun sameRevisionBeatsNewerPushedDateSuperpowersFixture() {
+        val sha = "522986dabe61efd8bee711a6ffe30df679cf6195"
+        val origin = PluginOrigin("github", "obra/superpowers", "main")
+        val listing = PluginListing("superpowers", "", "7.1.0", origin, updatedAt = 9_000_000L)
+        val current = record(origin, "7.1.0", installedAt = 1_000_000L)
+            .copy(revision = sha, remoteRevision = sha, autoUpdate = true, autoUpdateOptInAt = 42,
+                checkedAt = 8_000_000L, lastUpdateResult = "up to date")
+        assertFalse(PluginCatalog.hasUpdate(listing, current))
+        assertTrue(PluginCatalog.entries(listOf(CatalogSection("Featured", listOf(listing))), listOf(current))
+            .all { it.update == null })
+        assertTrue(PluginAutoUpdatePolicy.promptUpdateIds(listOf(current), emptySet()).isEmpty())
+        // Short installed revision matching full remote also clears.
+        assertFalse(PluginCatalog.hasUpdate(listing, current.copy(revision = "522986d")))
+        // Different checked remote revision is a real update despite dates.
+        assertTrue(PluginCatalog.hasUpdate(listing.copy(updatedAt = 1L),
+            current.copy(remoteRevision = "a".repeat(40))))
+        // Manual current result (markCurrent shape) clears a stale badge.
+        val stale = current.copy(remoteRevision = "")
+        assertTrue(PluginCatalog.hasUpdate(listing, stale))
+        assertFalse(PluginCatalog.hasUpdate(listing, stale.copy(remoteRevision = sha, lastUpdateResult = "up to date")))
+    }
+
     @Test fun filtersAndSortsWithMissingValuesLast() {
         val a = PluginListing("alpha", "", "", PluginOrigin("github", "o/a"), stars = 10, updatedAt = 3, kind = "skill", category = "design")
         val b = PluginListing("beta", "", "", PluginOrigin("github", "o/b"), stars = 500, updatedAt = 1, kind = "plugin")

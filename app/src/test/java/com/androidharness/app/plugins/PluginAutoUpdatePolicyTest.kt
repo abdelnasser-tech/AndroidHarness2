@@ -127,10 +127,10 @@ class PluginAutoUpdatePolicyTest {
         assertEquals(listOf("mv"), PluginAutoUpdatePolicy.due(
             listOf(pinned, disabled, moving), now, every, force = true).map { it.id })
         // The status line names why, instead of promising a retry.
-        assertTrue(PluginAutoUpdatePolicy.updateStatusLines(pinned, 0).toMap()["Next retry"]!!
+        assertTrue(PluginAutoUpdatePolicy.updateStatusLines(pinned, 0).toMap()["Next check"]!!
             .contains("pinned to v7.1.0"))
         assertEquals("plugin disabled",
-            PluginAutoUpdatePolicy.updateStatusLines(disabled, 0).toMap()["Next retry"])
+            PluginAutoUpdatePolicy.updateStatusLines(disabled, 0).toMap()["Next check"])
     }
 
     @Test fun toggleOffAndLocalSourcesNeverAutoUpdate() {
@@ -198,6 +198,8 @@ class PluginAutoUpdatePolicyTest {
         assertTrue(PluginAutoUpdatePolicy.sameRevision(sha, sha))
         assertFalse(PluginAutoUpdatePolicy.sameRevision(sha, sha.dropLast(1) + "1"))
         assertFalse(PluginAutoUpdatePolicy.sameRevision("", sha))
+        assertTrue(PluginAutoUpdatePolicy.sameRevision(sha.take(7), sha))
+        assertFalse(PluginAutoUpdatePolicy.sameRevision("719bc4", sha))
         val academy = record("academy-guide", checkedAt = 1_000_000L).copy(
             version = "0.0.0", revision = sha, remoteRevision = sha,
             lastUpdateAttemptAt = 1_000_000L, lastUpdateResult = "up to date",
@@ -210,7 +212,7 @@ class PluginAutoUpdatePolicyTest {
         assertTrue(lines["Last update attempt"]!!.isNotBlank())
         assertEquals("up to date", lines["Last update result"])
         assertEquals("checking remote revision", lines["Last update phase"])
-        assertTrue(lines["Next retry"]!!.isNotBlank())
+        assertTrue(lines["Next check"]!!.isNotBlank())
     }
 
     @Test fun branchTrackedPromptUpdateAndNextAttempt() {
@@ -245,7 +247,7 @@ class PluginAutoUpdatePolicyTest {
         assertTrue(PluginAutoUpdatePolicy.promptUpdateIds(listOf(legacy), setOf("legacy")).isEmpty())
         assertEquals(0L, PluginAutoUpdatePolicy.nextAttemptAt(legacy, now, every))
         assertEquals("automatic update paused — confirm in Plugins",
-            PluginAutoUpdatePolicy.updateStatusLines(legacy, 0).toMap()["Next retry"])
+            PluginAutoUpdatePolicy.updateStatusLines(legacy, 0).toMap()["Next check"])
         // Confirmed records behave exactly as before.
         val confirmed = record("confirmed", autoUpdateOptInAt = 42)
         assertFalse(confirmed.autoUpdateUnconfirmed)
