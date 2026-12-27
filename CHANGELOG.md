@@ -1,4 +1,6 @@
 # Changelog
+## 4.1-116 (versionCode 156)
+- Unwrap `doas`, `flock`, and `runuser` in `ShellScriptSyntaxGuard.kt` with unit tests in `ShellScriptSyntaxGuardTest.kt` (zero prefix/schema mutations).
 ## 4.1-115 (versionCode 155)
 - Add opt-in cache-safe **Debug rigor → Max intelligence** ephemeral-tail nudge (`SearchControls.maxIntelligenceNudge`, `HarnessTailCommitter.kt`, `SettingsRepository.kt`, `WebSearchSettings.kt`) with zero prefix/schema mutations.
 ## 4.1-114 (versionCode 154)
