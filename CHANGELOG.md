@@ -1,4 +1,9 @@
 # Changelog
+## 4.1-120 (versionCode 160)
+- Moved `Debug rigor` (`Standard` / `Max intelligence`) out of Web Search into Agent settings with a cache-safety explanation.
+- Consolidated backup settings under an `All backups` header in Backup settings.
+- Capped backup file and staged archive sizes at 100 MB (`FullBackupPolicy.MAX_TOTAL_BYTES`, `ChatBackupManager.MAX_EXTRA_FILE_BYTES`, `MAX_STAGED_BYTES`).
+- Fixed keepalive UI typos (`up to 45 minutes` ladder text in EN/FR and `60%%` → `60%` in EN/zh-CN/zh-Hant/ko/ja).
 ## 4.1-119 (versionCode 159)
 - Add event-triggered L1 verification nudges (error / thermal clamp / file edit) in `HarnessTailCommitter.kt` gated behind `maxIntelligenceNudge` (zero prefix/schema mutations).
 ## 4.1-118 (versionCode 158)
