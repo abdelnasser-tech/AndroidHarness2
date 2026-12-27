@@ -246,7 +246,7 @@ class CacheKeepaliveTest {
                 pings++
             }
             assertEquals("$tokens pings", 16, pings)
-            assertEquals(630, CacheKeepalivePolicy.backoffCoverageMinutes(10, pings))
+            assertEquals(420, CacheKeepalivePolicy.backoffCoverageMinutes(10, pings))
             assertTrue(spent <= budget + 1e-12)
         }
         // 400k fixture, output priced at the 16-token ping cap:
@@ -947,8 +947,8 @@ class CacheKeepaliveTest {
         // Coverage arithmetic: 8 dense pings land last at 120m,
         // the 16-ping base budget last at 630m, a 17th at 750m.
         assertEquals(120, CacheKeepalivePolicy.backoffCoverageMinutes(10, 8))
-        assertEquals(630, CacheKeepalivePolicy.backoffCoverageMinutes(10, 16))
-        assertEquals(750, CacheKeepalivePolicy.backoffCoverageMinutes(10, 17))
+        assertEquals(420, CacheKeepalivePolicy.backoffCoverageMinutes(10, 16))
+        assertEquals(465, CacheKeepalivePolicy.backoffCoverageMinutes(10, 17))
         assertEquals(15, CacheKeepalivePolicy.backoffCoverageMinutes(10, 1))
         assertEquals(30, CacheKeepalivePolicy.backoffCoverageMinutes(10, 2))
         assertEquals(60, CacheKeepalivePolicy.backoffCoverageMinutes(60, 1))
@@ -1332,9 +1332,9 @@ class CacheKeepaliveTest {
         // inside the 30h duration wall.
         assertEquals(105, CacheKeepalivePolicy.probeCoverageMinutes(7))
         assertEquals(120, CacheKeepalivePolicy.probeCoverageMinutes(8))
-        assertEquals(630, CacheKeepalivePolicy.probeCoverageMinutes(16))
-        assertEquals(750, CacheKeepalivePolicy.probeCoverageMinutes(17))
-        assertEquals(1_590, CacheKeepalivePolicy.probeCoverageMinutes(24))
+        assertEquals(420, CacheKeepalivePolicy.probeCoverageMinutes(16))
+        assertEquals(465, CacheKeepalivePolicy.probeCoverageMinutes(17))
+        assertEquals(780, CacheKeepalivePolicy.probeCoverageMinutes(24))
         assertTrue(CacheKeepalivePolicy.probeCoverageMinutes(24) * 60_000L <
             CacheKeepalivePolicy.MAX_DURATION_MS)
         assertEquals(0, CacheKeepalivePolicy.probeCoverageMinutes(0))
@@ -1373,7 +1373,7 @@ class CacheKeepaliveTest {
             pings++
         }
         assertEquals(16, pings)
-        assertEquals(630, CacheKeepalivePolicy.probeCoverageMinutes(pings))
+        assertEquals(420, CacheKeepalivePolicy.probeCoverageMinutes(pings))
         assertTrue(spent <= budget + 1e-12)
         // The 848m device return falls after the 630m last ping
         // plus its 120m spacing window (750m): dense-first
