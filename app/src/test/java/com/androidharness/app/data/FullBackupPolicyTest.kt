@@ -206,4 +206,20 @@ class FullBackupPolicyTest {
         assertTrue(selection.skipped.any { it.startsWith("repo-blob.bin (over 16 MB)") })
         assertEquals(FullBackupPolicy.MAX_FILE_BYTES + 1, selection.skippedBytes)
     }
+
+    @Test fun `683MB class workspace fits budget with class exclusions`() {
+        val root = temp.newFolder("big")
+        fun sparse(rel: String, mb: Long) {
+            val file = File(root, rel); file.parentFile?.mkdirs()
+            java.io.RandomAccessFile(file, "rw").use { it.setLength(mb * 1024 * 1024) }
+        }
+        sparse("morph-evidence/a.bin", 200); sparse("yandex-kb/b.bin", 150)
+        sparse("screenshots/c.png", 100); sparse("app.apk", 136)
+        sparse("notes/small.md", 1); sparse("src/Main.kt", 1)
+        sparse(".harness/attachments/big.bin", 95)
+        val sel = FullBackupPolicy.selectWorkspaceFiles(root)
+        assertTrue(sel.files.sumOf { it.second.length() } <= FullBackupPolicy.MAX_TOTAL_BYTES)
+        assertTrue(sel.files.any { it.first == "notes/small.md" })
+        assertTrue(sel.skippedSummary()!!.contains("By class:"))
+    }
 }

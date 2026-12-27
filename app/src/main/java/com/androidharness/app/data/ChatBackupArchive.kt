@@ -125,7 +125,7 @@ object ChatBackupArchive {
         name.split('/').all { it.isNotEmpty() && it != "." && it != ".." }
 
     class Writer(output: OutputStream) : java.io.Closeable {
-        private val zip = ZipOutputStream(output.buffered(256 * 1024)).apply { setLevel(Deflater.BEST_SPEED) }
+        private val zip = ZipOutputStream(output.buffered(256 * 1024)).apply { setLevel(Deflater.BEST_COMPRESSION) }
         private val entry = object : FilterOutputStream(zip) {
             override fun write(b: ByteArray, off: Int, len: Int) = zip.write(b, off, len)
             override fun close() = flush()

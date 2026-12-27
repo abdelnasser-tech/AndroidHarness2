@@ -32,7 +32,8 @@ object FullBackupPolicy {
         ".git", "node_modules", ".gradle", "build", "caches", "__pycache__",
         // Nested repo clones (for example ~/workspace/ah2clone) are
         // re-cloneable and must never crowd chats out of the cap.
-        "ah2clone",
+        "ah2clone", "morph-evidence", "yandex-kb", "samsung-kb", "ah2-decompile",
+        "vector-logs", "screenshots", "gallery_frames", "operit-import",
         // Credential stores; MassTransfer.isSecretPath does not know these.
         ".ssh", ".aws", ".gnupg",
     )
@@ -45,11 +46,13 @@ object FullBackupPolicy {
         val totalSkipped: Int,
         /** Total size of everything skipped; skipped folders count their contents. */
         val skippedBytes: Long = 0,
+        val skippedGroups: String? = null,
     ) {
         /** User-facing skip summary with count and total size, or null when nothing was skipped. */
         fun skippedSummary(): String? = if (totalSkipped <= 0) null else
             "Skipped $totalSkipped workspace item(s) totaling " +
-                "${BackupArchiveCap.formatBytes(skippedBytes)} ($skippedBytes bytes)"
+                "${BackupArchiveCap.formatBytes(skippedBytes)} ($skippedBytes bytes)" +
+                (skippedGroups?.let { ". By class: $it" } ?: "")
     }
 
     /** Secret-looking workspace path: [MassTransfer.isSecretPath] plus SSH private keys. */
@@ -107,6 +110,8 @@ object FullBackupPolicy {
                     !file.isFile -> skipped += relative to 0L
                     !file.canRead() -> skipped += "$relative (not readable by the app)" to file.length()
                     isSecretWorkspacePath(relative) -> skipped += relative to file.length()
+                    relative.substringAfterLast('.', "").lowercase() in setOf("apk", "aab", "bak", "perfetto-trace") ->
+                        skipped += "$relative (excluded class)" to file.length()
                     file.length() > maxFileBytes -> skipped +=
                         "$relative (over ${maxFileBytes / (1024 * 1024)} MB)" to file.length()
                     else -> candidates += relative to file
@@ -130,6 +135,10 @@ object FullBackupPolicy {
             skipped = sortedSkipped.take(MAX_SKIPPED_NAMES).map { "${it.first} (${BackupArchiveCap.formatBytes(it.second)})" },
             totalSkipped = sortedSkipped.size,
             skippedBytes = sortedSkipped.sumOf { it.second },
+            skippedGroups = sortedSkipped.groupBy { it.first.substringBefore('/').substringBefore(' ') }
+                .entries.sortedByDescending { e -> e.value.sumOf { it.second } }.take(6)
+                .joinToString(", ") { e -> "${e.key} ${e.value.size} item(s) ${BackupArchiveCap.formatBytes(e.value.sumOf { it.second })}" }
+                .takeIf { it.isNotBlank() },
         )
     }
 
