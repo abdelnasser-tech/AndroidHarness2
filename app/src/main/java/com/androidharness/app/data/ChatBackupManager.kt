@@ -478,8 +478,8 @@ class ChatBackupManager(
     }
 
     private companion object {
-        const val MAX_EXTRA_FILE_BYTES = 128L * 1024 * 1024
-        const val MAX_STAGED_BYTES = 2L * 1024 * 1024 * 1024
+        const val MAX_EXTRA_FILE_BYTES = 100L * 1024 * 1024
+        const val MAX_STAGED_BYTES = 100L * 1024 * 1024
     }
 
     private fun open(uri: Uri): InputStream =
