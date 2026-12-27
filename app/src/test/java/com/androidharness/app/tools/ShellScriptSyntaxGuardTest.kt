@@ -221,7 +221,7 @@ class ShellScriptSyntaxGuardTest {
         val cmd = "python3 - <<'PY'\nprint('hi')\nPY"
         val out = prepare(cmd)
         assertTrue(out.startsWith(
-            "{ python3 -c 'import sys; compile(sys.argv[1] if sys.version_info[0]<3 else sys.argv[1].encode(\"utf-8\",\"surrogateescape\"))' "))
+            "{ python3 -c 'import sys; compile(sys.argv[1] if sys.version_info[0]<3 else sys.argv[1].encode(\"utf-8\",\"surrogateescape\"),\"<stdin>\",\"exec\")' "))
         // Body rides as one single-quoted argv string, quotes escaped '\''.
         assertTrue(out.contains("""'print('\''hi'\'')""" + "\n' || " +
             "{ echo '[note: blocked before execution: python syntax check failed " +
