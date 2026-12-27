@@ -129,6 +129,7 @@ val searchTrioCount: Int = 10,
 val searchTrioMaxAttempts: Int = 3,
 val serpApiAiMode: Boolean = false,
 val browserAiModeSettleMs: Int = 7_200,
+    val searchMoreNudge: Boolean = false,
     /**
      * Screenshots are allowed by default outside credential screens. Off blocks
      * them app wide; screens that show keys and tokens always block.
@@ -531,6 +532,7 @@ val SEARCH_TRIO_COUNT = intPreferencesKey("search_trio_count")
 val SEARCH_TRIO_MAX_ATTEMPTS = intPreferencesKey("search_trio_max_attempts")
 val SERPAPI_AI_MODE = booleanPreferencesKey("serpapi_ai_mode")
 val BROWSER_AI_MODE_SETTLE_MS = intPreferencesKey("browser_ai_mode_settle_ms")
+val SEARCH_MORE_NUDGE = booleanPreferencesKey("search_more_nudge")
         val ALLOW_SCREENSHOTS = booleanPreferencesKey("allow_screenshots")
         val META_CACHE_RETENTION_24H = booleanPreferencesKey("meta_cache_retention_24h")
         val META_REASONING_SUMMARY = stringPreferencesKey("meta_reasoning_summary")
@@ -725,6 +727,7 @@ searchTrioCount = (prefs[Keys.SEARCH_TRIO_COUNT] ?: 10).coerceIn(3, 20),
 searchTrioMaxAttempts = (prefs[Keys.SEARCH_TRIO_MAX_ATTEMPTS] ?: 3).coerceIn(1, 3),
 serpApiAiMode = prefs[Keys.SERPAPI_AI_MODE] ?: false,
 browserAiModeSettleMs = (prefs[Keys.BROWSER_AI_MODE_SETTLE_MS] ?: 7_200).coerceIn(0, 20_000),
+searchMoreNudge = prefs[Keys.SEARCH_MORE_NUDGE] ?: false,
             allowScreenshots = prefs[Keys.ALLOW_SCREENSHOTS] ?: true,
             metaCacheRetention24h = prefs[Keys.META_CACHE_RETENTION_24H] ?: true,
             metaReasoningSummary = prefs[Keys.META_REASONING_SUMMARY]
@@ -923,6 +926,7 @@ p[Keys.SEARCH_TRIO_COUNT] = s.searchTrioCount.coerceIn(3, 20)
 p[Keys.SEARCH_TRIO_MAX_ATTEMPTS] = s.searchTrioMaxAttempts.coerceIn(1, 3)
 p[Keys.SERPAPI_AI_MODE] = s.serpApiAiMode
 p[Keys.BROWSER_AI_MODE_SETTLE_MS] = s.browserAiModeSettleMs.coerceIn(0, 20_000)
+p[Keys.SEARCH_MORE_NUDGE] = s.searchMoreNudge
             p[Keys.VOICE_ENGINE] = s.voiceEngine
             p[Keys.GROQ_WHISPER_MODEL] = s.groqWhisperModel
             p[Keys.TTS_ENGINE] = s.ttsEngine
@@ -1079,6 +1083,11 @@ suspend fun setBrowserAiModeSettleMs(ms: Int) {
 val v = ms.coerceIn(0, 20_000)
 SearchControls.browserAiModeSettleMs = v
 context.settingsStore.edit { it[Keys.BROWSER_AI_MODE_SETTLE_MS] = v }
+}
+
+suspend fun setSearchMoreNudge(enabled: Boolean) {
+    SearchControls.searchMoreNudge = enabled
+    context.settingsStore.edit { it[Keys.SEARCH_MORE_NUDGE] = enabled }
 }
 
     suspend fun setProviderEnabled(id: String, enabled: Boolean) {
