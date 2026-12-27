@@ -38,6 +38,7 @@ class WirelessAdbManager(private val context: Context) {
     private val keyStore = PreferenceAdbKeyStore(preferences)
     @Volatile private var keyCache: AdbKey? = null
     private val connectLock = Mutex()
+    @Volatile private var generation = 0L
 
     /** Created on demand so a forgotten pairing really starts with a new key. */
     @Synchronized
@@ -100,20 +101,29 @@ class WirelessAdbManager(private val context: Context) {
     /** Connects to the advertised wireless debugging port and starts the shell runner. */
     suspend fun connect(): Result<Unit> = withContext(Dispatchers.IO) {
         autoConnectAfter = 0
-        runCatching { withTimeout(CONNECT_BACKSTOP_MS) { connectInternal() } }
-            .recoverCatching { e ->
-                if (e is TimeoutCancellationException || e is SocketTimeoutException) {
-                    throw AdbException(CONNECT_TIMEOUT_MESSAGE)
-                } else throw e
-            }
+        try {
+            withTimeout(CONNECT_BACKSTOP_MS) { connectInternal() }
+            Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            Result.failure(AdbException(CONNECT_TIMEOUT_MESSAGE))
+        } catch (e: SocketTimeoutException) {
+            Result.failure(AdbException(CONNECT_TIMEOUT_MESSAGE))
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     /** Returns a live client, reconnecting on demand with a cooldown after failures. */
     internal suspend fun client(): ShizukuCompatClient? = withContext(Dispatchers.IO) {
         compat?.takeIf { it.isAlive } ?: run {
             if (!autoReconnectEnabled || System.currentTimeMillis() < autoConnectAfter) return@withContext null
-            runCatching { withTimeout(CONNECT_BACKSTOP_MS) { connectInternal() } }.onFailure {
-                // A failed discovery can block a terminal command for seconds; do not retry every call.
+            try {
+                withTimeout(CONNECT_BACKSTOP_MS) { connectInternal() }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 autoConnectAfter = System.currentTimeMillis() + AUTO_CONNECT_COOLDOWN_MS
             }
             compat?.takeIf { it.isAlive }
@@ -141,6 +151,7 @@ class WirelessAdbManager(private val context: Context) {
     }
 
     fun forget() {
+        generation++
         runCatching { compat?.close() }
         runCatching { shell?.close() }
         runCatching { adbClient?.close() }
@@ -153,7 +164,9 @@ class WirelessAdbManager(private val context: Context) {
     }
 
     private suspend fun connectInternal() {
+        val gen = generation
         connectLock.withLock {
+            check(gen == generation) { "Wireless ADB pairing was forgotten during connect" }
             compat?.takeIf { it.isAlive }?.let { return }
             closeTransport()
             _state.value = State.Connecting
@@ -177,6 +190,7 @@ class WirelessAdbManager(private val context: Context) {
                     }
                 }
                 kotlin.coroutines.coroutineContext.ensureActive()
+                check(gen == generation) { "Wireless ADB pairing was forgotten during connect" }
                 adbClient = adb
                 shell = opened
                 compat = started

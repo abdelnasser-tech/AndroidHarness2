@@ -1,5 +1,13 @@
 # Changelog
 
+## 4.1-138 (versionCode 178)
+- ShellTool symlink cleanup only for a single ln invocation with exact target; compound commands never trigger delete.
+- AdbClient validates dataLength bounds before allocation; AdbShell permit released on write failure and write-after-close throws.
+- WirelessAdbManager rethrows CancellationException, forget bumps generation so in-flight connect cannot resurrect pairing.
+- Pairing destroy guarded by isInitialized; pairing reply returns START_NOT_STICKY so code intent never redelivers.
+- pty.cpp nullptr checks for strings, argv, pid array.
+- stderr Traceback anchored at line start; prose mentions no longer false-fail exit 0.
+
 ## 4.1-137 (versionCode 177)
 - ShellPolicy scratch roots and allowed system paths now derive from the applicationId (com.androidharness.app2) instead of hardcoded upstream com.androidharness / .debug paths that pointed at another app's private storage.
 - PairingContext native calls are synchronized with a use-after-destroy guard; destroy is idempotent, so double close cannot double-free and use after destroy throws instead of passing a freed pointer to JNI.

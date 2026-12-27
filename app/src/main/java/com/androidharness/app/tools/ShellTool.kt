@@ -100,8 +100,11 @@ class ShellTool(
             val isSymlink = rawCommand.contains("ln ") && (rawCommand.contains("-s") || rawCommand.contains("--symbolic"))
             val hasSymlinkError = isSymlink && (res.exitCode != 0 || res.rawOutput.contains("Permission denied", true) || res.rawStderr.contains("Permission denied", true) || res.rawOutput.contains("Operation not permitted", true) || res.rawStderr.contains("Operation not permitted", true))
 
-            if (isSymlink && remote == null) {
-                // Check if ln left a stale empty regular file at destination
+            // Cleanup only for a single ln invocation: a compound command
+            // (; && || | newline) may have created that file itself, and
+            // deleting on a guessed last token could remove real work.
+            val singleLn = !rawCommand.any { it in ";|\n" } && "&&" !in rawCommand && "||" !in rawCommand
+            if (isSymlink && remote == null && singleLn && hasSymlinkError) {
                 val tokens = ShellPolicy.extractTokens(rawCommand)
                 val lastToken = tokens.lastOrNull()?.trim()
                 if (!lastToken.isNullOrEmpty() && !lastToken.startsWith("-")) {
@@ -351,15 +354,23 @@ internal fun shellResultOk(
     stderr: String,
 ): Boolean {
     val hardCrash = exitCode == 0 &&
-        listOf("Traceback", "CANNOT LINK").any { it in stderr }
+        (stderr.lineSequence().any { it.startsWith("Traceback (most recent call last)") } ||
+            "CANNOT LINK" in stderr)
     return !timedOut && (exitCode == 0 || sigpipeTruncated || noMatch) &&
         !hasSymlinkError && !maskedChainFailure && !hardCrash
 }
 
 internal fun stderrErrorFooter(exitCode: Int, stderr: String): String? {
     if (exitCode != 0 || stderr.isBlank()) return null
-    val markers = listOf("Traceback", "No such file", "Permission denied", "CANNOT LINK")
-    val hit = markers.firstOrNull { it in stderr } ?: return null
+    // Traceback anchors at line start so prose mentioning the word
+    // does not false-warn; other markers stay substring.
+    val hit = when {
+        stderr.lineSequence().any { it.startsWith("Traceback (most recent call last)") } -> "Traceback"
+        "No such file" in stderr -> "No such file"
+        "Permission denied" in stderr -> "Permission denied"
+        "CANNOT LINK" in stderr -> "CANNOT LINK"
+        else -> return null
+    }
     return "[stderr warning: exit code 0 but stderr contains '$hit'; " +
         "verify live state before treating this as clean success.]"
 }

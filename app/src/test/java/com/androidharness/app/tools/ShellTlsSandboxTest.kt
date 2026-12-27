@@ -242,5 +242,13 @@ class ShellTlsSandboxTest {
         assertTrue(ShellPolicy.SCRATCH_APPDATA_USER.contains("/$appId/"))
         assertFalse(ShellPolicy.SCRATCH_ROOTS.any { it.contains("com.androidharness/") })
         assertFalse(ShellPolicy.SCRATCH_ROOTS.any { it.contains("com.androidharness.debug") })
+        if (appId == "com.androidharness.app2") {
+            assertTrue(ShellPolicy.SCRATCH_APPDATA ==
+                "/data/data/com.androidharness.app2/files/.harness-scratch")
+            assertTrue(ShellPolicy.SCRATCH_APPDATA_USER ==
+                "/data/user/0/com.androidharness.app2/files/.harness-scratch")
+        }
+        // Debug/benchmark suffixes extend app2, never upstream.
+        assertTrue(appId == "com.androidharness.app2" || appId.startsWith("com.androidharness.app2."))
     }
 }

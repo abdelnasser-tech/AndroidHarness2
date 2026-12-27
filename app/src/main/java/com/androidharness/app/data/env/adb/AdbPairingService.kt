@@ -82,6 +82,8 @@ class AdbPairingService : Service() {
                 notifications.cancel(PROMPT_ID)
                 showForeground(working())
                 finishPairing(code, port)
+                // Never redeliver a pairing code intent after process death.
+                return START_NOT_STICKY
             }
             ACTION_STOP -> {
                 finishService()

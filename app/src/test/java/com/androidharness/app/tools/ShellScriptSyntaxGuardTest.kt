@@ -389,5 +389,8 @@ class ShellScriptSyntaxGuardTest {
         // Nonzero exit unchanged.
         assertFalse(ok(1, "No such file or directory"))
         assertFalse(ok(2, ""))
+        // Prose mentioning Traceback mid-line is not a crash.
+        assertTrue(ok(0, "note: the Traceback word in prose"))
+        assertNull(stderrErrorFooter(0, "note: the Traceback word in prose"))
     }
 }

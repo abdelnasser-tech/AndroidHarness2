@@ -28,7 +28,9 @@ void throwIo(JNIEnv *env, const char *what) {
 }
 
 char *copyString(JNIEnv *env, jstring value) {
+    if (value == nullptr) return strdup("");
     const char *utf = env->GetStringUTFChars(value, nullptr);
+    if (utf == nullptr) return strdup("");
     char *copy = strdup(utf);
     env->ReleaseStringUTFChars(value, utf);
     return copy;
@@ -39,6 +41,7 @@ char *copyString(JNIEnv *env, jstring value) {
 char **toArgv(JNIEnv *env, jobjectArray array) {
     jsize n = array == nullptr ? 0 : env->GetArrayLength(array);
     auto out = static_cast<char **>(calloc(n + 1, sizeof(char *)));
+    if (out == nullptr) return nullptr;
     jsize used = 0;
     for (jsize i = 0; i < n; i++) {
         auto item = (jstring) env->GetObjectArrayElement(array, i);
@@ -50,6 +53,7 @@ char **toArgv(JNIEnv *env, jobjectArray array) {
 }
 
 void freeArgv(char **argv) {
+    if (argv == nullptr) return;
     for (char **p = argv; *p != nullptr; p++) free(*p);
     free(argv);
 }
@@ -83,6 +87,10 @@ Java_com_androidharness_app_terminal_Pty_nativeStart(
     char *cwd = copyString(env, jcwd);
     char **argv = toArgv(env, jargv);
     char **envp = toArgv(env, jenvp);
+    if (path == nullptr || cwd == nullptr || argv == nullptr || envp == nullptr) {
+        free(path); free(cwd); freeArgv(argv); freeArgv(envp);
+        return -1;
+    }
     auto release = [&]() { free(path); free(cwd); freeArgv(argv); freeArgv(envp); };
 
     int master = open("/dev/ptmx", O_RDWR | O_CLOEXEC);
@@ -140,7 +148,7 @@ Java_com_androidharness_app_terminal_Pty_nativeStart(
 
     release();
     jint pidValue = pid;
-    env->SetIntArrayRegion(jpid, 0, 1, &pidValue);
+    if (jpid != nullptr) env->SetIntArrayRegion(jpid, 0, 1, &pidValue);
     return master;
 }
 

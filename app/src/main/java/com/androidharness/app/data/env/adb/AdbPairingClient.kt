@@ -136,7 +136,9 @@ internal class AdbPairingClient(
         runCatching { inputStream.close() }
         runCatching { outputStream.close() }
         runCatching { socket.close() }
-        if (state != State.Ready) runCatching { pairingContext.destroy() }
+        if (state != State.Ready && ::pairingContext.isInitialized) {
+            runCatching { pairingContext.destroy() }
+        }
     }
 
     private data class PacketHeader(val type: PacketType, val payload: Int)

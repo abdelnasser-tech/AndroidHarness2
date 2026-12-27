@@ -143,6 +143,9 @@ internal class AdbClient(
         val dataLength = buffer.int
         val checksum = buffer.int
         val magic = buffer.int
+        require(dataLength in 0..AdbProtocol.A_MAXDATA) {
+            "ADB dataLength out of bounds: $dataLength"
+        }
         val data = if (dataLength > 0) ByteArray(dataLength).also { input.readFully(it, 0, dataLength) } else null
         AdbMessage(command, arg0, arg1, dataLength, checksum, magic, data).also { it.validateOrThrow() }
     }
@@ -197,6 +200,7 @@ internal class AdbShell(
         override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
 
         override fun write(b: ByteArray, off: Int, len: Int) {
+            if (closed) throw IOException("ADB shell is closed.")
             var offset = off
             val end = off + len
             while (offset < end) {
@@ -204,7 +208,16 @@ internal class AdbShell(
                 if (!permits.tryAcquire(WRITE_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
                     throw IOException("ADB shell stopped accepting input.")
                 }
-                client.writeShellData(localId, remoteId, b.copyOfRange(offset, offset + size))
+                if (closed) {
+                    permits.release()
+                    throw IOException("ADB shell is closed.")
+                }
+                try {
+                    client.writeShellData(localId, remoteId, b.copyOfRange(offset, offset + size))
+                } catch (e: Exception) {
+                    permits.release()
+                    throw e
+                }
                 offset += size
             }
         }
