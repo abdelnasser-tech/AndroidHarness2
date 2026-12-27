@@ -102,4 +102,41 @@ class L1VerifyOnStopTest {
             SearchControls.maxIntelligenceNudge = previous
         }
     }
+
+    @Test fun claimAuditReadOnlyMutationDroppedCaveatContradictionZeroDelta() {
+        fun auditTail(user: String, parts: List<ChatMessage>, assistant: String): String? {
+            val messages = listOf(ChatMessage(role = Role.USER, text = user)) + parts +
+                ChatMessage(role = Role.ASSISTANT, text = assistant)
+            return HarnessTailCommitter.verifyOnStopTail(messages, enabled = true, alreadyUsed = false)
+        }
+        val readonly = auditTail("why is it lagging? diagnose only",
+            tool("1", "edit_file", "updated file Foo.kt"), "done")
+        assertTrue(readonly!!.contains("Read-only diagnostic"))
+        assertTrue(readonly.contains("without explicit approval or a measured prior delta"))
+        val caveat = auditTail("check it",
+            tool("1", "shell", "exit code: 0\ndevice verification pending"),
+            "Fixed and verified.")
+        assertTrue(caveat!!.contains("caveat"))
+        val contradiction = auditTail("why capped?",
+            tool("1", "shell", "exit code: 0\ncap predates install, already present"),
+            "Root cause is the module, caused by its install after the cap appeared.")
+        assertTrue(contradiction!!.contains("predates"))
+        assertTrue(contradiction.contains("Chronology"))
+        val zero = auditTail("check improvement",
+            tool("1", "shell", "exit code: 0\ndelta: 0 unchanged"),
+            "Improved, proof of fix.")
+        assertTrue(zero!!.contains("Zero-delta"))
+        // Max one continuation: alreadyUsed suppresses audit too.
+        val messages = listOf(ChatMessage(role = Role.USER, text = "why?")) +
+            tool("1", "edit_file", "updated file Foo.kt") +
+            ChatMessage(role = Role.ASSISTANT, text = "done")
+        assertNull(HarnessTailCommitter.verifyOnStopTail(messages, enabled = true, alreadyUsed = true))
+    }
+
+    @Test fun loadedSkillsLineNamesOnlyCapped() {
+        assertNull(HarnessTailCommitter.loadedSkillsLine(emptyList()))
+        assertEquals("Loaded skills: a, b", HarnessTailCommitter.loadedSkillsLine(listOf("a", "b", "a")))
+        val many = HarnessTailCommitter.loadedSkillsLine((1..30).map { "s$it" })!!
+        assertTrue(many.contains("(+6 more)"))
+    }
 }

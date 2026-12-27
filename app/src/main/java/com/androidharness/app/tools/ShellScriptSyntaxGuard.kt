@@ -75,6 +75,9 @@ internal object ShellScriptSyntaxGuard {
             val nextOp = segments.getOrNull(index + 1)?.prevOp
             val guard = analyze(segment, tokens, nextOp, command, cwd, prevTokens, heredocs)
             if (guard != null) insertions += guard
+            flockWarning(segment, tokens, nextOp)?.let { insertions += it }
+            bootDirBackupWarning(segment, tokens)?.let { insertions += it }
+            selfMatchWarning(segment, tokens)?.let { insertions += it }
             if (tokens.isNotEmpty()) prevTokens = tokens
         }
         if (insertions.isEmpty()) return command
@@ -220,8 +223,87 @@ internal object ShellScriptSyntaxGuard {
             "${check.label} on it until it passes, then retry. Common cause: an " +
             "inline # comment inserted inside a case/if block comments out the " +
             "rest of that line, including ;; or fi/done.]")
-        val insertion = "{ ${check.command} || { echo '${note.replace("'", "'\\''")}' >&2; false; }; } && "
+        val missing = check.scriptRaw?.let { raw ->
+            val missingNote = "[note: script file missing before syntax check: " +
+                "${check.scriptValue.take(120)}; verify the path exists in this " +
+                "tier/cwd before diagnosing syntax.]"
+            "[ -f $raw ] || { echo '${missingNote.replace("'", "'\\''")}' >&2; false; }; "
+        }.orEmpty()
+        val insertion = "{ $missing${check.command} || { echo '${note.replace("'", "'\\''")}' >&2; false; }; } && "
         return insertAt to insertion
+    }
+
+    /**
+     * Advisory warnings (never blocks): mksh/Android sh flock on an FD
+     * (`exec 9>lock; flock 9`) is unreliable, prefer file+command form
+     * (`flock /path/lock command...`); and `exec flock ...` under setsid
+     * or backgrounding lets children inherit the lock FD and hold the
+     * lock past the parent. Clean scoped `flock file command` is silent.
+     */
+    private fun flockWarning(segment: Segment, tokens: List<Token>, nextOp: String?): Pair<Int, String>? {
+        val words = tokens.filter { !it.redirect }
+        val flockIndex = words.indexOfFirst { basename(it.value) == "flock" }
+        if (flockIndex < 0) return null
+        val args = words.drop(flockIndex + 1).map { it.value }
+            .dropWhile { it.startsWith("-") }
+        val fdForm = args.firstOrNull()?.matches(Regex("[0-9]+")) == true
+        val names = words.map { basename(it.value) }
+        val inheritance = "exec" in names && ("setsid" in names || nextOp == "&")
+        val note = when {
+            fdForm -> "[note: flock on FD ${args.first()} is unreliable under mksh/Android sh; " +
+                "use file+command form instead: flock /path/to/lock command...]"
+            inheritance -> "[note: exec flock under setsid/background: children inherit the " +
+                "lock FD and can hold the lock past the parent; scope flock to the " +
+                "command (flock /path/to/lock command...) or close the FD in children.]"
+            else -> return null
+        }
+        val at = words.firstOrNull()?.start ?: segment.start
+        return at to "echo '${note.replace("'", "'\\''")}' >&2; "
+    }
+
+    /**
+     * Advisory: backup/temp files created or copied into KernelSU/Magisk
+     * boot-script dirs (service.d, post-fs-data.d, boot-completed.d) can
+     * be executed at boot. Keep backups outside those dirs.
+     */
+    private fun bootDirBackupWarning(segment: Segment, tokens: List<Token>): Pair<Int, String>? {
+        val words = tokens.filter { !it.redirect }.map { it.value }
+        val text = words.joinToString(" ") + " " + tokens.filter { it.redirect }.joinToString(" ") { it.raw }
+        val bootDir = Regex("(service\\.d|post-fs-data\\.d|boot-completed\\.d)/").containsMatchIn(text)
+        if (!bootDir) return null
+        val backup = Regex("(?i)\\.(bak|old|tmp|orig|save)(\\b|[^a-z0-9])").containsMatchIn(text) ||
+            Regex("(?i)(~|\\.bak\\.|\\.tmp\\.)").containsMatchIn(text)
+        val creates = words.firstOrNull()?.let { basename(it) } in
+            setOf("cp", "mv", "install", "tee", "touch", "ln") ||
+            tokens.any { it.redirect && '>' in it.raw }
+        if (!backup || !creates) return null
+        val note = "[note: backup/temp file into a boot-script dir (service.d/" +
+            "post-fs-data.d/boot-completed.d): KernelSU/Magisk may execute it at boot; " +
+            "keep backups outside those dirs.]"
+        val at = tokens.firstOrNull()?.start ?: segment.start
+        return at to "echo '${note.replace("'", "'\\''")}' >&2; "
+    }
+
+    /**
+     * Advisory: `pgrep -f pattern` and `/proc/*/cmdline` greps match the
+     * scanning shell's own command line unless the pattern uses the
+     * bracket trick ([p]attern) or excludes the scanner PID.
+     */
+    private fun selfMatchWarning(segment: Segment, tokens: List<Token>): Pair<Int, String>? {
+        val words = tokens.filter { !it.redirect }.map { it.value }
+        val text = words.joinToString(" ")
+        val pgrepFull = Regex("\\bpgrep\\b[^;|&]*\\s-[a-zA-Z]*f").containsMatchIn(text)
+        val procCmdline = "/proc/" in text && "cmdline" in text &&
+            Regex("\\b(grep|egrep|fgrep|rg)\\b").containsMatchIn(text)
+        if (!pgrepFull && !procCmdline) return null
+        val bracketTrick = Regex("\\[[^\\]]\\]").containsMatchIn(text)
+        val pidExclusion = listOf("$$", "$PPID", "grep -v", "exclude").any { it in text } ||
+            Regex("\\bpid\\b.*(!=|-ne)").containsMatchIn(text.lowercase())
+        if (bracketTrick || pidExclusion) return null
+        val note = "[note: self-matching scanner: pgrep -f / /proc cmdline grep can match " +
+            "this shell's own command line; use the bracket trick ([p]attern) or exclude the scanner PID.]"
+        val at = tokens.firstOrNull()?.start ?: segment.start
+        return at to "echo '${note.replace("'", "'\\''")}' >&2; "
     }
 
     private fun segmentsEndAfterParen(command: String, from: Int): Int {
@@ -234,6 +316,7 @@ internal object ShellScriptSyntaxGuard {
         val command: String,
         val label: String,
         val scriptValue: String,
+        val scriptRaw: String? = null,
         /** Full block note; null uses the shell-script note in [analyze]. */
         val note: String? = null,
     )
@@ -282,7 +365,7 @@ internal object ShellScriptSyntaxGuard {
         }
         val script = nextWord(tokens, i)?.first ?: return null
         if (!isScriptFileToken(script)) return null
-        return Check("$prefix$interpRaw -n ${script.raw}", "$interpName -n", script.value)
+        return Check("$prefix$interpRaw -n ${script.raw}", "$interpName -n", script.value, script.raw)
     }
 
     /** `. ./x.sh` / `source ./x.sh`: current shell is unknown, check both. */
@@ -293,7 +376,7 @@ internal object ShellScriptSyntaxGuard {
             script.value.lowercase(Locale.ROOT).endsWith(it.key)
         }?.value
         return if (extInterp != null && extInterp != "sh") {
-            Check("$prefix$extInterp -n ${script.raw}", "$extInterp -n", script.value)
+            Check("$prefix$extInterp -n ${script.raw}", "$extInterp -n", script.value, script.raw)
         } else {
             fallbackCheck(prefix, script)
         }
@@ -310,12 +393,12 @@ internal object ShellScriptSyntaxGuard {
         return when {
             shebang != null && shebang !in SHELLS -> null // e.g. python script
             shebang != null ->
-                Check("$prefix$shebang -n ${cmd.raw}", "$shebang -n", cmd.value)
+                Check("$prefix$shebang -n ${cmd.raw}", "$shebang -n", cmd.value, cmd.raw)
             firstLine != null -> // readable, no shebang: extension decides
-                extInterp?.let { Check("$prefix$it -n ${cmd.raw}", "$it -n", cmd.value) }
+                extInterp?.let { Check("$prefix$it -n ${cmd.raw}", "$it -n", cmd.value, cmd.raw) }
             extInterp == null -> null // extensionless and unreadable: unknown
             extInterp != "sh" ->
-                Check("$prefix$extInterp -n ${cmd.raw}", "$extInterp -n", cmd.value)
+                Check("$prefix$extInterp -n ${cmd.raw}", "$extInterp -n", cmd.value, cmd.raw)
             // .sh but shebang unknown (root-owned, remote, $-path): it may be
             // a bash script, so accept either parser instead of false-blocking.
             else -> fallbackCheck(prefix, cmd)
@@ -326,6 +409,7 @@ internal object ShellScriptSyntaxGuard {
         "${prefix}bash -n ${script.raw} 2>/dev/null || ${prefix}sh -n ${script.raw}",
         "bash -n/sh -n",
         script.value,
+        script.raw,
     )
 
     /**

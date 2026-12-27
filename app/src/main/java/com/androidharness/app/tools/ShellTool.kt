@@ -179,9 +179,11 @@ class ShellTool(
                 res.stderrTruncated, res.stderrTotalChars, res.rawStderr.length, MAX_OUTPUT_CHARS * 2)
             if (out.isNotEmpty()) sb.append("stdout (JSON string): ").append(kotlinx.serialization.json.JsonPrimitive(out.truncated(outCaptured))).append('\n')
             if (err.isNotEmpty()) sb.append("stderr (JSON string): ").append(kotlinx.serialization.json.JsonPrimitive(err.truncated(errCaptured))).append('\n')
+            val stderrFooter = stderrErrorFooter(res.exitCode, err)
+            if (stderrFooter != null) sb.append(stderrFooter).append('\n')
             if (out.isEmpty() && err.isEmpty()) sb.append("(no output)")
             val shellOk = !res.timedOut && (res.exitCode == 0 || sigpipeTruncated || noMatch) &&
-                !hasSymlinkError && !maskedChainFailure
+                !hasSymlinkError && !maskedChainFailure && stderrFooter == null
             ToolResult(
                 ok = shellOk,
                 output = sb.toString().trimEnd(),
@@ -320,4 +322,17 @@ internal fun resolveShellWorkingDirectory(raw: String?, root: File, sandboxOff: 
     if (!canonical.exists()) throw ToolFailure("cwd does not exist: $path")
     if (!canonical.isDirectory) throw ToolFailure("cwd is not a directory: $path")
     return canonical
+}
+
+/**
+ * Footer warning when a command exits 0 but stderr carries a hard error
+ * (Traceback, No such file, Permission denied, CANNOT LINK): exit 0 is
+ * only the final stage's and must not read as clean success.
+ */
+internal fun stderrErrorFooter(exitCode: Int, stderr: String): String? {
+    if (exitCode != 0 || stderr.isBlank()) return null
+    val markers = listOf("Traceback", "No such file", "Permission denied", "CANNOT LINK")
+    val hit = markers.firstOrNull { it in stderr } ?: return null
+    return "[stderr warning: exit code 0 but stderr contains '$hit'; " +
+        "treat as failed/masked, not clean success, and verify live state.]"
 }

@@ -17,7 +17,8 @@ class ShellScriptSyntaxGuardTest {
     @Test
     fun `incident shape - interpreter run of patched script is guarded`() {
         val out = prepare("sh /data/adb/study-guard-run.sh")
-        assertTrue(out.startsWith("{ sh -n /data/adb/study-guard-run.sh || { echo '[note: blocked before execution:"))
+        assertTrue(out.startsWith("{ [ -f /data/adb/study-guard-run.sh ] || { echo '[note: script file missing before syntax check:"))
+        assertTrue(out.contains("}; sh -n /data/adb/study-guard-run.sh || { echo '[note: blocked before execution:"))
         assertTrue(out.endsWith("} && sh /data/adb/study-guard-run.sh"))
         assertTrue(out.contains("the script did not run"))
         assertTrue(out.contains("inline # comment"))
@@ -44,7 +45,7 @@ class ShellScriptSyntaxGuardTest {
     fun `edit then exec in one command checks after the edit`() {
         val cmd = "sed -i 's/old/new/' x.sh && sh x.sh"
         val out = prepare(cmd)
-        assertTrue(out.startsWith("sed -i 's/old/new/' x.sh && { sh -n x.sh ||"))
+        assertTrue(out.startsWith("sed -i 's/old/new/' x.sh && { [ -f x.sh ]"))
         assertTrue(out.endsWith("} && sh x.sh"))
     }
 
@@ -97,19 +98,19 @@ class ShellScriptSyntaxGuardTest {
         val pattern = "case \$f in *.sh) echo script;; *) echo other;; esac"
         assertEquals(pattern, prepare(pattern))
         val arm = prepare("case \$x in a) sh x.sh;; esac")
-        assertTrue(arm.contains("a) { sh -n x.sh ||"))
+        assertTrue(arm.contains("a) { [ -f x.sh ]"))
     }
 
     @Test
     fun `wrappers prefix the check so privilege and env match`() {
         assertTrue(prepare("sudo sh /data/adb/x.sh")
-            .contains("{ sudo sh -n /data/adb/x.sh ||"))
+            .contains("}; sudo sh -n /data/adb/x.sh ||"))
         assertTrue(prepare("env FOO=1 bash x.sh")
-            .contains("{ env FOO=1 bash -n x.sh ||"))
+            .contains("}; env FOO=1 bash -n x.sh ||"))
         assertTrue(prepare("timeout 30 sh x.sh")
-            .contains("{ timeout 30 sh -n x.sh ||"))
+            .contains("}; timeout 30 sh -n x.sh ||"))
         assertTrue(prepare("FOO=bar sh x.sh")
-            .contains("{ FOO=bar sh -n x.sh ||"))
+            .contains("}; FOO=bar sh -n x.sh ||"))
         val exec = prepare("exec sh x.sh")
         assertTrue(exec.contains("{ sh -n x.sh ||"))
         assertTrue(exec.endsWith("} && exec sh x.sh"))
@@ -201,15 +202,15 @@ class ShellScriptSyntaxGuardTest {
     @Test
     fun `doas, flock, and runuser wrappers are guarded`() {
         val doas = prepare("doas -u root sh /tmp/a.sh")
-        assertTrue(doas.startsWith("{ doas -u root sh -n /tmp/a.sh ||"))
+        assertTrue(doas.contains("}; doas -u root sh -n /tmp/a.sh ||"))
         assertTrue(doas.endsWith("} && doas -u root sh /tmp/a.sh"))
 
         val flock = prepare("flock -n /tmp/a.lock bash /tmp/a.sh")
-        assertTrue(flock.startsWith("{ flock -n /tmp/a.lock bash -n /tmp/a.sh ||"))
+        assertTrue(flock.contains("}; flock -n /tmp/a.lock bash -n /tmp/a.sh ||"))
         assertTrue(flock.endsWith("} && flock -n /tmp/a.lock bash /tmp/a.sh"))
 
         val runuser = prepare("runuser -u root -- sh /tmp/a.sh")
-        assertTrue(runuser.startsWith("{ runuser -u root -- sh -n /tmp/a.sh ||"))
+        assertTrue(runuser.contains("}; runuser -u root -- sh -n /tmp/a.sh ||"))
         assertTrue(runuser.endsWith("} && runuser -u root -- sh /tmp/a.sh"))
 
         assertEquals("runuser -u root -c 'sh /tmp/a.sh'", prepare("runuser -u root -c 'sh /tmp/a.sh'"))
@@ -319,5 +320,55 @@ class ShellScriptSyntaxGuardTest {
         val (stageExit, stageOut) = run(prepare("python3 - <<'PY'\nprint('ran-stage')\nreturn 1\nPY"))
         assertTrue(stageExit != 0)
         assertFalse(stageOut.contains("ran-stage"))
+    }
+
+    @Test
+    fun `missing file diagnostic precedes syntax check`() {
+        val out = prepare("sh /data/adb/nope.sh")
+        assertTrue(out.indexOf("script file missing before syntax check") in 0 until out.indexOf("sh -n"))
+        assertTrue(out.contains("[ -f /data/adb/nope.sh ]"))
+    }
+
+    @Test
+    fun `mksh fd flock warns and suggests file plus command`() {
+        val out = prepare("exec 9>/tmp/a.lock; flock -n 9; sh /tmp/a.sh")
+        assertTrue(out.contains("flock on FD 9 is unreliable under mksh"))
+        assertTrue(out.contains("flock /path/to/lock command"))
+    }
+
+    @Test
+    fun `exec flock setsid background inheritance warns, clean scoped flock silent`() {
+        val bg = prepare("exec flock /tmp/a.lock sh /tmp/a.sh &")
+        assertTrue(bg.contains("children inherit the lock FD"))
+        val setsid = prepare("setsid exec flock /tmp/a.lock sh /tmp/a.sh")
+        assertTrue(setsid.contains("children inherit the lock FD"))
+        val clean = prepare("flock -n /tmp/a.lock bash /tmp/a.sh")
+        assertFalse(clean.contains("flock on FD"))
+        assertFalse(clean.contains("inherit the lock FD"))
+    }
+
+    @Test
+    fun `boot dir backup and self match scanner warn, clean forms silent`() {
+        assertTrue(prepare("cp /data/adb/x.sh /data/adb/service.d/x.sh.bak")
+            .contains("backup/temp file into a boot-script dir"))
+        assertTrue(prepare("cp a.sh /data/adb/post-fs-data.d/a.tmp.sh")
+            .contains("may execute it at boot"))
+        assertFalse(prepare("cp /data/adb/x.sh /data/adb/service.d/x.sh")
+            .contains("backup/temp file"))
+        assertTrue(prepare("pgrep -f study-guard").contains("self-matching scanner"))
+        assertTrue(prepare("grep -l study-guard /proc/*/cmdline").contains("self-matching scanner"))
+        assertFalse(prepare("pgrep -f '[s]tudy-guard'").contains("self-matching scanner"))
+        assertFalse(prepare("pgrep -f study-guard | grep -v $$").contains("self-matching scanner"))
+    }
+
+    @Test
+    fun `stderr footer warns on exit zero hard errors only`() {
+        assertTrue(stderrErrorFooter(0, "Traceback (most recent call last)")!!.contains("stderr warning"))
+        assertTrue(stderrErrorFooter(0, "sh: x: No such file or directory")!!.contains("No such file"))
+        assertTrue(stderrErrorFooter(0, "Permission denied") != null)
+        assertTrue(stderrErrorFooter(0, "CANNOT LINK EXECUTABLE") != null)
+        assertNull(stderrErrorFooter(0, "warning: deprecated"))
+        assertNull(stderrErrorFooter(1, "Traceback"))
+        assertNull(stderrErrorFooter(0, ""))
     }
 }

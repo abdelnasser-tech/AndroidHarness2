@@ -62,6 +62,13 @@ internal object HarnessTailCommitter {
         return notes.takeIf { it.isNotEmpty() }?.joinToString(" ")
     }
 
+    /** Ephemeral-tail-only loaded-skills line (names only, capped). */
+    internal fun loadedSkillsLine(names: List<String>): String? =
+        names.distinct().takeIf { it.isNotEmpty() }?.let {
+            "Loaded skills: " + it.take(24).joinToString(", ") +
+                if (it.size > 24) " (+${it.size - 24} more)" else ""
+        }
+
     internal const val LARGE_CONTEXT_HYGIENE_THRESHOLD_TOKENS = 250_000
 
     /** Ephemeral-tail-only hygiene hint for very large contexts. */
@@ -69,6 +76,61 @@ internal object HarnessTailCommitter {
         if (enabled && contextTokens > LARGE_CONTEXT_HYGIENE_THRESHOLD_TOKENS)
             "Large-context hygiene: keep todo_write plans brief and prefer one bounded check over sleep polling loops (which can trip the 180s hang guard)."
         else null
+
+    /**
+     * Ephemeral claim audit for the verify-on-stop continuation: dropped
+     * caveats, chronology/causal direction, root-cause contradictions,
+     * zero-delta "proof", and mutation/reset during a read-only diagnostic
+     * question without approval or a prior delta. Heuristic triggers only;
+     * the tail instructs the audit, it does not assert the claim is wrong.
+     */
+    internal fun claimAuditNotes(
+        messages: List<ChatMessage>,
+        turn: List<ChatMessage>,
+        callsById: Map<String, com.androidharness.app.core.ToolCallData>,
+    ): List<String> {
+        val notes = mutableListOf<String>()
+        val userText = messages.lastOrNull { it.role == Role.USER && !it.ephemeral }?.text.orEmpty().lowercase()
+        val assistantText = turn.lastOrNull { it.role == Role.ASSISTANT && it.text.isNotBlank() }?.text.orEmpty()
+        val a = assistantText.lowercase()
+        val toolText = turn.filter { it.role == Role.TOOL }.joinToString("\n") { it.text }.lowercase()
+        val diagnosticQuestion = listOf("why", "what caused", "diagnose", "check", "investigate", "read-only", "read only")
+            .any { it in userText }
+        val approved = listOf("approve", "approved", "go ahead", "fix it", "apply", "reset it", "do it")
+            .any { it in userText }
+        val mutationTools = setOf("write_file", "edit_file", "multi_edit", "apply_patch", "move_file", "delete_file", "file_restore")
+        val mutated = turn.any { msg ->
+            val name = msg.toolName ?: msg.toolCallId?.let { callsById[it]?.name }.orEmpty()
+            name in mutationTools ||
+                (name in setOf("shell", "device_owner_shell") &&
+                    Regex("\\b(rm|mv|cp|sed -i|reset|reboot|settings put|pm clear|kill)\\b")
+                        .containsMatchIn(msg.toolCallId?.let { callsById[it]?.argumentsJson }.orEmpty().lowercase()))
+        }
+        val priorDelta = listOf("delta", "before:", "after:", "changed from", "diff").any { it in toolText }
+        if (diagnosticQuestion && mutated && !approved && !priorDelta) {
+            notes += "Read-only diagnostic: no mutation or state reset without explicit approval or a measured prior delta; report findings first."
+        }
+        val caveatInTools = listOf("unverified", "not proven", "pending", "unconfirmed", "device verification pending")
+            .any { it in toolText }
+        val definitive = listOf("fixed", "root cause is", "verified", "proven", "resolved").any { it in a }
+        if (caveatInTools && definitive && !listOf("unverified", "pending", "not proven").any { it in a }) {
+            notes += "A caveat from tool output (unverified/pending) was dropped from the conclusion; restore it unless the check now proves it."
+        }
+        if (listOf("predates", "before install", "already present", "pre-existing").any { it in toolText } &&
+            listOf("caused by", "root cause").any { it in a }) {
+            notes += "Root-cause contradiction check: evidence says the symptom predates the blamed change; verify chronological and causal direction before naming a cause."
+        }
+        if (Regex("\\b(caused|because of|due to)\\b").containsMatchIn(a) &&
+            Regex("\\b(after|later|following)\\b").containsMatchIn(a) && definitive) {
+            notes += "Chronology check: confirm the claimed cause precedes the effect in time; sequence alone is not causation."
+        }
+        val zeroDelta = listOf("no change", "unchanged", "delta: 0", "delta 0", "same as before", "0 difference")
+            .any { it in toolText }
+        if (zeroDelta && listOf("fixed", "improved", "resolved", "proof").any { it in a }) {
+            notes += "Zero-delta proof check: measured delta is zero/unchanged, so do not claim a fix or improvement without a nontrivial delta."
+        }
+        return notes
+    }
 
     /**
      * Bounded verify-on-stop decision. Returns the ephemeral tail for the
@@ -107,11 +169,13 @@ internal object HarnessTailCommitter {
             return exitZero && checkLike
         }
         val triggerIndex = turn.indexOfLast(::isTrigger)
-        if (triggerIndex < 0) return null
-        if (turn.drop(triggerIndex + 1).any(::isVerification)) return null
-        val l1 = l1VerificationNudge(turn[triggerIndex].text)
+        val audit = claimAuditNotes(messages, turn, callsById)
+        if (triggerIndex < 0 && audit.isEmpty()) return null
+        if (triggerIndex >= 0 && turn.drop(triggerIndex + 1).any(::isVerification) && audit.isEmpty()) return null
+        val l1 = (if (triggerIndex >= 0) l1VerificationNudge(turn[triggerIndex].text) else null)
             ?: "Last tool output needs verification before concluding."
-        return "\n\nVerify-on-stop: $l1 Run exactly one bounded verification check now, then finish with its result. Do not loop; if it fails or budget ends, report that plainly."
+        val auditText = if (audit.isEmpty()) "" else " Claim audit: " + audit.joinToString(" ")
+        return "\n\nVerify-on-stop: $l1$auditText Run exactly one bounded verification check now, then finish with its result. Do not loop; if it fails or budget ends, report that plainly."
     }
 
     /**
@@ -182,7 +246,17 @@ internal object HarnessTailCommitter {
                 if (base.isBlank()) combined else "$base\n$combined"
             } else base
         }
-        var volatileTailMessage: ChatMessage? = effectiveTailText.takeIf { it.isNotBlank() }
+        val withSkills = if (iterations == 1) {
+            val line = runCatching {
+                loadedSkillsLine(runContext.skills.enabled().map { it.name })
+            }.getOrNull()
+            when {
+                line == null -> effectiveTailText
+                effectiveTailText.isBlank() -> line
+                else -> "$effectiveTailText\n$line"
+            }
+        } else effectiveTailText
+        var volatileTailMessage: ChatMessage? = withSkills.takeIf { it.isNotBlank() }
             ?.let { ChatMessage(role = Role.USER,
                 text = "<harness-context>\n${it.trimStart()}\n</harness-context>", ephemeral = true) }
         return HarnessTail(volatileTailText, volatileTailMessage, supplied)

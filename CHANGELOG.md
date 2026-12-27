@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1-129 (versionCode 169)
+- Shell guard: missing-script diagnostic runs before the syntax check; mksh FD-form flock warns and suggests file+command form; exec flock under setsid/background warns lock FD inheritance. Clean scoped flock stays silent.
+- Shell guard also warns on backup/temp files copied into service.d/post-fs-data.d/boot-completed.d and on self-matching pgrep -f / /proc cmdline scanners without bracket trick or PID exclusion. Shell results exiting 0 with Traceback/No such file/Permission denied/CANNOT LINK on stderr get a footer warning and are not clean success. First-round ephemeral tail lists loaded skill names.
+- L1 verify-on-stop ephemeral tail now audits dropped caveats, chronology/causal direction, root-cause contradictions, zero-delta proof claims, and mutation/reset during read-only diagnostics without approval or prior delta. Still at most one continuation per user turn, ephemeral tail only.
+
 ## 4.1-128 (versionCode 168)
 - Find in chat and global Messages dump stripping now works at segment/clause level: inline and bullet Saved VERIFIED / Memory ID / Folder / Keywords / Text dumps and .harness inventory clauses (screenshots, gallery_frames, attachments) are excluded from default search and snippets, surrounding prose retained; Tools still searches full raw text.
 
