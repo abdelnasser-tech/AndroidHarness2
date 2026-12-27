@@ -218,7 +218,7 @@ fun settingsBackupExportError(error: Exception): String = when (error) {
     is SettingsBackupValidationException -> "Export failed. ${error.problem.hint}"
     is SettingsBackupCredentialsException -> "Export failed. Saved credentials could not be read. Check your API connections and search or voice keys."
     is SecurityException -> "Export failed. Choose a destination you can write to."
-    is java.io.IOException -> "Export failed. Check the destination and available space, then retry. Any partial file was deleted."
+    is java.io.IOException -> "Export failed. Check the destination and available space, then retry. Any partial file was deleted, so no incomplete backup remains."
     is java.security.GeneralSecurityException -> "Export failed. Password encryption is unavailable on this device."
     is IllegalArgumentException ->
         if (error.message?.contains("too large") == true) "Export failed. ${error.message}"
