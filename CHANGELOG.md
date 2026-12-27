@@ -1,4 +1,6 @@
 # Changelog
+## 4.1-118 (versionCode 158)
+- Add `10s` `AI Mode wait` option (`10000` ms) between `8s` and `12s` and runtime `Auto` SerpApi mode switcher (`google` vs `google_ai_mode`, zero prefix/schema mutations).
 ## 4.1-117 (versionCode 157)
 - Persist the 8 remaining browser/WebView toggles in `SearchControlsCard` across restarts via `SettingsRepository.kt` (`browserCleanGoogleUa`, `browserJsEnabled`, `browserDomStorage`, `browserThirdPartyCookies`, `browserUaMode`, `browserAllowPopups`, `browserTimeoutMs`, `browserReadMaxChars`) with zero prefix/schema mutations.
 ## 4.1-116 (versionCode 156)
