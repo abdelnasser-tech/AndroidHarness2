@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -131,6 +132,14 @@ val serpApiAiMode: Boolean = false,
 val browserAiModeSettleMs: Int = 7_200,
     val searchMoreNudge: Boolean = false,
     val maxIntelligenceNudge: Boolean = false,
+    val browserCleanGoogleUa: Boolean = true,
+    val browserJsEnabled: Boolean = true,
+    val browserDomStorage: Boolean = true,
+    val browserThirdPartyCookies: Boolean = true,
+    val browserUaMode: Int = 0,
+    val browserAllowPopups: Boolean = true,
+    val browserTimeoutMs: Long = 20_000L,
+    val browserReadMaxChars: Int = 20_000,
     /**
      * Screenshots are allowed by default outside credential screens. Off blocks
      * them app wide; screens that show keys and tokens always block.
@@ -535,6 +544,14 @@ val SERPAPI_AI_MODE = booleanPreferencesKey("serpapi_ai_mode")
 val BROWSER_AI_MODE_SETTLE_MS = intPreferencesKey("browser_ai_mode_settle_ms")
 val SEARCH_MORE_NUDGE = booleanPreferencesKey("search_more_nudge")
 val MAX_INTELLIGENCE_NUDGE = booleanPreferencesKey("max_intelligence_nudge")
+        val BROWSER_CLEAN_GOOGLE_UA = booleanPreferencesKey("browser_clean_google_ua")
+        val BROWSER_JS_ENABLED = booleanPreferencesKey("browser_js_enabled")
+        val BROWSER_DOM_STORAGE = booleanPreferencesKey("browser_dom_storage")
+        val BROWSER_THIRD_PARTY_COOKIES = booleanPreferencesKey("browser_third_party_cookies")
+        val BROWSER_UA_MODE = intPreferencesKey("browser_ua_mode")
+        val BROWSER_ALLOW_POPUPS = booleanPreferencesKey("browser_allow_popups")
+        val BROWSER_TIMEOUT_MS = longPreferencesKey("browser_timeout_ms")
+        val BROWSER_READ_MAX_CHARS = intPreferencesKey("browser_read_max_chars")
         val ALLOW_SCREENSHOTS = booleanPreferencesKey("allow_screenshots")
         val META_CACHE_RETENTION_24H = booleanPreferencesKey("meta_cache_retention_24h")
         val META_REASONING_SUMMARY = stringPreferencesKey("meta_reasoning_summary")
@@ -731,6 +748,14 @@ serpApiAiMode = prefs[Keys.SERPAPI_AI_MODE] ?: false,
 browserAiModeSettleMs = (prefs[Keys.BROWSER_AI_MODE_SETTLE_MS] ?: 7_200).coerceIn(0, 20_000),
 searchMoreNudge = prefs[Keys.SEARCH_MORE_NUDGE] ?: false,
         maxIntelligenceNudge = prefs[Keys.MAX_INTELLIGENCE_NUDGE] ?: false,
+        browserCleanGoogleUa = prefs[Keys.BROWSER_CLEAN_GOOGLE_UA] ?: true,
+        browserJsEnabled = prefs[Keys.BROWSER_JS_ENABLED] ?: true,
+        browserDomStorage = prefs[Keys.BROWSER_DOM_STORAGE] ?: true,
+        browserThirdPartyCookies = prefs[Keys.BROWSER_THIRD_PARTY_COOKIES] ?: true,
+        browserUaMode = prefs[Keys.BROWSER_UA_MODE] ?: 0,
+        browserAllowPopups = prefs[Keys.BROWSER_ALLOW_POPUPS] ?: true,
+        browserTimeoutMs = prefs[Keys.BROWSER_TIMEOUT_MS] ?: 20_000L,
+        browserReadMaxChars = prefs[Keys.BROWSER_READ_MAX_CHARS] ?: 20_000,
             allowScreenshots = prefs[Keys.ALLOW_SCREENSHOTS] ?: true,
             metaCacheRetention24h = prefs[Keys.META_CACHE_RETENTION_24H] ?: true,
             metaReasoningSummary = prefs[Keys.META_REASONING_SUMMARY]
@@ -931,6 +956,14 @@ p[Keys.SERPAPI_AI_MODE] = s.serpApiAiMode
 p[Keys.BROWSER_AI_MODE_SETTLE_MS] = s.browserAiModeSettleMs.coerceIn(0, 20_000)
 p[Keys.SEARCH_MORE_NUDGE] = s.searchMoreNudge
         p[Keys.MAX_INTELLIGENCE_NUDGE] = s.maxIntelligenceNudge
+        p[Keys.BROWSER_CLEAN_GOOGLE_UA] = s.browserCleanGoogleUa
+        p[Keys.BROWSER_JS_ENABLED] = s.browserJsEnabled
+        p[Keys.BROWSER_DOM_STORAGE] = s.browserDomStorage
+        p[Keys.BROWSER_THIRD_PARTY_COOKIES] = s.browserThirdPartyCookies
+        p[Keys.BROWSER_UA_MODE] = s.browserUaMode
+        p[Keys.BROWSER_ALLOW_POPUPS] = s.browserAllowPopups
+        p[Keys.BROWSER_TIMEOUT_MS] = s.browserTimeoutMs
+        p[Keys.BROWSER_READ_MAX_CHARS] = s.browserReadMaxChars
             p[Keys.VOICE_ENGINE] = s.voiceEngine
             p[Keys.GROQ_WHISPER_MODEL] = s.groqWhisperModel
             p[Keys.TTS_ENGINE] = s.ttsEngine
@@ -1098,6 +1131,46 @@ suspend fun setMaxIntelligenceNudge(enabled: Boolean) {
     SearchControls.searchMoreNudge = enabled
     context.settingsStore.edit { it[Keys.SEARCH_MORE_NUDGE] = enabled }
 }
+
+    suspend fun setBrowserCleanGoogleUa(enabled: Boolean) {
+        SearchControls.browserCleanGoogleUa = enabled
+        context.settingsStore.edit { it[Keys.BROWSER_CLEAN_GOOGLE_UA] = enabled }
+    }
+
+    suspend fun setBrowserJsEnabled(enabled: Boolean) {
+        SearchControls.browserJsEnabled = enabled
+        context.settingsStore.edit { it[Keys.BROWSER_JS_ENABLED] = enabled }
+    }
+
+    suspend fun setBrowserDomStorage(enabled: Boolean) {
+        SearchControls.browserDomStorage = enabled
+        context.settingsStore.edit { it[Keys.BROWSER_DOM_STORAGE] = enabled }
+    }
+
+    suspend fun setBrowserThirdPartyCookies(enabled: Boolean) {
+        SearchControls.browserThirdPartyCookies = enabled
+        context.settingsStore.edit { it[Keys.BROWSER_THIRD_PARTY_COOKIES] = enabled }
+    }
+
+    suspend fun setBrowserUaMode(mode: Int) {
+        SearchControls.browserUaMode = mode
+        context.settingsStore.edit { it[Keys.BROWSER_UA_MODE] = mode }
+    }
+
+    suspend fun setBrowserAllowPopups(enabled: Boolean) {
+        SearchControls.browserAllowPopups = enabled
+        context.settingsStore.edit { it[Keys.BROWSER_ALLOW_POPUPS] = enabled }
+    }
+
+    suspend fun setBrowserTimeoutMs(ms: Long) {
+        SearchControls.browserTimeoutMs = ms
+        context.settingsStore.edit { it[Keys.BROWSER_TIMEOUT_MS] = ms }
+    }
+
+    suspend fun setBrowserReadMaxChars(chars: Int) {
+        SearchControls.browserReadMaxChars = chars
+        context.settingsStore.edit { it[Keys.BROWSER_READ_MAX_CHARS] = chars }
+    }
 
     suspend fun setProviderEnabled(id: String, enabled: Boolean) {
         context.settingsStore.edit { prefs ->
