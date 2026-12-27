@@ -25,9 +25,17 @@ class FindFilterStateTest {
     @Test fun chipRowKeepsResultsToggleFullyVisible() {
         // 360dp contract: chips scroll, Results/Hide results is fixed
         // outside the scroll area and single-line, so it cannot truncate.
-        assertTrue(FindChipRowLayout.CHIPS_SCROLLABLE)
-        assertTrue(FindChipRowLayout.RESULTS_TOGGLE_FIXED_OUTSIDE_SCROLL)
+        assertTrue(FindChipRowLayout.CHIPS_WRAP_FLOW_ROW)
+        assertTrue(FindChipRowLayout.RESULTS_TOGGLE_IN_FLOW)
+        assertTrue(FindChipRowLayout.TOOLS_CHECK_SLOT_RESERVED)
         assertEquals(1, FindChipRowLayout.RESULTS_TOGGLE_MAX_LINES)
+    }
+
+    @Test fun snippetHiddenForVisibleBubblesShownForTools() {
+        assertFalse(findSnippetVisible("USER", includeTools = false))
+        assertFalse(findSnippetVisible("ASSISTANT", includeTools = false))
+        assertTrue(findSnippetVisible("TOOL", includeTools = false))
+        assertTrue(findSnippetVisible("ASSISTANT", includeTools = true))
     }
 
     @Test fun snippetCentersOnProseMatch() {

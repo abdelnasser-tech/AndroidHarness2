@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.1-132 (versionCode 172)
+- Find chips wrap in a FlowRow instead of horizontal scroll, so Chat/You/Assistant/Tools and Results/Hide results never clip at any font scale. All renamed Chat (You + Assistant, Tools excluded by default). Tools chip reserves its check slot so selecting it does not widen the chip. Results rows hide the snippet for visible user/assistant bubbles and show it only for tool/thought context.
+- Device-incident skill sweep upgrades: exclude harness PID/self-echo from logcat/top, charging-path block when Discharging while plugged, map surfaceflinger/audioserver/bluetooth to client apps via dumpsys, delta baseline snapshot in /data/local/tmp after clean boot or Status 0, wakelocks over 30m get inline ps liveness. Protected daemons untouched, no kill playback.
+
 ## 4.1-131 (versionCode 171)
 - Match words is whole words only: "gall" no longer matches "Gallery" and "gallery" does not match "gallery_frames" (underscore is a word character). Contains text remains substring and matches both.
 - Drawer search section labels its message count, Messages (5), singular Message (1), and names the 80 cap when hit. Drawer 5 for Gallery was exact, not a preview cap. Find position reads "1 of 16 matches" / "1 of 1 match".

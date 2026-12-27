@@ -17,6 +17,13 @@ On demand only. No always-on worldbook, no per-turn preflight.
 6. Bound shell output, spill retrieval, state omissions. Never recursive grep over /data/local/tmp.
 7. Record structured incident memory: symptom, evidence path, boot id, pattern key, fix path, rollback, status, supersedes with timestamps for rules.
 
+## Sweep upgrades
+- Exclude the harness itself first: record own PID/package and filter self-echo lines out of logcat and top before ranking offenders. AH2 log spam is a finding, not background noise.
+- Charging path: if dumpsys battery says Discharging while plugged in (AC/USB/wireless present), name the charging-path block explicitly (store mode, charge limit, cable/port, thermal) before blaming apps for drain.
+- Map system servers to clients: surfaceflinger, audioserver, and bluetooth CPU is attributed through dumpsys (SurfaceFlinger layer stats, audio playback tracks, bluetooth manager) to the client app driving them. Never kill playback or protected daemons to test attribution.
+- Delta baseline: after a clean boot or thermal Status 0, snapshot top/ps/wakelocks to /data/local/tmp as the baseline; later sweeps report deltas against it, not absolutes.
+- Wakelocks held over 30 minutes get inline ps liveness for the holder PID (alive, state, CPU time) in the same report, so a dead holder is not reported as an active drain.
+
 ## Same-boot artifact ownership
 - /proc/last_kmsg is always the previous boot.
 - /data/log/dumpstate_lastkmsg_*_KP.log.gz is from the boot that ended in that panic.

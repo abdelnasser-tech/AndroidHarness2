@@ -1,9 +1,11 @@
 package com.androidharness.app.ui.chat.components
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -26,7 +28,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -93,10 +94,18 @@ internal fun HighlightedFindText(text: String, query: String, modifier: Modifier
  * Chip and toggle touch targets keep their default heights.
  */
 internal object FindChipRowLayout {
-    const val CHIPS_SCROLLABLE = true
-    const val RESULTS_TOGGLE_FIXED_OUTSIDE_SCROLL = true
+    // FlowRow wraps chips plus the Results toggle instead of a
+    // horizontal scroll row, so no chip clips at any font scale and
+    // the selected chip is always fully visible.
+    const val CHIPS_WRAP_FLOW_ROW = true
+    const val RESULTS_TOGGLE_IN_FLOW = true
     const val RESULTS_TOGGLE_MAX_LINES = 1
+    const val TOOLS_CHECK_SLOT_RESERVED = true
 }
+
+/** Snippet only for collapsed/offscreen context, not visible bubbles. */
+internal fun findSnippetVisible(role: String, includeTools: Boolean): Boolean =
+    includeTools || role !in setOf("USER", "ASSISTANT")
 
 internal data class FindFilterState(
     val role: FindRoleFilter = FindRoleFilter.ALL,
@@ -121,8 +130,11 @@ private fun FindChip(
         onClick = onClick,
         label = { Text(label, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal) },
         modifier = modifier,
-        leadingIcon = if (additive && selected) {
-            { Text("✓", fontWeight = FontWeight.Bold, color = scheme.secondary) }
+        // Fixed-width check slot: a null leading icon makes the chip
+        // jump wider when selected and clips its neighbours.
+        leadingIcon = if (additive) {
+            { Text(if (selected) "✓" else " ", fontWeight = FontWeight.Bold,
+                color = scheme.secondary, modifier = Modifier.size(14.dp)) }
         } else null,
         colors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = if (additive) scheme.secondaryContainer else scheme.primary,
@@ -139,6 +151,7 @@ private fun FindChip(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FindInChatBar(
     query: String,
@@ -207,25 +220,21 @@ internal fun FindInChatBar(
                     Icon(Icons.Outlined.Close, stringResource(R.string.settings_action_close), Modifier.size(20.dp))
                 }
             }
-            Row(
+            // FlowRow wraps instead of horizontal scroll: Chat (You +
+            // Assistant, Tools excluded), You, Assistant, Tools, and
+            // Results/Hide results all stay fully visible, no clipping
+            // at any font scale. Tools is additive and off by default.
+            FlowRow(
                 Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.Center,
             ) {
-                // Chips scroll within the leftover width; the Results
-                // toggle stays fixed and fully visible (see
-                // FindChipRowLayout), instead of truncating at 360dp.
-                Row(
-                    Modifier.weight(1f).horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    FindChip("All", roleFilter == FindRoleFilter.ALL, { onRoleFilter(FindRoleFilter.ALL) })
-                    FindChip("You", roleFilter == FindRoleFilter.USER, { onRoleFilter(FindRoleFilter.USER) },
-                        Modifier.padding(start = 6.dp))
-                    FindChip("Assistant", roleFilter == FindRoleFilter.ASSISTANT, { onRoleFilter(FindRoleFilter.ASSISTANT) },
-                        Modifier.padding(start = 6.dp))
-                    FindChip("Tools", includeTools, { onIncludeTools(!includeTools) },
-                        Modifier.padding(start = 6.dp, end = 6.dp), additive = true)
-                }
+                FindChip("Chat", roleFilter == FindRoleFilter.ALL, { onRoleFilter(FindRoleFilter.ALL) })
+                FindChip("You", roleFilter == FindRoleFilter.USER, { onRoleFilter(FindRoleFilter.USER) },
+                    Modifier.padding(start = 6.dp))
+                FindChip("Assistant", roleFilter == FindRoleFilter.ASSISTANT, { onRoleFilter(FindRoleFilter.ASSISTANT) },
+                    Modifier.padding(start = 6.dp))
+                FindChip("Tools", includeTools, { onIncludeTools(!includeTools) },
+                    Modifier.padding(start = 6.dp), additive = true)
                 if (total > 0) TextButton(onClick = { onResultsOpen(!resultsOpen) }) {
                     Text(
                         if (resultsOpen) "Hide results" else "Results",
@@ -259,7 +268,8 @@ internal fun FindInChatBar(
                                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant,
                                     )
                                 }
-                                HighlightedFindText(findSnippet(hit.text, query), query, Modifier.fillMaxWidth())
+                                if (findSnippetVisible(hit.role, includeTools))
+                                    HighlightedFindText(findSnippet(hit.text, query), query, Modifier.fillMaxWidth())
                             }
                         }
                     }

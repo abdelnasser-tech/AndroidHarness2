@@ -352,3 +352,7 @@ and reports. Priority order:
 ## 2026-12-27 v4.1-130/131
 - v4.1-130 head 6b3cdd57, Release 52172003241 success all jobs, APK AndroidHarness2-4.1-130-arm64-v8a.apk 52,090,343 bytes SHA-256 733aa5838e145a945c5dfcd8b129b5cde44cdc303c8b04b695ba79ada7825c03, arm64-v8a only. First release 52170578150 test-failed 11 ShellScriptSyntaxGuard tests (missing-check shape, trailing-& flock, pipeline grep -v exclusion), fixed in 6b3cdd57. Device proof owed, incl v128 Find counts 16=3+13 device-shown Dec 27.
 - v4.1-131 versionCode 171: Match words whole-word only (gall/gallery_frames diverge from Contains), drawer Messages (N) label with 80 cap named (Gallery 5 exact, limit 80), Find 1 of 16 matches label, markdown stripped in sidebar/Find snippets.
+
+## 2026-12-27 v4.1-131/132
+- v4.1-131 head c4abd1b7, Release 52173252531 success, APK 52,090,343 bytes SHA-256 131492e407ca064f3b1f0929551c730cc12582a041512016c3a12b67d3c32983. Device Find counts 16=3+13, Tools 51, drawer Gallery 5 exact under limit 80.
+- v4.1-132 versionCode 172: FlowRow chip wrap (Compose FlowRow proven pattern vs horizontalScroll clipping), FilterChip fixed leading-icon slot (null icon width jump), All renamed Chat, snippet hidden for visible bubbles (highlight-in-place pattern), device-incident sweep upgrades. Whole-word match uses letter/digit/underscore word chars, equivalent to regex \b with underscore as word char (cat_1 has no whole cat).
