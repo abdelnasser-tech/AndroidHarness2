@@ -33,7 +33,7 @@ object FullBackupPolicy {
         // Nested repo clones (for example ~/workspace/ah2clone) are
         // re-cloneable and must never crowd chats out of the cap.
         "ah2clone", "morph-evidence", "yandex-kb", "samsung-kb", "ah2-decompile",
-        "vector-logs", "screenshots", "gallery_frames", "operit-import",
+        "vector-logs", "screenshots", "gallery_frames", "operit-import", "attachments", "backups",
         // Credential stores; MassTransfer.isSecretPath does not know these.
         ".ssh", ".aws", ".gnupg",
     )
@@ -110,7 +110,7 @@ object FullBackupPolicy {
                     !file.isFile -> skipped += relative to 0L
                     !file.canRead() -> skipped += "$relative (not readable by the app)" to file.length()
                     isSecretWorkspacePath(relative) -> skipped += relative to file.length()
-                    relative.substringAfterLast('.', "").lowercase() in setOf("apk", "aab", "bak", "perfetto-trace") ->
+                    relative.substringAfterLast('.', "").lowercase() in setOf("apk", "aab", "bak", "perfetto-trace", "perfetto", "mp4", "mov", "mkv") ->
                         skipped += "$relative (excluded class)" to file.length()
                     file.length() > maxFileBytes -> skipped +=
                         "$relative (over ${maxFileBytes / (1024 * 1024)} MB)" to file.length()
