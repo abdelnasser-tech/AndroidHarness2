@@ -24,7 +24,7 @@ object FullBackupPolicy {
     /** Per-file workspace cap: repo blobs and other large binaries stay out. */
     const val MAX_FILE_BYTES = 16L * 1024 * 1024
     /** Raw workspace budget; the final archive is separately capped by [BackupArchiveCap]. */
-    const val MAX_TOTAL_BYTES = 64L * 1024 * 1024
+    const val MAX_TOTAL_BYTES = 32L * 1024 * 1024
     const val MAX_SKIPPED_NAMES = 50
 
     /** Directory names never carried, at any depth. */

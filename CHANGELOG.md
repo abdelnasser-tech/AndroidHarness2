@@ -1,7 +1,7 @@
 # Changelog
 
 ## 4.1-122 (versionCode 162)
-- Backup now succeeds under the 100 MB cap by skip-to-fit: workspace budget lowered to 64 MB with headroom for chats/settings/encryption, smallest files kept first (largest skipped first) against actual streamed bytes, plugin packages and images capped per-file and total, skip summary names count, bytes and largest skipped paths. Existing 16 MB per-file cap and ah2clone/build/VCS folder skips remain.
+- Backup now succeeds under the 100 MB cap by skip-to-fit: workspace budget lowered to 32 MB core-only with headroom for chats/settings/encryption, smallest files kept first (largest skipped first) against actual streamed bytes, plugin packages and images capped per-file and total, skip summary names count, bytes and largest skipped paths. Existing 16 MB per-file cap and ah2clone/build/VCS folder skips remain.
 - Fixed cap-failure retry loop: non-retryable failures persist retryDue=false, queued retry state clears, migration heals poisoned cap state, missed-today catch-up does not requeue same-day cap failure, notification Retry only when retryable or after user change.
 - Backup UI: Restore no longer wraps, compact queued/backing-up status, folder repair text only when grant actually stale. Dead DailyBackupSection removed; notify search anchor expands Advanced to the switch.
 - Settings export: typed too-large exception, no raw exception message in user errors; pre-open failure no longer deletes a prior backup at the destination.
