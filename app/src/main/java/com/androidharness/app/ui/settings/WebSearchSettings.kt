@@ -659,14 +659,6 @@ private fun InternalBrowserCard(
     container: AppContainer,
     scope: kotlinx.coroutines.CoroutineScope,
 ) {
-    var cleanUa by remember { mutableStateOf(com.androidharness.app.tools.SearchControls.browserCleanGoogleUa) }
-    var uaMode by remember { mutableStateOf(com.androidharness.app.tools.SearchControls.browserUaMode) }
-    var jsEnabled by remember { mutableStateOf(com.androidharness.app.tools.SearchControls.browserJsEnabled) }
-    var domStorage by remember { mutableStateOf(com.androidharness.app.tools.SearchControls.browserDomStorage) }
-    var thirdPartyCookies by remember { mutableStateOf(com.androidharness.app.tools.SearchControls.browserThirdPartyCookies) }
-    var allowPopups by remember { mutableStateOf(com.androidharness.app.tools.SearchControls.browserAllowPopups) }
-    var timeoutMs by remember { mutableStateOf(com.androidharness.app.tools.SearchControls.browserTimeoutMs) }
-    var readMaxChars by remember { mutableStateOf(com.androidharness.app.tools.SearchControls.browserReadMaxChars) }
     var cleared by remember { mutableStateOf("") }
     SettingsPanel(Modifier.fillMaxWidth()) {
         Column(
@@ -700,14 +692,14 @@ private fun InternalBrowserCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     listOf(0 to "Clean mobile", 1 to "Desktop", 2 to "Default").forEach { (mode, label) ->
-                        if (uaMode == mode) {
+                        if (settings.browserUaMode == mode) {
                             Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(label) }
                         } else {
                             OutlinedButton(onClick = {
-                                uaMode = mode
-                                cleanUa = mode == 0
-                                com.androidharness.app.tools.SearchControls.browserUaMode = mode
-                                com.androidharness.app.tools.SearchControls.browserCleanGoogleUa = cleanUa
+                                scope.launch {
+                                    container.settings.setBrowserUaMode(mode)
+                                    container.settings.setBrowserCleanGoogleUa(mode == 0)
+                                }
                             }) { Text(label) }
                         }
                     }
@@ -720,12 +712,11 @@ private fun InternalBrowserCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     listOf(true to "On", false to "Off").forEach { (v, label) ->
-                        if (jsEnabled == v) {
+                        if (settings.browserJsEnabled == v) {
                             Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(label) }
                         } else {
                             OutlinedButton(onClick = {
-                                jsEnabled = v
-                                com.androidharness.app.tools.SearchControls.browserJsEnabled = v
+                                scope.launch { container.settings.setBrowserJsEnabled(v) }
                             }) { Text(label) }
                         }
                     }
@@ -738,12 +729,11 @@ private fun InternalBrowserCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     listOf(true to "On", false to "Off").forEach { (v, label) ->
-                        if (domStorage == v) {
+                        if (settings.browserDomStorage == v) {
                             Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(label) }
                         } else {
                             OutlinedButton(onClick = {
-                                domStorage = v
-                                com.androidharness.app.tools.SearchControls.browserDomStorage = v
+                                scope.launch { container.settings.setBrowserDomStorage(v) }
                             }) { Text(label) }
                         }
                     }
@@ -756,12 +746,11 @@ private fun InternalBrowserCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     listOf(true to "Allow", false to "Block").forEach { (v, label) ->
-                        if (thirdPartyCookies == v) {
+                        if (settings.browserThirdPartyCookies == v) {
                             Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(label) }
                         } else {
                             OutlinedButton(onClick = {
-                                thirdPartyCookies = v
-                                com.androidharness.app.tools.SearchControls.browserThirdPartyCookies = v
+                                scope.launch { container.settings.setBrowserThirdPartyCookies(v) }
                             }) { Text(label) }
                         }
                     }
@@ -774,12 +763,11 @@ private fun InternalBrowserCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     listOf(true to "Allow", false to "Block").forEach { (v, label) ->
-                        if (allowPopups == v) {
+                        if (settings.browserAllowPopups == v) {
                             Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(label) }
                         } else {
                             OutlinedButton(onClick = {
-                                allowPopups = v
-                                com.androidharness.app.tools.SearchControls.browserAllowPopups = v
+                                scope.launch { container.settings.setBrowserAllowPopups(v) }
                             }) { Text(label) }
                         }
                     }
@@ -792,12 +780,11 @@ private fun InternalBrowserCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     listOf(10000L to "10s", 20000L to "20s", 30000L to "30s").forEach { (ms, label) ->
-                        if (timeoutMs == ms) {
+                        if (settings.browserTimeoutMs == ms) {
                             Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(label) }
                         } else {
                             OutlinedButton(onClick = {
-                                timeoutMs = ms
-                                com.androidharness.app.tools.SearchControls.browserTimeoutMs = ms
+                                scope.launch { container.settings.setBrowserTimeoutMs(ms) }
                             }) { Text(label) }
                         }
                     }
@@ -810,12 +797,11 @@ private fun InternalBrowserCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     listOf(8000 to "8k", 20000 to "20k", 40000 to "40k", 60000 to "60k").forEach { (chars, label) ->
-                        if (readMaxChars == chars) {
+                        if (settings.browserReadMaxChars == chars) {
                             Button(onClick = {}, colors = androidx.compose.material3.ButtonDefaults.buttonColors(contentColor = androidx.compose.ui.graphics.Color.White)) { Text(label) }
                         } else {
                             OutlinedButton(onClick = {
-                                readMaxChars = chars
-                                com.androidharness.app.tools.SearchControls.browserReadMaxChars = chars
+                                scope.launch { container.settings.setBrowserReadMaxChars(chars) }
                             }) { Text(label) }
                         }
                     }
