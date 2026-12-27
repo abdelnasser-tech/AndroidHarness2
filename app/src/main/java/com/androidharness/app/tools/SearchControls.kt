@@ -21,7 +21,7 @@ object SearchControls {
     @Volatile var browserTimeoutMs: Long = 20_000L
     @Volatile var browserReadMaxChars: Int = 20_000
     @Volatile var browserClearCacheRequested: Boolean = false
-    @Volatile var searchMoreNudge: Boolean = true
+    @Volatile var searchMoreNudge: Boolean = false
     
     fun apply(
         engineCount: Int = trioEngineCount,
