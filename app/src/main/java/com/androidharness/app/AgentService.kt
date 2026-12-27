@@ -154,8 +154,16 @@ object RuntimeNotifier {
 /** Exact OG red accent for setColor. No progress style is emitted. */
 internal val RUNNING_NOTIFICATION_ACCENT: Int = 0xFFFF0000.toInt()
 
-/** Minimum spacing between text/extra-only reposts of 9101. */
-internal const val RUNNING_NOTIFICATION_THROTTLE_MS: Long = 1_000L
+/**
+ * Minimum spacing between text/extra-only reposts of 9101. The extra
+ * line carries elapsed/progress durations that change every few
+ * seconds; reposting at 1s churned the SystemUI ongoing chip
+ * (OngoingActivityController) alongside other ongoing apps. 15s
+ * keeps the card honest without chip churn. Promoted, prompt, and
+ * alerts flips still post immediately, identical keys never repost,
+ * and no progress style or progressSegments extras are emitted.
+ */
+internal const val RUNNING_NOTIFICATION_THROTTLE_MS: Long = 15_000L
 
 /**
  * Pure promoted-ongoing decision for 9101. Promotion (the Now Bar
@@ -538,7 +546,7 @@ class AgentService : Service() {
                 val nowMs = SystemClock.elapsedRealtime()
                 val lastPostAtMs = lastActivityPostAtMs
                 if (RuntimeNotifier.active.value &&
-                    (lastPostAtMs == null || nowMs - lastPostAtMs >= 5_000)
+                    (lastPostAtMs == null || nowMs - lastPostAtMs >= 15_000)
                 ) {
                     lastActivityPostAtMs = nowMs
                     runCatching {
@@ -611,7 +619,7 @@ class AgentService : Service() {
      * Single entry point for every 9101 post. Builds the
      * notification and its key from the same values, then dedupes
      * and throttles via [runningNotificationPostDecision]: identical
-     * keys are skipped, text/extra-only changes inside 1,000 ms get
+     * keys are skipped, text/extra-only changes inside the throttle window get
      * one trailing-edge repost, and promoted/prompt/alerts flips
      * post immediately. Any newer call supersedes (cancels) a
      * pending trailing post. The trailing job never reposts a

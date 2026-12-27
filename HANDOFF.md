@@ -356,3 +356,7 @@ and reports. Priority order:
 ## 2026-12-27 v4.1-131/132
 - v4.1-131 head c4abd1b7, Release 52173252531 success, APK 52,090,343 bytes SHA-256 131492e407ca064f3b1f0929551c730cc12582a041512016c3a12b67d3c32983. Device Find counts 16=3+13, Tools 51, drawer Gallery 5 exact under limit 80.
 - v4.1-132 versionCode 172: FlowRow chip wrap (Compose FlowRow proven pattern vs horizontalScroll clipping), FilterChip fixed leading-icon slot (null icon width jump), All renamed Chat, snippet hidden for visible bubbles (highlight-in-place pattern), device-incident sweep upgrades. Whole-word match uses letter/digit/underscore word chars, equivalent to regex \b with underscore as word char (cat_1 has no whole cat).
+
+## 2026-12-27 v4.1-132/133
+- v4.1-132 head 60f31345, Release 52174811999 success, APK 52,094,439 bytes SHA-256 349f59674c38f3884b283d0b41838696c2308392e2836c112b3ba1955ce2cedb.
+- v4.1-133 versionCode 173: 9101 throttle 1s to 15s, activity repost 5s to 15s, dedupe unchanged, no progressSegments. Skill wifi verbatim-line and charger-online rules.

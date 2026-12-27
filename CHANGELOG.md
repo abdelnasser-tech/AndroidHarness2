@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.1-133 (versionCode 173)
+- Ongoing notification 9101 text/extra reposts throttled from 1s to 15s and activity-driven reposts from 5s to 15s, so elapsed/progress duration ticks stop churning the SystemUI ongoing chip. Identical title/text/extra still deduped, promoted/prompt/alerts flips still immediate, no progress style or progressSegments extras.
+- Device-incident skill: WifiNetworkFactory samples need the verbatim log line or an unproven label; charger online state checked before any charging-rejection claim.
+
 ## 4.1-132 (versionCode 172)
 - Find chips wrap in a FlowRow instead of horizontal scroll, so Chat/You/Assistant/Tools and Results/Hide results never clip at any font scale. All renamed Chat (You + Assistant, Tools excluded by default). Tools chip reserves its check slot so selecting it does not widen the chip. Results rows hide the snippet for visible user/assistant bubbles and show it only for tool/thought context.
 - Device-incident skill sweep upgrades: exclude harness PID/self-echo from logcat/top, charging-path block when Discharging while plugged, map surfaceflinger/audioserver/bluetooth to client apps via dumpsys, delta baseline snapshot in /data/local/tmp after clean boot or Status 0, wakelocks over 30m get inline ps liveness. Protected daemons untouched, no kill playback.

@@ -24,6 +24,9 @@ On demand only. No always-on worldbook, no per-turn preflight.
 - Delta baseline: after a clean boot or thermal Status 0, snapshot top/ps/wakelocks to /data/local/tmp as the baseline; later sweeps report deltas against it, not absolutes.
 - Wakelocks held over 30 minutes get inline ps liveness for the holder PID (alive, state, CPU time) in the same report, so a dead holder is not reported as an active drain.
 
+- WifiNetworkFactory or similar log samples: capture the verbatim log line with timestamp and PID, or label the claim unproven. A paraphrased sample is not evidence.
+- Charging rejection checks: verify charger online state first (dumpsys battery plugged type, power supply online nodes) before concluding the device rejected charging; Discharging while plugged with charger online is a charging-path block, charger offline is a cable/port/source problem.
+
 ## Same-boot artifact ownership
 - /proc/last_kmsg is always the previous boot.
 - /data/log/dumpstate_lastkmsg_*_KP.log.gz is from the boot that ended in that panic.

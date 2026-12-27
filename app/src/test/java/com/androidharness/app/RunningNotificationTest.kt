@@ -336,23 +336,23 @@ class RunningNotificationTest {
     }
 
     @Test
-    fun `dedupe throttles text extra and short text changes to one per second`() {
-        assertEquals(1_000L, RUNNING_NOTIFICATION_THROTTLE_MS)
+    fun `dedupe throttles text extra and short text changes to one per 15 seconds`() {
+        assertEquals(15_000L, RUNNING_NOTIFICATION_THROTTLE_MS)
         val previous = key()
         val postNow = RunningNotificationPostDecision.POST_NOW
         val trailing = RunningNotificationPostDecision.THROTTLE_TRAILING
-        // Text-only change: deferred before 1,000 ms, posts at/after.
+        // Text-only change: deferred before 15,000 ms, posts at/after.
         assertEquals(
             trailing,
-            decision(previous, key(displayedText = "Thinking"), nowMs = 10_999),
+            decision(previous, key(displayedText = "Thinking"), nowMs = 24_999),
         )
         assertEquals(
             postNow,
-            decision(previous, key(displayedText = "Thinking"), nowMs = 11_000),
+            decision(previous, key(displayedText = "Thinking"), nowMs = 25_000),
         )
         assertEquals(
             postNow,
-            decision(previous, key(displayedText = "Thinking"), nowMs = 11_001),
+            decision(previous, key(displayedText = "Thinking"), nowMs = 25_001),
         )
         // Extra-only (numbers line) and short-text-only changes throttle too.
         assertEquals(
@@ -361,7 +361,7 @@ class RunningNotificationTest {
         )
         assertEquals(
             postNow,
-            decision(previous, key(extra = "other numbers"), nowMs = 11_000),
+            decision(previous, key(extra = "other numbers"), nowMs = 25_000),
         )
         assertEquals(trailing, decision(previous, key(extra = null), nowMs = 10_500))
         assertEquals(
@@ -370,7 +370,7 @@ class RunningNotificationTest {
         )
         assertEquals(
             postNow,
-            decision(previous, key(shortText = "Thinking"), nowMs = 11_000),
+            decision(previous, key(shortText = "Thinking"), nowMs = 25_000),
         )
         // Elapsed-realtime values never run backwards; if they ever
         // appeared to, a text change still must not slip through.
