@@ -84,13 +84,13 @@ internal fun GitHubChangePicker(
                         onLongClickLabel = if (selection == ToggleableState.On) uiContext.getString(R.string.ui_deselect) else uiContext.getString(R.string.settings_provider_select),
                     ), verticalAlignment = Alignment.CenterVertically) {
                         TriStateCheckbox(state = selection, onClick = { toggle() }, enabled = enabled,
-                            modifier = Modifier.semantics { contentDescription = uiContext.getString(R.string.settings_provider_select_cd, (entry.name).toString()) })
+                            modifier = Modifier.semantics { contentDescription = uiContext.getString(R.string.settings_provider_select_cd, (entry.name)) })
                         Icon(if (entry.isDirectory) Icons.Outlined.Folder else Icons.AutoMirrored.Outlined.InsertDriveFile,
                             contentDescription = null, modifier = Modifier.size(20.dp))
                         Column(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 8.dp)) {
                             Text(entry.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(if (entry.isDirectory) "$count of ${entry.paths.size} selected" else
-                                entry.changes.single().let { it.originalPath?.let { old -> uiContext.getString(R.string.ui_renamed_from, (old).toString()) } ?: it.status.trim() },
+                                entry.changes.single().let { it.originalPath?.let { old -> uiContext.getString(R.string.ui_renamed_from, (old)) } ?: it.status.trim() },
                                 style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                         if (entry.isDirectory) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, modifier = Modifier.size(20.dp))

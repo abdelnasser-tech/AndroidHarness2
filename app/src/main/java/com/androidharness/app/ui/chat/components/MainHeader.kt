@@ -255,7 +255,7 @@ internal fun MainHeader(
                                 )
                             }
                             DropdownMenuItem(
-                                text = { Text(uiContext.getString(R.string.ui_thinking_152, (localizedThinkingOption(thinkingResolved?.label ?: thinkingLevel.label)).toString())) },
+                                text = { Text(uiContext.getString(R.string.ui_thinking_152, (localizedThinkingOption(thinkingResolved?.label ?: thinkingLevel.label)))) },
                                 leadingIcon = {
                                     Icon(
                                         painterResource(R.drawable.ic_brain),
@@ -273,7 +273,7 @@ internal fun MainHeader(
                                 onClick = { menu = false; thinkingMenu = true },
                             )
                             if (!conversation.isChat) DropdownMenuItem(
-                                text = { Text(uiContext.getString(R.string.ui_permission, (localizedOption(permissionMode.label)).toString())) },
+                                text = { Text(uiContext.getString(R.string.ui_permission, (localizedOption(permissionMode.label)))) },
                                 leadingIcon = {
                                     Icon(
                                         Icons.Outlined.Shield,

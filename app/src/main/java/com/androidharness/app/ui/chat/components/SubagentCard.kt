@@ -24,7 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -155,7 +155,7 @@ internal fun SubagentHeaderRow(
         if (onOpenFull != null) {
             IconButton(onClick = onOpenFull, modifier = Modifier.size(40.dp)) {
                 Icon(
-                    Icons.Outlined.OpenInNew,
+                    Icons.AutoMirrored.Outlined.OpenInNew,
                     contentDescription = uiContext.getString(R.string.ui_open_subagent_page),
                     tint = scheme.onSurfaceVariant,
                     modifier = Modifier.size(17.dp),

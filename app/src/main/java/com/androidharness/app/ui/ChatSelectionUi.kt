@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -39,7 +40,7 @@ internal fun ChatSelectionToolbar(count: Int, allSelected: Boolean, allArchived:
                 Triple(SidebarChatAction.PIN, if (allPinned) R.string.ui_unpin else R.string.ui_pin, Icons.Outlined.PushPin),
                 Triple(SidebarChatAction.ARCHIVE, if (allArchived) R.string.ui_unarchive else R.string.ui_archive, Icons.Outlined.Archive),
                 Triple(SidebarChatAction.EXPORT, R.string.settings_action_export, Icons.Outlined.FileUpload),
-                Triple(SidebarChatAction.MOVE, R.string.sidebar_move_workspace, Icons.Outlined.DriveFileMove),
+                Triple(SidebarChatAction.MOVE, R.string.sidebar_move_workspace, Icons.AutoMirrored.Outlined.DriveFileMove),
                 Triple(SidebarChatAction.DELETE, R.string.settings_action_delete, Icons.Outlined.DeleteOutline),
             ).chunked(3).forEach { actions ->
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -1354,7 +1354,7 @@ private fun McpSection(container: AppContainer, onOpenPlugins: () -> Unit, onOpe
                             status.state == "connected" -> uiContext.getString(R.string.ui_connected_tools, (status.toolCount).toString())
                             status.state == "auth" -> uiContext.getString(R.string.ui_sign_in_to_use_this_server)
                             status.state == "connecting" -> uiContext.getString(R.string.ui_connecting)
-                            else -> uiContext.getString(R.string.ui_failed, (status.error ?: "unknown error").toString())
+                            else -> uiContext.getString(R.string.ui_failed, (status.error ?: "unknown error"))
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2041,7 +2041,7 @@ private fun LinuxEnvironmentCard(
                     val installed = container.linuxEnv.installedPackages()
                     if (installed.isNotEmpty()) {
                         Text(
-                            uiContext.getString(R.string.ui_packages, (installed.size).toString(), (installed.joinToString(", ")).toString()),
+                            uiContext.getString(R.string.ui_packages, (installed.size).toString(), (installed.joinToString(", "))),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -2095,7 +2095,7 @@ private fun LinuxEnvironmentCard(
                 is com.androidharness.app.data.env.EnvState.Failed -> {
                     if (envState is com.androidharness.app.data.env.EnvState.Failed) {
                         Text(
-                            uiContext.getString(R.string.ui_install_failed, (envState.message).toString()),
+                            uiContext.getString(R.string.ui_install_failed, (envState.message)),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                         )
@@ -3267,7 +3267,7 @@ private fun UpdatesCard(container: AppContainer) {
                 Text(stringResource(R.string.settings_page_updates_title), style = MaterialTheme.typography.titleSmall)
             }
             Text(
-                uiContext.getString(R.string.ui_current_version_checks_github_releases_for_newer, (version).toString()),
+                uiContext.getString(R.string.ui_current_version_checks_github_releases_for_newer, (version)),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -3299,7 +3299,7 @@ private fun UpdatesCard(container: AppContainer) {
                     is com.androidharness.app.data.update.UpdateManager.Step.Available -> {
                         Spacer(Modifier.width(12.dp))
                         Text(
-                            uiContext.getString(R.string.ui_available_see_the_dialog, (s.release.tag).toString()),
+                            uiContext.getString(R.string.ui_available_see_the_dialog, (s.release.tag)),
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -3376,7 +3376,7 @@ private fun AboutSection(container: AppContainer) {
             )
             Surface(color = scheme.surfaceContainerHigh, shape = CircleShape) {
                 Text(
-                    uiContext.getString(R.string.ui_version, (version).toString()),
+                    uiContext.getString(R.string.ui_version, (version)),
                     style = MaterialTheme.typography.labelMedium,
                     color = scheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),

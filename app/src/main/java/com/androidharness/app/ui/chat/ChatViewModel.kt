@@ -2289,7 +2289,7 @@ class ChatViewModel(
         val apiKey = if (provider.id == com.androidharness.app.llm.HarnessProvider.ID) c.providers.harnessApiKey(s0.providers)
         else provider.effectiveApiKey(c.providers.apiKey(provider.id))
         if (apiKey.isBlank()) {
-            _state.update { it.copy(error = c.appContext.getString(R.string.ui_provider_has_no_api_key_edit_it, (provider.name).toString())) }
+            _state.update { it.copy(error = c.appContext.getString(R.string.ui_provider_has_no_api_key_edit_it, (provider.name))) }
             return false
         }
 
@@ -2606,7 +2606,7 @@ class ChatViewModel(
                 mode = AgentMode.PLAN,
             ).withCurrentAction()
         }
-        _state.update { it.copy(modeToast = c.appContext.getString(R.string.ui_dual_planning_on, (planName).toString(), (execName).toString())) }
+        _state.update { it.copy(modeToast = c.appContext.getString(R.string.ui_dual_planning_on, (planName), (execName))) }
     }
 
     /** Approve the plan produced by a PLAN-mode run and execute it. */
@@ -3470,7 +3470,7 @@ class ChatViewModel(
             if (target == ModelSelectionTarget.ACTIVE && s.dualPlanning) {
                 val chosen = (model ?: s.providers.firstOrNull { it.id == providerId }?.model)?.substringAfterLast('/') ?: "default"
                 _state.update { it.copy(dualPlanning = false, mode = AgentMode.ACT,
-                    modeToast = c.appContext.getString(R.string.ui_dual_planning_off_switched_to, (chosen).toString())).withCurrentAction() }
+                    modeToast = c.appContext.getString(R.string.ui_dual_planning_off_switched_to, (chosen))).withCurrentAction() }
             }
         }
     }

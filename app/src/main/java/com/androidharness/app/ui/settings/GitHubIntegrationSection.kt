@@ -52,7 +52,7 @@ internal fun GitHubIntegrationSection(container: AppContainer) {
 
     SettingsPanel(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(state.login?.takeIf { it.isNotEmpty() }?.let { uiContext.getString(R.string.ui_connected_as, (it).toString()) } ?: uiContext.getString(R.string.ui_connect_github),
+            Text(state.login?.takeIf { it.isNotEmpty() }?.let { uiContext.getString(R.string.ui_connected_as, (it)) } ?: uiContext.getString(R.string.ui_connect_github),
                 style = MaterialTheme.typography.titleMedium)
             Text(if (state.login != null) {
                 if (state.oauth) uiContext.getString(R.string.ui_github_sign_in_credentials_stored_securely_on)
@@ -115,7 +115,7 @@ internal fun GitHubIntegrationSection(container: AppContainer) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(stringResource(R.string.settings_github_repositories), style = MaterialTheme.typography.titleMedium)
             Button(onClick = { importing = true }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.settings_github_import)) }
-            Text(project?.let { uiContext.getString(R.string.ui_current_workspace_1002, (it.name).toString()) } ?: uiContext.getString(R.string.ui_choose_a_workspace_to_publish_changes), style = MaterialTheme.typography.bodySmall)
+            Text(project?.let { uiContext.getString(R.string.ui_current_workspace_1002, (it.name)) } ?: uiContext.getString(R.string.ui_choose_a_workspace_to_publish_changes), style = MaterialTheme.typography.bodySmall)
             OutlinedButton(onClick = { project?.let { publishing = it.id to it.name } },
                 enabled = project != null, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.settings_github_commit_push)) }
             Text(stringResource(R.string.settings_github_commit_note),

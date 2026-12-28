@@ -47,8 +47,8 @@ import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.MusicNote
-import androidx.compose.material.icons.outlined.NoteAdd
-import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.NoteAdd
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
@@ -230,7 +230,7 @@ fun FilesScreen(
                 val dir = f.resolve(currentPath)
                 if (!dir.isDirectory) emptyList() else dir.list().map { it.toRow() }
             }.getOrElse { e ->
-                loadError = e.message ?: uiContext.getString(R.string.ui_could_not_list, (currentPath).toString())
+                loadError = e.message ?: uiContext.getString(R.string.ui_could_not_list, (currentPath))
                 emptyList()
             }.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
         }
@@ -383,7 +383,7 @@ fun FilesScreen(
                                 )
                                 DropdownMenuItem(
                                     text = { Text(uiContext.getString(R.string.ui_new_file)) },
-                                    leadingIcon = { Icon(Icons.Outlined.NoteAdd, null) },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Outlined.NoteAdd, null) },
                                     onClick = { headerMenuOpen = false; creatingFile = true },
                                 )
                                 DropdownMenuItem(
@@ -563,7 +563,7 @@ fun FilesScreen(
                                 if (row.isFile && change != null) DiffStatText(change.added, change.removed)
                                 if (!selecting) {
                                     ExpressiveIconButton(onClick = { menuNode = node }) {
-                                        Icon(Icons.Filled.MoreVert, contentDescription = uiContext.getString(R.string.settings_provider_actions_cd, (row.name).toString()),
+                                        Icon(Icons.Filled.MoreVert, contentDescription = uiContext.getString(R.string.settings_provider_actions_cd, (row.name)),
                                             tint = scheme.onSurfaceVariant)
                                     }
                                 } else Spacer(Modifier.width(8.dp))
@@ -573,7 +573,7 @@ fun FilesScreen(
                     if (visible.isEmpty()) {
                         item(key = "\u0000empty") {
                             ExpressiveEmptyState(Icons.Outlined.FolderOff,
-                                if (filter.isNotBlank()) uiContext.getString(R.string.ui_nothing_matches, (filter).toString())
+                                if (filter.isNotBlank()) uiContext.getString(R.string.ui_nothing_matches, (filter))
                                 else uiContext.getString(R.string.ui_empty_directory), seed = 6)
                         }
                     }
@@ -602,7 +602,7 @@ fun FilesScreen(
             )
             Spacer(Modifier.height(8.dp))
             val divider = @Composable { _: Modifier -> Spacer(Modifier.height(2.dp)) }
-            SheetAction(if (node.isDirectory) Icons.Outlined.Folder else Icons.Outlined.OpenInNew,
+            SheetAction(if (node.isDirectory) Icons.Outlined.Folder else Icons.AutoMirrored.Outlined.OpenInNew,
                 if (node.isDirectory) uiContext.getString(R.string.ui_open) else uiContext.getString(R.string.ui_open_in_editor)) {
                 menuNode = null
                 if (node.isDirectory) currentPath = node.relPath else onOpenFile(node.relPath)
@@ -637,7 +637,7 @@ fun FilesScreen(
                     }
                 }
                 divider(Modifier.padding(horizontal = 16.dp))
-                SheetAction(Icons.Outlined.OpenInNew, uiContext.getString(R.string.ui_open_externally)) {
+                SheetAction(Icons.AutoMirrored.Outlined.OpenInNew, uiContext.getString(R.string.ui_open_externally)) {
                     menuNode = null
                     scope.launch {
                         runCatching { FileOps.openWith(context, node) }
@@ -652,7 +652,7 @@ fun FilesScreen(
     // ---- rename / create / delete / destination dialogs ----
     renamingNode?.let { node ->
         NameDialog(
-            title = uiContext.getString(R.string.ui_rename_770, (node.name).toString()),
+            title = uiContext.getString(R.string.ui_rename_770, (node.name)),
             initialName = node.name,
             takenNames = entries.mapTo(HashSet()) { it.name } - setOf(node.name),
             confirmLabel = uiContext.getString(R.string.ui_rename),
@@ -674,7 +674,7 @@ fun FilesScreen(
             confirmLabel = uiContext.getString(R.string.ui_create),
             onDismiss = { creatingFolder = false },
             onConfirm = { name ->
-                perform(uiContext.getString(R.string.ui_created, (name).toString())) {
+                perform(uiContext.getString(R.string.ui_created, (name))) {
                     val dirNode = fs?.resolve(currentPath) ?: return@perform
                     dirNode.createDir(name)
                     creatingFolder = false
@@ -690,7 +690,7 @@ fun FilesScreen(
             confirmLabel = uiContext.getString(R.string.ui_create),
             onDismiss = { creatingFile = false },
             onConfirm = { name ->
-                perform(uiContext.getString(R.string.ui_created, (name).toString())) {
+                perform(uiContext.getString(R.string.ui_created, (name))) {
                     val dirNode = fs?.resolve(currentPath) ?: return@perform
                     dirNode.createFile(name)
                     creatingFile = false
@@ -702,7 +702,7 @@ fun FilesScreen(
     deletingNode?.let { node ->
         AlertDialog(
             onDismissRequest = { deletingNode = null },
-            title = { Text(uiContext.getString(R.string.settings_bulk_delete_one_title, (node.name).toString())) },
+            title = { Text(uiContext.getString(R.string.settings_bulk_delete_one_title, (node.name))) },
             text = {
                 Text(
                     if (node.isDirectory)
@@ -713,7 +713,7 @@ fun FilesScreen(
             confirmButton = {
                 TextButton(onClick = {
                     deletingNode = null
-                    perform(uiContext.getString(R.string.ui_deleted, (node.name).toString())) { node.delete() }
+                    perform(uiContext.getString(R.string.ui_deleted, (node.name))) { node.delete() }
                 }) { Text(uiContext.getString(R.string.settings_action_delete), color = scheme.error) }
             },
             dismissButton = { TextButton(onClick = { deletingNode = null }) { Text(uiContext.getString(R.string.settings_action_cancel)) } },
@@ -729,7 +729,7 @@ fun FilesScreen(
             onDismiss = { pickCopyDest = null },
             onPick = { destDir ->
                 pickCopyDest = null
-                perform(uiContext.getString(R.string.ui_copied, (src.name).toString())) { FileOps.copy(src, destDir, src.name) }
+                perform(uiContext.getString(R.string.ui_copied, (src.name))) { FileOps.copy(src, destDir, src.name) }
             },
         )
     }
@@ -742,7 +742,7 @@ fun FilesScreen(
             onDismiss = { pickMoveDest = null },
             onPick = { destDir ->
                 pickMoveDest = null
-                perform(uiContext.getString(R.string.ui_moved, (src.name).toString())) { FileOps.move(src, destDir, src.name) }
+                perform(uiContext.getString(R.string.ui_moved, (src.name))) { FileOps.move(src, destDir, src.name) }
             },
         )
     }
@@ -951,7 +951,7 @@ fun NameDialog(
                 )
                 if (isDuplicate) {
                     Text(
-                        uiContext.getString(R.string.ui_something_named_already_exists_here, (trimmed).toString()),
+                        uiContext.getString(R.string.ui_something_named_already_exists_here, (trimmed)),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.padding(top = 6.dp),

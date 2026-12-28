@@ -482,7 +482,7 @@ internal fun LocalModelCard(model: LocalModelSpec, context: Int, device: LocalDe
                 }
                 Box {
                     IconButton(onClick = { menu = true }, modifier = Modifier.size(48.dp)) {
-                        Icon(Icons.Rounded.MoreVert, uiContext.getString(R.string.ui_options_for, (model.title).toString()))
+                        Icon(Icons.Rounded.MoreVert, uiContext.getString(R.string.ui_options_for, (model.title)))
                     }
                     DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
                         DropdownMenuItem(text = { Text(stringResource(R.string.settings_local_models_details)) }, onClick = { menu = false; onDetails() })

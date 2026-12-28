@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.automirrored.rounded.Notes
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -476,7 +477,7 @@ private fun kindIcon(kind: SettingKind?): ImageVector = when (kind) {
     SettingKind.Toggle -> Icons.Rounded.ToggleOn
     is SettingKind.Range -> Icons.Rounded.Tune
     is SettingKind.Choice -> Icons.Rounded.Checklist
-    is SettingKind.Text -> Icons.Rounded.Notes
+    is SettingKind.Text -> Icons.AutoMirrored.Rounded.Notes
     null -> Icons.Rounded.Settings
 }
 

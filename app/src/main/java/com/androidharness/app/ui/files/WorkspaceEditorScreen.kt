@@ -8,6 +8,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.automirrored.outlined.ManageSearch
+import androidx.compose.material.icons.automirrored.outlined.WrapText
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -140,12 +142,12 @@ internal fun WorkspaceEditorScreen(
         WorkspaceCommand("Save file", "Save the active document · Ctrl+S", Icons.Outlined.Save) { runCommand(actions.save) },
         WorkspaceCommand("Find in current file", "Search inside the active editor", Icons.Outlined.FindInPage) { runCommand(actions.find) },
         WorkspaceCommand("Go to line", "Jump to a line in the active document", Icons.Outlined.FormatListNumbered) { runCommand(actions.goToLine) },
-        WorkspaceCommand("Toggle word wrap", "Wrap long lines in the editor", Icons.Outlined.WrapText) { runCommand(actions.toggleWrap) },
+        WorkspaceCommand("Toggle word wrap", "Wrap long lines in the editor", Icons.AutoMirrored.Outlined.WrapText) { runCommand(actions.toggleWrap) },
     ).filter { actions.textAvailable } + listOfNotNull(
         active?.takeIf { SmartEditorSupport.outline(it) }?.let { WorkspaceCommand("Code outline", "Jump to a function, class or document symbol", Icons.Outlined.AccountTree) { runCommand(actions.outline) } },
         active?.takeIf { SmartEditorSupport.format(it) }?.let { WorkspaceCommand("Format Document", "Format the draft · Undo available", Icons.Outlined.AutoFixHigh) { runCommand(actions.format) } },
         active?.takeIf { SmartEditorSupport.navigation(it) }?.let { WorkspaceCommand("Go to Definition", "Open the symbol's project definition", Icons.Outlined.SubdirectoryArrowRight) { runCommand(actions.definition) } },
-        active?.takeIf { SmartEditorSupport.navigation(it) }?.let { WorkspaceCommand("Find References", "Find uses of this symbol", Icons.Outlined.ManageSearch) { runCommand(actions.references) } },
+        active?.takeIf { SmartEditorSupport.navigation(it) }?.let { WorkspaceCommand("Find References", "Find uses of this symbol", Icons.AutoMirrored.Outlined.ManageSearch) { runCommand(actions.references) } },
         active?.takeIf { SmartEditorSupport.rename(it) }?.let { WorkspaceCommand("Rename Symbol", "Review semantic edits across the project", Icons.Outlined.DriveFileRenameOutline) { runCommand(actions.rename) } },
     ).filter { actions.textAvailable } + listOf(
         WorkspaceCommand("Open files", "Switch or close an editor tab", Icons.Outlined.Tab) { tools = null; openFiles = true },
@@ -166,7 +168,7 @@ internal fun WorkspaceEditorScreen(
                     containerColor = MaterialTheme.colorScheme.surfaceContainerLow, divider = { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) }) {
                     state.paths.forEach { tab ->
                         val unsaved = state.buffers[tab]?.dirty?.value == true
-                        Tab(selected = tab == active, enabled = !saving, onClick = { select(tab) }, modifier = Modifier.semantics { contentDescription = uiContext.getString(R.string.ui_tab, (tab).toString(), (if(unsaved) ", unsaved changes" else "").toString()) },
+                        Tab(selected = tab == active, enabled = !saving, onClick = { select(tab) }, modifier = Modifier.semantics { contentDescription = uiContext.getString(R.string.ui_tab, (tab), (if(unsaved) ", unsaved changes" else "")) },
                             text = {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                                     Text(tab.substringAfterLast('/'), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 170.dp))
@@ -232,7 +234,7 @@ internal fun WorkspaceEditorScreen(
                                         }
                                     }
                                 }
-                                ExpressiveIconButton(onClick = { close(tab) }) { Icon(Icons.Outlined.Close, uiContext.getString(R.string.ui_close_tab, (tab).toString())) }
+                                ExpressiveIconButton(onClick = { close(tab) }) { Icon(Icons.Outlined.Close, uiContext.getString(R.string.ui_close_tab, (tab))) }
                             }
                         }
                     }

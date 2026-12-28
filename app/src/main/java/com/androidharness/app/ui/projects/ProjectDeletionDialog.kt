@@ -43,7 +43,7 @@ internal fun ProjectDeletionDialog(
                 if (review != null) {
                     val chats = "${review.chatIds.size} saved ${if (review.chatIds.size == 1) "chat" else "chats"}"
                     val automations = "${review.automationIds.size} ${if (review.automationIds.size == 1) "automation" else "automations"}"
-                    Text(uiContext.getString(R.string.wp_workspace_delete_body, (chats).toString(), (automations).toString()))
+                    Text(uiContext.getString(R.string.wp_workspace_delete_body, (chats), (automations)))
                     Text(uiContext.getString(R.string.ui_your_folder_and_files_stay_on_disk), style = MaterialTheme.typography.bodyMedium)
                     review.blocker?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 }

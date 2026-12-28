@@ -134,7 +134,7 @@ internal fun SkillUsedBadge(name: String, source: SkillSource? = null) {
             shape = MaterialTheme.shapes.extraSmall,
         ) {
             Text(
-                uiContext.getString(R.string.ui_skill, (name).toString()),
+                uiContext.getString(R.string.ui_skill, (name)),
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                 style = MaterialTheme.typography.labelSmall,
                 fontFamily = HarnessMono,

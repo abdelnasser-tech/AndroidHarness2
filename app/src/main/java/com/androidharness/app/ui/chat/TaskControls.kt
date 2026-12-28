@@ -456,7 +456,7 @@ fun TaskSettingsSheet(
                         Text(uiContext.getString(R.string.ui_pauses_before_the_next_request_or_action),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         if (record.usedTokens > 0 || record.elapsedMs > 0) Text(
-                            uiContext.getString(R.string.ui_used_tokens_min, (record.usedTokens).toString(), ("%.4f".format(record.usedCost)).toString(), (record.elapsedMs / 60000).toString()),
+                            uiContext.getString(R.string.ui_used_tokens_min, (record.usedTokens).toString(), ("%.4f".format(record.usedCost)), (record.elapsedMs / 60000).toString()),
                             style = MaterialTheme.typography.labelMedium)
                         if (!valid) Text(uiContext.getString(R.string.ui_enter_a_positive_number_or_leave_blank), color = MaterialTheme.colorScheme.error)
 

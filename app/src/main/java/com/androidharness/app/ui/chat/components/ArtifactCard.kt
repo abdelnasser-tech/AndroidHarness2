@@ -48,7 +48,7 @@ import com.androidharness.app.ui.common.TextButton
 internal fun ConceptAttachmentChip(attachment: com.androidharness.app.artifacts.ArtifactAttachment, onRemove: () -> Unit) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     InputChip(selected = true, onClick = onRemove,
-        label = { Text(uiContext.getString(R.string.ui_concept, (attachment.title).toString()), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp)) },
+        label = { Text(uiContext.getString(R.string.ui_concept, (attachment.title)), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp)) },
         trailingIcon = { Icon(Icons.Filled.Close, uiContext.getString(R.string.ui_remove_concept_attachment), Modifier.size(14.dp)) },
         modifier = Modifier.padding(horizontal = 8.dp))
 }

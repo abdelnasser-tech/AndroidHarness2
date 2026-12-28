@@ -309,7 +309,7 @@ fun BuildTestScreen(
                         }, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                         if (launchScripts.isNotEmpty()) Box {
                             OutlinedButton(onClick = { launchMenu = true }, enabled = !terminalState.busy) {
-                                Text(uiContext.getString(R.string.ui_script, (launchScript).toString()), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(uiContext.getString(R.string.ui_script, (launchScript)), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             DropdownMenu(expanded = launchMenu, onDismissRequest = { launchMenu = false }) {
                                 launchScripts.forEach { script -> DropdownMenuItem(text = { Text(script) }, onClick = {
@@ -539,7 +539,7 @@ private fun RunHeroCard(
                     Text(
                         when (status) {
                             RunStatus.IDLE -> uiContext.getString(R.string.ui_ready_for_a_clean_run)
-                            RunStatus.RUNNING -> uiContext.getString(R.string.ui_running_1583, (command?.name.orEmpty()).toString())
+                            RunStatus.RUNNING -> uiContext.getString(R.string.ui_running_1583, (command?.name.orEmpty()))
                             RunStatus.PASSED -> "${command?.name.orEmpty()} passed"
                             RunStatus.FAILED -> "${command?.name.orEmpty()} failed"
                         },

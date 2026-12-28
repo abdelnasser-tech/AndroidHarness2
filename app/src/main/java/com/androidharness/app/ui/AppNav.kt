@@ -1111,7 +1111,7 @@ fun AppNav(container: AppContainer) {
             title = { Text(uiContext.getString(R.string.ui_terminal_environment_updated)) },
             text = {
                 Text(
-                    uiContext.getString(R.string.ui_the_linux_toolchain_gained_new_packages, (latePackages.joinToString(", ")).toString()) +
+                    uiContext.getString(R.string.ui_the_linux_toolchain_gained_new_packages, (latePackages.joinToString(", "))) +
                         uiContext.getString(R.string.ui_fetch_them_to_add_the_new_tools) +
                         uiContext.getString(R.string.ui_until_then_they_show_up_as_missing),
                 )
@@ -1250,7 +1250,7 @@ fun AppNav(container: AppContainer) {
         })
     deletingSession?.let { session ->
         AlertDialog(onDismissRequest = { deletingSession = null }, title = { Text(uiContext.getString(R.string.ui_delete_chat)) },
-            text = { Text(uiContext.getString(R.string.ui_delete_and_its_conversation_history, (session.title).toString())) },
+            text = { Text(uiContext.getString(R.string.ui_delete_and_its_conversation_history, (session.title))) },
             confirmButton = { TextButton(onClick = {
                 val remove = { scope.launch {
                     container.runManager.stopAndJoin(session.id)
@@ -1270,10 +1270,10 @@ fun AppNav(container: AppContainer) {
         AlertDialog(onDismissRequest = { detailsSession = null }, title = { Text(uiContext.getString(R.string.ui_chat_details)) },
             text = { Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(session.title, style = MaterialTheme.typography.titleSmall)
-                Text(uiContext.getString(R.string.ui_workspace_1707, (allWorkspaces.firstOrNull { it.id == session.projectId }?.name ?: "Other chats").toString()))
-                Text(uiContext.getString(R.string.ui_model_1708, (choice?.model ?: "Unavailable").toString()))
-                Text(uiContext.getString(R.string.ui_tokens_used, (formatTokens(session.totalInputTokens + session.totalOutputTokens)).toString()))
-                Text(uiContext.getString(R.string.ui_updated_1710, (formatRelativeTime(session.updatedAt)).toString()))
+                Text(uiContext.getString(R.string.ui_workspace_1707, (allWorkspaces.firstOrNull { it.id == session.projectId }?.name ?: "Other chats")))
+                Text(uiContext.getString(R.string.ui_model_1708, (choice?.model ?: "Unavailable")))
+                Text(uiContext.getString(R.string.ui_tokens_used, (formatTokens(session.totalInputTokens + session.totalOutputTokens))))
+                Text(uiContext.getString(R.string.ui_updated_1710, (formatRelativeTime(session.updatedAt))))
             } }, confirmButton = { TextButton(onClick = { detailsSession = null }) { Text(uiContext.getString(R.string.settings_action_close)) } })
     }
 

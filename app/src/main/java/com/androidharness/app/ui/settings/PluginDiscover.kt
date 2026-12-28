@@ -12,6 +12,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
+import androidx.compose.material.icons.automirrored.rounded.Label
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -190,7 +192,7 @@ internal fun DiscoverControls(
             if (categories.isNotEmpty() || filter.category.isNotBlank()) {
                 MenuFilterChip(stringResource(R.string.pm_filter_category), filter.category, "",
                     listOf("" to stringResource(R.string.pm_category_any)) + categories.map { it to it },
-                    Icons.Rounded.Label, { onFilter(filter.copy(category = it)) })
+                    Icons.AutoMirrored.Rounded.Label, { onFilter(filter.copy(category = it)) })
             }
             MenuFilterChip(stringResource(R.string.pm_filter_setup), filter.setup, CatalogSetup.ANY, listOf(
                 CatalogSetup.ANY to stringResource(R.string.pm_setup_any),
@@ -272,7 +274,7 @@ internal fun CatalogListingCard(
                         style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (listing.homepage.startsWith("https://")) IconButton(onClick = { runCatching { uri.openUri(listing.homepage) } }) {
-                    Icon(Icons.Rounded.OpenInNew, stringResource(R.string.pm_open_page, listing.name))
+                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, stringResource(R.string.pm_open_page, listing.name))
                 }
             }
             if (entry.isInstalled) InstalledBanner(entry)

@@ -323,7 +323,7 @@ internal fun ProjectNavigationSidebar(
                         )
                         ExpressiveIconButton(onClick = { onQueryChange(""); showArchived = !showArchived }) {
                             Icon(if (showArchived) Icons.AutoMirrored.Outlined.ArrowBack else Icons.Outlined.Archive,
-                                if (showArchived) uiContext.getString(R.string.ui_back_to_active, (if (projectsView) "projects" else "chats").toString()) else uiContext.getString(R.string.ui_show_archived, (if (projectsView) "projects" else "chats").toString()),
+                                if (showArchived) uiContext.getString(R.string.ui_back_to_active, (if (projectsView) "projects" else "chats")) else uiContext.getString(R.string.ui_show_archived, (if (projectsView) "projects" else "chats")),
                                 Modifier.size(19.dp), tint = if (showArchived) scheme.primary else scheme.onSurfaceVariant)
                         }
                     }
@@ -501,10 +501,10 @@ private fun SidebarProjectRow(project: WorkProjectEntity, expanded: Boolean, pin
                 style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
         }
         Box {
-            ExpressiveIconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, uiContext.getString(R.string.ui_actions_for_project, (project.name).toString()), Modifier.size(18.dp), tint = scheme.onSurfaceVariant) }
+            ExpressiveIconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreHoriz, uiContext.getString(R.string.ui_actions_for_project, (project.name)), Modifier.size(18.dp), tint = scheme.onSurfaceVariant) }
             DropdownMenu(menu, { menu = false }) {
                 if (!archived) DropdownMenuItem(text = { Text(uiContext.getString(R.string.settings_telegram_new_chat)) }, leadingIcon = { Icon(Icons.Outlined.Add, null) },
-                    enabled = creationEnabled, modifier = Modifier.semantics { contentDescription = uiContext.getString(R.string.ui_new_chat_in, (project.name).toString()) },
+                    enabled = creationEnabled, modifier = Modifier.semantics { contentDescription = uiContext.getString(R.string.ui_new_chat_in, (project.name)) },
                     onClick = { menu = false; onNewChat() })
                 listOf(Triple(SidebarProjectAction.OPEN, uiContext.getString(R.string.ui_open_project), Icons.Outlined.FolderOpen),
                     Triple(SidebarProjectAction.RENAME, uiContext.getString(R.string.ui_rename_project), Icons.Outlined.Edit),
@@ -540,7 +540,7 @@ private fun SidebarSectionHeader(label: String, expanded: Boolean, onClick: (() 
         }
     }
     if (onClick == null) contents() else Surface(onClick = onClick, color = MaterialTheme.colorScheme.surface,
-        modifier = Modifier.semantics { contentDescription = uiContext.getString(R.string.ui_chats_extra87, (label).toString()); stateDescription = if (expanded) uiContext.getString(R.string.ui_expanded) else uiContext.getString(R.string.ui_collapsed) }) { contents() }
+        modifier = Modifier.semantics { contentDescription = uiContext.getString(R.string.ui_chats_extra87, (label)); stateDescription = if (expanded) uiContext.getString(R.string.ui_expanded) else uiContext.getString(R.string.ui_collapsed) }) { contents() }
 }
 
 /** A workspace's chats fold under this row. A folded group holding the open chat keeps a tint so it stays findable. */
@@ -651,7 +651,7 @@ private fun SidebarChatRow(chat: SessionEntity, selected: Boolean, pinned: Boole
             }
             if (!selecting) Box {
                 ExpressiveIconButton(onClick = { menu = true }, modifier = Modifier.pointerHoverIcon(PointerIcon.Hand)) {
-                    Icon(Icons.Outlined.MoreHoriz, uiContext.getString(R.string.settings_provider_actions_cd, (chat.title).toString()), Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
+                    Icon(Icons.Outlined.MoreHoriz, uiContext.getString(R.string.settings_provider_actions_cd, (chat.title)), Modifier.size(18.dp), tint = scheme.onSurfaceVariant)
                 }
                 DropdownMenu(menu, { menu = false }) {
                     listOf(Triple(SidebarChatAction.SELECT, uiContext.getString(R.string.sidebar_select), Icons.Outlined.Checklist),

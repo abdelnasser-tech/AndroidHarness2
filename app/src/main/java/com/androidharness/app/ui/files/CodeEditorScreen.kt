@@ -34,12 +34,12 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.KeyboardArrowUp
-import androidx.compose.material.icons.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.Redo
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.Redo
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.Undo
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -363,11 +363,11 @@ internal fun CodeEditorScreen(
         IconButton(
             onClick = { editorRef?.text?.undo() },
             enabled = undoAvailable,
-        ) { Icon(Icons.Outlined.Undo, contentDescription = uiContext.getString(R.string.ui_undo)) }
+        ) { Icon(Icons.AutoMirrored.Outlined.Undo, contentDescription = uiContext.getString(R.string.ui_undo)) }
         IconButton(
             onClick = { editorRef?.text?.redo() },
             enabled = redoAvailable,
-        ) { Icon(Icons.Outlined.Redo, contentDescription = uiContext.getString(R.string.ui_redo)) }
+        ) { Icon(Icons.AutoMirrored.Outlined.Redo, contentDescription = uiContext.getString(R.string.ui_redo)) }
         if (workspaceChrome != null) Spacer(Modifier.weight(1f))
         if (smart != null && SmartEditorSupport.outline(path)) IconButton(onClick = { smartAction = SmartEditorAction.OUTLINE }, enabled = editorRef != null && !saving) {
             Icon(Icons.Outlined.AccountTree, contentDescription = uiContext.getString(R.string.ui_code_outline))
@@ -418,7 +418,7 @@ internal fun CodeEditorScreen(
                     DropdownMenuItem(text = { Text(uiContext.getString(R.string.ui_language_support)) }, onClick = { menuOpen = false; languageSupport = true })
                     androidx.compose.material3.HorizontalDivider()
                 }
-                onQuickOpen?.let { action -> DropdownMenuItem(text = { Text(uiContext.getString(R.string.ui_quick_open)) }, leadingIcon = { Icon(Icons.Outlined.OpenInNew, null) }, onClick = { menuOpen = false; action() }) }
+                onQuickOpen?.let { action -> DropdownMenuItem(text = { Text(uiContext.getString(R.string.ui_quick_open)) }, leadingIcon = { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null) }, onClick = { menuOpen = false; action() }) }
                 onProjectSearch?.let { action -> DropdownMenuItem(text = { Text(uiContext.getString(R.string.ui_search_project)) }, leadingIcon = { Icon(Icons.Outlined.Search, null) }, onClick = { menuOpen = false; action() }) }
                 onCommands?.let { action -> DropdownMenuItem(text = { Text(uiContext.getString(R.string.ui_command_palette)) }, onClick = { menuOpen = false; action() }) }
                 if (onQuickOpen != null) androidx.compose.material3.HorizontalDivider()
@@ -463,7 +463,7 @@ internal fun CodeEditorScreen(
                 )
                 DropdownMenuItem(
                     text = { Text(uiContext.getString(R.string.ui_open_externally_830)) },
-                    leadingIcon = { Icon(Icons.Outlined.OpenInNew, null) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null) },
                     onClick = {
                         menuOpen = false
                         val f = fs ?: return@DropdownMenuItem
@@ -528,7 +528,7 @@ internal fun CodeEditorScreen(
 
                 is Load.TooLarge -> NotTextView(
                     sizeBytes = st.sizeBytes,
-                    detail = uiContext.getString(R.string.ui_too_large_to_edit_here_over, (formatFileSize(MAX_EDIT_BYTES)).toString()),
+                    detail = uiContext.getString(R.string.ui_too_large_to_edit_here_over, (formatFileSize(MAX_EDIT_BYTES))),
                     onShare = {
                         val f = fs ?: return@NotTextView
                         scope.launch {
@@ -789,7 +789,7 @@ internal fun CodeEditorScreen(
         AlertDialog(
             onDismissRequest = { showExitPrompt = false; pendingNavigation = null },
             title = { Text(uiContext.getString(R.string.ui_unsaved_changes)) },
-            text = { Text(uiContext.getString(R.string.ui_has_unsaved_changes, (path.substringAfterLast('/')).toString())) },
+            text = { Text(uiContext.getString(R.string.ui_has_unsaved_changes, (path.substringAfterLast('/')))) },
             confirmButton = {
                 TextButton(onClick = { showExitPrompt = false; save(thenExit = true) }) {
                     Text(uiContext.getString(R.string.ui_save_exit))
@@ -889,7 +889,7 @@ private fun NotTextView(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(Icons.Outlined.OpenInNew, null, Modifier.size(40.dp), tint = scheme.onSurfaceVariant.copy(alpha = 0.6f))
+        Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(40.dp), tint = scheme.onSurfaceVariant.copy(alpha = 0.6f))
         Spacer(Modifier.height(14.dp))
         Text(formatFileSize(sizeBytes), style = MaterialTheme.typography.titleMedium)
         Spacer(Modifier.height(6.dp))
@@ -902,7 +902,7 @@ private fun NotTextView(
                 Text(uiContext.getString(R.string.ui_share))
             }
             Button(onClick = onOpenWith) {
-                Icon(Icons.Outlined.OpenInNew, null, Modifier.size(17.dp))
+                Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(17.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(uiContext.getString(R.string.ui_open_with))
             }

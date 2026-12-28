@@ -114,7 +114,7 @@ fun PackageManagerSheet(
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
-                errorMessage = e.message ?: uiContext.getString(R.string.ui_failed_to_install, (name).toString())
+                errorMessage = e.message ?: uiContext.getString(R.string.ui_failed_to_install, (name))
             } finally {
                 installedList = linuxEnv.installedPackages()
                 requestedPackage = null
@@ -261,7 +261,7 @@ fun PackageManagerSheet(
                     } else if (searchResults.isEmpty()) {
                         item {
                             Text(
-                                uiContext.getString(R.string.ui_no_packages_found_matching, (query).toString()),
+                                uiContext.getString(R.string.ui_no_packages_found_matching, (query)),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onSurfaceVariant,
                                 modifier = Modifier.padding(vertical = 16.dp),

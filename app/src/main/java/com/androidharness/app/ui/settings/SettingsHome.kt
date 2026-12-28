@@ -43,6 +43,7 @@ import com.androidharness.app.ui.common.ProviderGlyph
 import androidx.compose.ui.unit.dp
 import com.androidharness.app.ui.common.IconButton
 import androidx.compose.material.icons.rounded.Vibration
+import androidx.compose.material.icons.automirrored.rounded.ShortText
 
 @Composable
 internal fun SettingsHome(
@@ -292,7 +293,7 @@ internal fun settingsIcon(page: SettingsPage): ImageVector = when (page) {
     SettingsPage.PROMPT_IMPROVE -> Icons.Rounded.AutoAwesome
     SettingsPage.CHAT -> Icons.Rounded.ChatBubbleOutline
     SettingsPage.CODE_INTELLIGENCE -> Icons.Rounded.AccountTree
-    SettingsPage.CAVEMAN -> Icons.Rounded.ShortText
+    SettingsPage.CAVEMAN -> Icons.AutoMirrored.Rounded.ShortText
     SettingsPage.VOICE -> Icons.Rounded.Mic
     SettingsPage.LIVE_MODE -> Icons.Rounded.GraphicEq
     SettingsPage.SKILLS -> Icons.Rounded.AutoStories

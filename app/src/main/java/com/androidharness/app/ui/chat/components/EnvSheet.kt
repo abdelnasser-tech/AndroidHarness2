@@ -78,7 +78,7 @@ fun EnvSheet(
                     is EnvState.Preparing -> uiContext.getString(R.string.ui_resolving_packages)
                     is EnvState.Downloading -> uiContext.getString(R.string.ui_downloading_packages)
                     is EnvState.Installing -> uiContext.getString(R.string.ui_installing_packages)
-                    is EnvState.Failed -> uiContext.getString(R.string.ui_failed, (envState.message).toString())
+                    is EnvState.Failed -> uiContext.getString(R.string.ui_failed, (envState.message))
                     EnvState.NotInstalled -> uiContext.getString(R.string.ui_not_installed)
                 },
                 style = MaterialTheme.typography.bodySmall,
@@ -90,7 +90,7 @@ fun EnvSheet(
                     val installed = linuxEnv.installedPackages()
                     if (installed.isNotEmpty()) {
                         Text(
-                            uiContext.getString(R.string.ui_packages, (installed.size).toString(), (installed.joinToString(", ")).toString()),
+                            uiContext.getString(R.string.ui_packages, (installed.size).toString(), (installed.joinToString(", "))),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

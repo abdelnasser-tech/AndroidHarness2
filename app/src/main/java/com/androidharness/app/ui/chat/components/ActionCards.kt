@@ -338,7 +338,7 @@ internal fun EnvironmentInstallCard(
                 color = scheme.onSurfaceVariant,
             )
             Text(
-                uiContext.getString(R.string.ui_wanted_to_run, (request.command.take(80)).toString()),
+                uiContext.getString(R.string.ui_wanted_to_run, (request.command.take(80))),
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant,
                 maxLines = 2,
@@ -351,7 +351,7 @@ internal fun EnvironmentInstallCard(
             )
         } else {
             Text(
-                uiContext.getString(R.string.ui_wanted_to_run, (request.command.take(80)).toString()) +
+                uiContext.getString(R.string.ui_wanted_to_run, (request.command.take(80))) +
                     uiContext.getString(R.string.ui_the_command_failed_with_not_found),
                 style = MaterialTheme.typography.bodySmall,
                 color = scheme.onSurfaceVariant,
@@ -359,7 +359,7 @@ internal fun EnvironmentInstallCard(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                uiContext.getString(R.string.ui_required, (request.hints.joinToString(" · ")).toString()),
+                uiContext.getString(R.string.ui_required, (request.hints.joinToString(" · "))),
                 style = MaterialTheme.typography.labelMedium,
                 color = scheme.primary,
             )
@@ -372,7 +372,7 @@ internal fun EnvironmentInstallCard(
             is EnvState.Failed -> {
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    uiContext.getString(R.string.ui_install_failed, (progressState.message).toString()),
+                    uiContext.getString(R.string.ui_install_failed, (progressState.message)),
                     style = MaterialTheme.typography.labelMedium,
                     color = scheme.error,
                 )

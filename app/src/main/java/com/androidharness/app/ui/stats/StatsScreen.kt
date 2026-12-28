@@ -113,7 +113,7 @@ internal fun StatsScreen(repository: SessionRepository, onBack: () -> Unit) {
                     Text(uiContext.getString(R.string.ui_model_activity), style = MaterialTheme.typography.labelMedium, color = scheme.onPrimaryContainer)
                     Text(formatTokenCount(bundle.input + bundle.output), style = MaterialTheme.typography.displayMedium,
                         fontFamily = HarnessMono, color = scheme.onPrimaryContainer)
-                    Text(uiContext.getString(R.string.ui_total_tokens_1396, (bundle.requests).toString(), (if (bundle.requests == 1L) "request" else "requests").toString(), (bundle.sessionCount).toString(), (if (bundle.sessionCount == 1) "session" else "sessions").toString()),
+                    Text(uiContext.getString(R.string.ui_total_tokens_1396, (bundle.requests).toString(), (if (bundle.requests == 1L) "request" else "requests"), (bundle.sessionCount).toString(), (if (bundle.sessionCount == 1) "session" else "sessions")),
                         style = MaterialTheme.typography.bodySmall, color = scheme.onPrimaryContainer)
                     HorizontalDivider(color = scheme.onPrimaryContainer.copy(alpha = .18f))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -185,7 +185,7 @@ internal fun StatsScreen(repository: SessionRepository, onBack: () -> Unit) {
                     Icon(Icons.Outlined.Code, null, tint = scheme.primary)
                     Column {
                         Text(uiContext.getString(R.string.ui_ai_code_changes), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(uiContext.getString(R.string.ui_tracked_edits, (range.label).toString(), (code.edits).toString()), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                        Text(uiContext.getString(R.string.ui_tracked_edits, (range.label), (code.edits).toString()), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                     }
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -208,7 +208,7 @@ internal fun StatsScreen(repository: SessionRepository, onBack: () -> Unit) {
                     if (code.removed > 0) Box(Modifier.weight(code.removed.toFloat() / total).fillMaxHeight().background(scheme.error, RoundedCornerShape(3.dp)))
                 }
                 val net = code.added - code.removed
-                Text(uiContext.getString(R.string.ui_net_change_lines, (if (net >= 0) "+" else "−").toString(), (lineCount(kotlin.math.abs(net))).toString()), style = MaterialTheme.typography.bodyMedium)
+                Text(uiContext.getString(R.string.ui_net_change_lines, (if (net >= 0) "+" else "−"), (lineCount(kotlin.math.abs(net)))), style = MaterialTheme.typography.bodyMedium)
                 if (code.edits == 0L) Text(uiContext.getString(R.string.ui_no_tracked_code_changes_in_this_period), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                 Text(uiContext.getString(R.string.ui_source_code_and_configuration_totals_stay_after), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
             }
@@ -242,9 +242,9 @@ internal fun StatsScreen(repository: SessionRepository, onBack: () -> Unit) {
                     if (index > 0) HorizontalDivider(color = scheme.outlineVariant.copy(alpha = .45f))
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(model.model, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(uiContext.getString(R.string.ui_requests_extra84, (model.providerName).toString(), (model.requests).toString()), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                        Text(uiContext.getString(R.string.ui_requests_extra84, (model.providerName), (model.requests).toString()), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(uiContext.getString(R.string.settings_agent_context_value, (formatTokenCount(model.totalTokens)).toString()), fontFamily = HarnessMono, style = MaterialTheme.typography.bodySmall)
+                            Text(uiContext.getString(R.string.settings_agent_context_value, (formatTokenCount(model.totalTokens))), fontFamily = HarnessMono, style = MaterialTheme.typography.bodySmall)
                             Text(when {
                                 com.androidharness.app.llm.ModelsDev.isExplicitFreeModel(model.model) && price == 0.0 -> "$0 · free"
                                 price != null -> "≈ " + dashMoney(price)

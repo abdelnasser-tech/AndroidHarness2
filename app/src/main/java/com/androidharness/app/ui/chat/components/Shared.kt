@@ -14,7 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Article
+import androidx.compose.material.icons.automirrored.outlined.Article
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Checklist
@@ -22,7 +22,7 @@ import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Difference
-import androidx.compose.material.icons.outlined.DriveFileMove
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.Folder
@@ -53,14 +53,14 @@ import com.androidharness.app.ui.theme.HarnessMono
  */
 internal fun toolIcon(name: String): ImageVector = when (name) {
     "shell", "shell_background" -> Icons.Outlined.Terminal
-    "read_file", "file_info" -> Icons.Outlined.Article
+    "read_file", "file_info" -> Icons.AutoMirrored.Outlined.Article
     "write_file", "edit_file", "multi_edit" -> Icons.Outlined.Edit
     "apply_patch" -> Icons.Outlined.Difference
     "list_dir" -> Icons.Outlined.Folder
     "search_files", "grep" -> Icons.Outlined.Search
     "create_dir" -> Icons.Outlined.CreateNewFolder
     "delete_file" -> Icons.Outlined.Delete
-    "move_file" -> Icons.Outlined.DriveFileMove
+    "move_file" -> Icons.AutoMirrored.Outlined.DriveFileMove
     "web_fetch", "browser_read", "web_search", "http_request" -> Icons.Outlined.Public
     "search_chats", "recent_chats", "read_chat_snippet" -> Icons.Outlined.History
     "github_api", "github_search", "github_file" -> Icons.Outlined.Code

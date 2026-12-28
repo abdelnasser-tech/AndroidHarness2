@@ -367,6 +367,7 @@ and reports. Priority order:
 
 ## 2026-12-27 v4.1-134/135
 - v4.1-134 head f7906d6c, Release 52177566126 success, APK 52,094,439 bytes SHA-256 b822eb1010869d8915ec0fc93525ead635420bbca5941163ba2022e517a7e280.
+- v4.1-139 versionCode 179: actions/cache v5 Node24, AGP legacy-flag warning suppressed (flags intentional, R8 fullMode OOM history), 115 redundant conversions removed, AutoMirrored icons, KTLC-288 explicit Unit. Stale 0-ahead branches deleted after verify; ah2-r14int (1 ahead) and ah2-pool-pollheartbeat (2 ahead) kept. Cache-safe, no frozen change.
 - v4.1-138 versionCode 178: ln cleanup single invocation, AdbClient dataLength bounds, WirelessAdb cancellation/generation, AdbShell permit/write-after-close, pairing isInitialized, START_NOT_STICKY reply, pty nullptr, Traceback line-start anchor.
 - v4.1-137 versionCode 177: ShellPolicy scratch roots derive from applicationId app2, PairingContext synchronized use-after-destroy guard, ShellTool foreground strict no silent fallback audit, denylist guardrail wording unlimited not sandbox cage.
 - v4.1-136 versionCode 176: recognition service BIND_SPEECH_RECOGNITION_SERVICE guard, cache-state-v1.tsv excluded from all backup/transfer rules, runCatchingStartup rethrows CancellationException, AppContainer order pinned by extraction tests, Edge/editor/image-text/snippets managers lazy for cold start. Cache-safe, no frozen prefix change.

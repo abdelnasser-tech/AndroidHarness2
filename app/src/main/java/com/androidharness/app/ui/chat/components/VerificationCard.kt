@@ -13,7 +13,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Verified
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -76,7 +76,7 @@ internal fun VerificationCard(checks: List<VerificationCheck>) {
                     when (state) {
                         WorkState.Failed -> Icons.Outlined.ErrorOutline
                         WorkState.Done -> Icons.Outlined.Verified
-                        else -> Icons.Outlined.HelpOutline
+                        else -> Icons.AutoMirrored.Outlined.HelpOutline
                     },
                     showOutcome = false,
                 )

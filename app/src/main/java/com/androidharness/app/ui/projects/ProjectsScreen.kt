@@ -259,7 +259,7 @@ fun ProjectScreen(
                         SettingsHeroBadge(project.id.hashCode(), size = 72.dp) { tint -> Icon(workspaceKindIcon(project.kind), null, Modifier.size(32.dp), tint = tint) }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(project.name, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(git?.branch?.let { uiContext.getString(R.string.ui_branch_1649, (it).toString()) } ?: git?.note ?: uiContext.getString(R.string.ui_checking_repository),
+                            Text(git?.branch?.let { uiContext.getString(R.string.ui_branch_1649, (it)) } ?: git?.note ?: uiContext.getString(R.string.ui_checking_repository),
                                 style = MaterialTheme.typography.bodyMedium, color = scheme.onSurfaceVariant)
                             git?.changedFiles?.let { count -> Text(if (count == 0) uiContext.getString(R.string.ui_working_tree_clean) else "$count changed ${if (count == 1) "file" else "files"}",
                                 style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant) }
@@ -289,7 +289,7 @@ fun ProjectScreen(
                                 com.androidharness.app.data.ProjectCheckStatus.FAILED -> uiContext.getString(R.string.ui_failed_64)
                                 com.androidharness.app.data.ProjectCheckStatus.INTERRUPTED -> uiContext.getString(R.string.ui_interrupted)
                             }
-                            uiContext.getString(R.string.ui_last_check, (it.name).toString(), (status).toString(), (formatRelativeTime(it.updatedAt)).toString())
+                            uiContext.getString(R.string.ui_last_check, (it.name), (status), (formatRelativeTime(it.updatedAt)))
                         } ?: uiContext.getString(R.string.ui_no_checks_run_yet), Icons.Outlined.Build, index = 1, count = 3, onClick = onOpenBuildTest)
                         ProjectRow(uiContext.getString(R.string.ui_preview), when {
                             serverPreview != null || backgroundPreview != null -> uiContext.getString(R.string.ui_running_1654, (preview).toString())

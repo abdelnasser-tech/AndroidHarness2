@@ -143,10 +143,10 @@ internal fun LiveCodeCard(draft: LiveCodeDraft, awaitingApproval: Boolean = fals
                                     }
                                 }
                             }
-                            Text(uiContext.getString(R.string.ui_tool_tokens_estimated, (formatTokens(draft.estimatedTokens)).toString()),
+                            Text(uiContext.getString(R.string.ui_tool_tokens_estimated, (formatTokens(draft.estimatedTokens))),
                                 style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                             draft.responseOutputTokens?.let { tokens ->
-                                Text(uiContext.getString(R.string.ui_response_output_tokens, (formatTokens(tokens)).toString()), style = MaterialTheme.typography.labelSmall,
+                                Text(uiContext.getString(R.string.ui_response_output_tokens, (formatTokens(tokens))), style = MaterialTheme.typography.labelSmall,
                                     color = scheme.onSurfaceVariant)
                             }
                             if (!draft.comparisonAvailable) Text(uiContext.getString(R.string.ui_generated_code_original_file_comparison_unavailable),
@@ -204,7 +204,7 @@ private fun AnimatedLineCount(count: Int, sign: Char, color: Color) {
     }
     val style = MaterialTheme.typography.labelMedium.copy(fontFamily = HarnessMono, color = color)
     Row(Modifier.graphicsLayer { scaleX = kick.value; scaleY = kick.value }
-        .semantics(mergeDescendants = true) { contentDescription = uiContext.getString(R.string.ui_lines, (count).toString(), (if (sign == '+') uiContext.getString(R.string.ui_added_suffix) else uiContext.getString(R.string.ui_removed_suffix)).toString()) }) {
+        .semantics(mergeDescendants = true) { contentDescription = uiContext.getString(R.string.ui_lines, (count).toString(), (if (sign == '+') uiContext.getString(R.string.ui_added_suffix) else uiContext.getString(R.string.ui_removed_suffix))) }) {
         Text("$sign", style = style)
         val digits = count.toString()
         digits.forEachIndexed { index, digit ->

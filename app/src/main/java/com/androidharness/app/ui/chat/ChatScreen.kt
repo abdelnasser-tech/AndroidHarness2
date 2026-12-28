@@ -86,7 +86,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.outlined.ForkRight
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.StopCircle
-import androidx.compose.material.icons.outlined.VolumeUp
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.MoreHoriz
@@ -2371,8 +2371,8 @@ private fun ChatScreenContent(
                                             slashInvokedSkillName(UserMessageContent.visibleText(message.text))?.let { skillName ->
                                                 SkillUsedBadge(skillName)
                                             }
-                                            ArtifactAttachment.fromPrompt(message.text)?.let { SkillUsedBadge(uiContext.getString(R.string.ui_concept, (it.title).toString())) }
-                                            ResponseAttachment.fromPrompt(message.text)?.let { SkillUsedBadge(uiContext.getString(R.string.ui_response, (it.title).toString())) }
+                                            ArtifactAttachment.fromPrompt(message.text)?.let { SkillUsedBadge(uiContext.getString(R.string.ui_concept, (it.title))) }
+                                            ResponseAttachment.fromPrompt(message.text)?.let { SkillUsedBadge(uiContext.getString(R.string.ui_response, (it.title))) }
                                             UserBubble(
                                                 visibleText,
                                                 message.images,
@@ -3578,7 +3578,7 @@ internal fun SpeakIconButton(active: Boolean, preparing: Boolean, onClick: () ->
                 modifier = Modifier.size(18.dp),
             )
             else -> Icon(
-                Icons.Outlined.VolumeUp,
+                Icons.AutoMirrored.Outlined.VolumeUp,
                 contentDescription = uiContext.getString(R.string.settings_tts_read_aloud),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp),
@@ -3997,15 +3997,15 @@ private fun CostDialog(
         title = { Text(uiContext.getString(R.string.ui_session_cost)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(uiContext.getString(R.string.ui_input, (formatTokenCount(state.usage.totalInput)).toString()))
-                Text(uiContext.getString(R.string.ui_output, (formatTokenCount(state.usage.totalOutput)).toString()))
+                Text(uiContext.getString(R.string.ui_input, (formatTokenCount(state.usage.totalInput))))
+                Text(uiContext.getString(R.string.ui_output, (formatTokenCount(state.usage.totalOutput))))
                 val hitRateStr = when {
                     state.usage.requests == 0L && state.busy -> uiContext.getString(R.string.ui_calculating)
                     state.usage.avgCacheHitRate != null -> "${"%.1f".format(state.usage.avgCacheHitRate!! * 100)}%"
                     state.usage.totalInput > 0 -> uiContext.getString(R.string.ui_unknown)
                     else -> "0.0%"
                 }
-                Text(uiContext.getString(R.string.ui_overall_cache_hit_rate_640, (hitRateStr).toString()))
+                Text(uiContext.getString(R.string.ui_overall_cache_hit_rate_640, (hitRateStr)))
                 Text(
                     uiContext.getString(R.string.ui_hit_rate_updates_after_each_completed_turn),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -4013,13 +4013,13 @@ private fun CostDialog(
                 )
                 if (state.usage.costCacheWriteTokens > 0) {
                     Text(
-                        uiContext.getString(R.string.ui_cache_writes, (formatTokenCount(state.usage.costCacheWriteTokens)).toString()),
+                        uiContext.getString(R.string.ui_cache_writes, (formatTokenCount(state.usage.costCacheWriteTokens))),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
                 if (cost != null) {
-                    Text(uiContext.getString(R.string.ui_estimated_cost_extra72, ("%.4f".format(cost)).toString()))
+                    Text(uiContext.getString(R.string.ui_estimated_cost_extra72, ("%.4f".format(cost))))
                     if (unpricedModels > 0) Text(
                         uiContext.getString(R.string.ui_cost_includes_models_with_known_list_prices),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -2125,7 +2125,7 @@ internal fun CacheUsageFooter(
                     }
                     if (summary.rate != null) Text("Headline requests: ${summary.countsLabel}",
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                    if (running) Text(uiContext.getString(R.string.ui_last_completed_request, (indicator.label).toString()),
+                    if (running) Text(uiContext.getString(R.string.ui_last_completed_request, (indicator.label)),
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                     val costLabel = uiContext.getString(R.string.ui_input_cost_this_turn)
                     Row(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 10.dp),

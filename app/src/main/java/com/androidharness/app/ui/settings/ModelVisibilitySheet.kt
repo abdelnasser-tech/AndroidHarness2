@@ -107,7 +107,7 @@ fun ModelVisibilitySheet(
                         TextButton(enabled = results.isNotEmpty(), onClick = {
                             val ids = results.map { it.id }.toSet()
                             update(if (checked) selected - ids else selected + ids)
-                        }) { Text(uiContext.getString(R.string.ui_results, (if (checked) uiContext.getString(R.string.ui_clear) else uiContext.getString(R.string.settings_provider_select)).toString(), (results.size).toString())) }
+                        }) { Text(uiContext.getString(R.string.ui_results, (if (checked) uiContext.getString(R.string.ui_clear) else uiContext.getString(R.string.settings_provider_select)), (results.size).toString())) }
                     }
                     if (provider != null) TextButton(enabled = !refreshing, onClick = {
                         scope.launch {

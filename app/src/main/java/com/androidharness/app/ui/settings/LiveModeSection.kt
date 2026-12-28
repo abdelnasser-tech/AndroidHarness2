@@ -13,7 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.toShape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -259,7 +259,7 @@ private fun LiveVoicePanel(
                 title = stringResource(R.string.live_settings_speak),
                 subtitle = stringResource(R.string.live_settings_speak_desc),
                 modifier = Modifier.settingsAnchor(R.string.live_settings_speak),
-                leading = { SettingsIconBadge(Icons.Rounded.VolumeUp, SettingsTone.SECONDARY) },
+                leading = { SettingsIconBadge(Icons.AutoMirrored.Rounded.VolumeUp, SettingsTone.SECONDARY) },
                 trailing = { Switch(checked = live.speakReplies, onCheckedChange = { on -> update { it.copy(speakReplies = on) } }) },
             )
         }

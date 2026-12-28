@@ -25,6 +25,8 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
+import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -225,7 +227,7 @@ fun SkillsScreen(
                                             Icons.Rounded.ToggleOff, stringResource(R.string.sk_turn_off),
                                             chosen.isNotEmpty(), Modifier.weight(1f)) { bulkEnable(false) }
                                         SkillSelectionAction.MOVE -> ToolbarAction(
-                                            Icons.Rounded.DriveFileMove, stringResource(R.string.sk_move),
+                                            Icons.AutoMirrored.Rounded.DriveFileMove, stringResource(R.string.sk_move),
                                             chosen.isNotEmpty(), Modifier.weight(1f)) {
                                             if (actionable.isNotEmpty()) moveTargets = actionable
                                             else scope.launch { snackbar.showSnackbar(context.getString(R.string.sk_move_readonly)) }
@@ -349,7 +351,7 @@ fun SkillsScreen(
                                 Icon(when {
                                     group.isEmpty() -> Icons.Rounded.FolderOff
                                     displayGroup.isFolderGroup -> Icons.Rounded.Folder
-                                    else -> Icons.Rounded.Label
+                                    else -> Icons.AutoMirrored.Rounded.Label
                                 }, null,
                                     Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
                                 Text(if (group.isEmpty()) stringResource(R.string.sk_ungrouped) else group,
@@ -577,7 +579,7 @@ private fun MoveToGroupDialog(
     val target = if (newGroup.isNotBlank()) newGroup.trim() else chosen
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Rounded.DriveFileMove, null) },
+        icon = { Icon(Icons.AutoMirrored.Rounded.DriveFileMove, null) },
         title = { Text(pluralStringResource(R.plurals.sk_move_title, count, count)) },
         text = {
             Column(
@@ -797,7 +799,7 @@ private fun SkillDetailSheet(
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         StatPill(sourceIcon(meta.source), sourceLabel(meta.source))
                         StatPill(Icons.Rounded.Folder, if (meta.group.isEmpty()) stringResource(R.string.sk_ungrouped) else meta.group)
-                        if (meta.category.isNotBlank()) StatPill(Icons.Rounded.Label, meta.category.replaceFirstChar(Char::titlecase))
+                        if (meta.category.isNotBlank()) StatPill(Icons.AutoMirrored.Rounded.Label, meta.category.replaceFirstChar(Char::titlecase))
                     }
                 }
             }
@@ -832,7 +834,7 @@ private fun SkillDetailSheet(
                     Icon(Icons.Rounded.ContentCopy, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.sk_copy))
                 }
                 OutlinedButton(onClick = onMove, enabled = meta.source != SkillSource.BUNDLED, modifier = Modifier.heightIn(min = 52.dp)) {
-                    Icon(Icons.Rounded.DriveFileMove, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.sk_move))
+                    Icon(Icons.AutoMirrored.Rounded.DriveFileMove, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(stringResource(R.string.sk_move))
                 }
                 if (meta.source != SkillSource.BUNDLED) com.androidharness.app.ui.common.FilledTonalIconButton(onClick = onDelete, modifier = Modifier.size(52.dp),
                     colors = IconButtonDefaults.filledTonalIconButtonColors(containerColor = scheme.errorContainer, contentColor = scheme.onErrorContainer)) {

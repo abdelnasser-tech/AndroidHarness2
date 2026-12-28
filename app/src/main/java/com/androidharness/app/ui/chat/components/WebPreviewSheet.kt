@@ -1149,7 +1149,7 @@ private fun WebPageView(
                             ) {
                                 if (request?.isForMainFrame == true) {
                                     isLoading = false
-                                    errorMessage = error?.description?.toString() ?: uiContext.getString(R.string.ui_failed_to_connect_to, (target).toString())
+                                    errorMessage = error?.description?.toString() ?: uiContext.getString(R.string.ui_failed_to_connect_to, (target))
                                     browserController?.notePageError(errorMessage)
                                 }
                             }

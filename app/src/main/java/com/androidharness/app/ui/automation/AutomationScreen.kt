@@ -474,7 +474,7 @@ private fun AutomationTaskCard(
     if (confirmDelete) AlertDialog(
         onDismissRequest = { confirmDelete = false },
         title = { Text(uiContext.getString(R.string.ui_delete_automation)) },
-        text = { Text(uiContext.getString(R.string.ui_will_be_removed_and_any_active_or, (task.title).toString())) },
+        text = { Text(uiContext.getString(R.string.ui_will_be_removed_and_any_active_or, (task.title))) },
         confirmButton = {
             TextButton(onClick = { confirmDelete = false; onDelete() },
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
@@ -550,7 +550,7 @@ private fun AutomationTaskCard(
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
-                    if (task.githubPush != null) uiContext.getString(R.string.ui_github, (task.githubPush.branch).toString()) else task.model ?: uiContext.getString(R.string.ui_app_default_ai),
+                    if (task.githubPush != null) uiContext.getString(R.string.ui_github, (task.githubPush.branch)) else task.model ?: uiContext.getString(R.string.ui_app_default_ai),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -576,7 +576,7 @@ private fun AutomationTaskCard(
                 if (task.enabled && task.nextRunAt != null) {
                     InfoPill(
                         icon = Icons.Outlined.CheckCircle,
-                        text = uiContext.getString(R.string.ui_next_1477, (formatAutomationTime(requireNotNull(task.nextRunAt))).toString()),
+                        text = uiContext.getString(R.string.ui_next_1477, (formatAutomationTime(requireNotNull(task.nextRunAt)))),
                     )
                 }
             }

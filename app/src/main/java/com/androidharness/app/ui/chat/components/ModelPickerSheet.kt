@@ -206,7 +206,7 @@ fun ModelPickerSheet(
                     error?.let { "${pickerProviders.firstOrNull { it.id == id }?.name ?: "Provider"}: $it" }
                 } } }.awaitAll().filterNotNull()
             }
-            refreshError = failures.firstOrNull()?.let { if (failures.size > 1) uiContext.getString(R.string.ui_providers_could_not_refresh, (failures.size).toString(), (it).toString()) else it }
+            refreshError = failures.firstOrNull()?.let { if (failures.size > 1) uiContext.getString(R.string.ui_providers_could_not_refresh, (failures.size).toString(), (it)) else it }
         } finally { isRefreshing = false }
     }
     LaunchedEffect(listedId, pickerProviders.map { it.id }, managing) {
@@ -328,7 +328,7 @@ fun ModelPickerSheet(
                                 else Icon(Icons.Outlined.Refresh, uiContext.getString(R.string.settings_chatgpt_refresh_models), Modifier.size(18.dp))
                             }
                         }
-                        refreshError?.let { Text(uiContext.getString(R.string.ui_couldn_t_refresh_saved_models_remain_available, (it).toString()), Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                        refreshError?.let { Text(uiContext.getString(R.string.ui_couldn_t_refresh_saved_models_remain_available, (it)), Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                             style = MaterialTheme.typography.bodySmall, color = scheme.error) }
                     }
                     if (rows.isEmpty()) item {
@@ -407,8 +407,8 @@ fun ModelPickerSheet(
     }
     enableChoice?.let { choice ->
         val provider = pickerProviders.firstOrNull { it.id == choice.providerId }
-        AlertDialog(onDismissRequest = { enableChoice = null }, title = { Text(uiContext.getString(R.string.ui_enable, (provider?.name ?: "provider").toString())) },
-            text = { Text(uiContext.getString(R.string.ui_enable_this_provider_and_use, (choice.modelId).toString(), (if (sameModelAcrossChats == true) " in all chats" else " for this selection").toString())) },
+        AlertDialog(onDismissRequest = { enableChoice = null }, title = { Text(uiContext.getString(R.string.ui_enable, (provider?.name ?: "provider"))) },
+            text = { Text(uiContext.getString(R.string.ui_enable_this_provider_and_use, (choice.modelId), (if (sameModelAcrossChats == true) " in all chats" else " for this selection"))) },
             confirmButton = { TextButton(enabled = provider != null && modelScopeEnabled, onClick = { onEnableProvider(choice.providerId); commit(choice.providerId, choice.modelId) }) { Text(uiContext.getString(R.string.ui_enable_and_use)) } },
             dismissButton = { TextButton(onClick = { enableChoice = null }) { Text(uiContext.getString(R.string.settings_action_cancel)) } })
     }
@@ -466,7 +466,7 @@ private fun ModelRow(
         modifier = Modifier.fillMaxWidth()) {
         Row(Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f).heightIn(min = 72.dp).selectable(selected, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-                .semantics { contentDescription = uiContext.getString(R.string.ui_choose_from, (entry.displayName ?: entry.id).toString(), (provider.name).toString()) }.padding(vertical = 10.dp),
+                .semantics { contentDescription = uiContext.getString(R.string.ui_choose_from, (entry.displayName ?: entry.id), (provider.name)) }.padding(vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 ModelProviderMark(provider.name, 28.dp)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -482,7 +482,7 @@ private fun ModelRow(
                 }
             }
             ExpressiveIconButton(onClick = onFavourite) { Icon(if (favourite) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                if (favourite) uiContext.getString(R.string.ui_remove_from_favourites, (entry.displayName ?: entry.id).toString()) else uiContext.getString(R.string.ui_favourite, (entry.displayName ?: entry.id).toString()),
+                if (favourite) uiContext.getString(R.string.ui_remove_from_favourites, (entry.displayName ?: entry.id)) else uiContext.getString(R.string.ui_favourite, (entry.displayName ?: entry.id)),
                 Modifier.size(18.dp), tint = if (favourite) scheme.primary else scheme.onSurfaceVariant) }
             if (onDelete != null) IconButton(onClick = onDelete) { Icon(Icons.Outlined.Close, uiContext.getString(R.string.ui_remove_custom_model), Modifier.size(17.dp)) }
         }
@@ -568,7 +568,7 @@ private fun AddCustomModelDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    uiContext.getString(R.string.ui_add_any_model_id_supported_by, (providerName).toString()),
+                    uiContext.getString(R.string.ui_add_any_model_id_supported_by, (providerName)),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

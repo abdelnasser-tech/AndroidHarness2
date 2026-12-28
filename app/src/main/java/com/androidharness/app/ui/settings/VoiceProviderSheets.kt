@@ -53,7 +53,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -534,7 +534,7 @@ internal fun VoiceProviderSheet(
                         selected = speaking,
                         onClick = { if (!speaking) scope.launch { container.settings.setTtsEngine(provider.id) } },
                     ) {
-                        UseRow(Icons.Rounded.VolumeUp, stringResource(R.string.settings_voice_use_speaking), speaking, provider.name)
+                        UseRow(Icons.AutoMirrored.Rounded.VolumeUp, stringResource(R.string.settings_voice_use_speaking), speaking, provider.name)
                     }
                 }
             }
@@ -706,7 +706,7 @@ internal fun VoiceProviderEditorSheet(
                         SettingsItemRow(
                             title = stringResource(R.string.settings_voice_can_speak),
                             subtitle = stringResource(R.string.settings_voice_can_speak_desc),
-                            leading = { SettingsIconBadge(Icons.Rounded.VolumeUp, SettingsTone.SECONDARY, 40.dp) },
+                            leading = { SettingsIconBadge(Icons.AutoMirrored.Rounded.VolumeUp, SettingsTone.SECONDARY, 40.dp) },
                             trailing = { Switch(checked = draft.supportsTts, onCheckedChange = { draft = draft.copy(supportsTts = it) }) },
                         )
                     }
@@ -827,7 +827,7 @@ internal fun VoiceListenButton(
             label = "listenState",
         ) { current ->
             when (current) {
-                TtsPhase.IDLE -> Icon(Icons.Rounded.VolumeUp, stringResource(R.string.settings_voice_preview_play, label), Modifier.size(22.dp))
+                TtsPhase.IDLE -> Icon(Icons.AutoMirrored.Rounded.VolumeUp, stringResource(R.string.settings_voice_preview_play, label), Modifier.size(22.dp))
                 TtsPhase.PREPARING -> LoadingIndicator(Modifier.size(24.dp), color = LocalContentColor.current)
                 TtsPhase.SPEAKING -> Icon(Icons.Rounded.Stop, stringResource(R.string.settings_voice_preview_stop), Modifier.size(22.dp))
             }

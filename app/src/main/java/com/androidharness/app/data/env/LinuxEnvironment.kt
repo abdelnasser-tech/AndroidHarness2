@@ -1977,7 +1977,7 @@ class LinuxEnvironmentManager(
                                         out.write(peeked, nl, n - nl)
                                         tar.copyTo(out)
                                     }
-                                    runCatching { Os.chmod(target.absolutePath, e.mode.toInt() and 0xFFF) }
+                                    runCatching { Os.chmod(target.absolutePath, e.mode and 0xFFF) }
                                     skipWrite = true
                                 }
                                 n > 0 -> {
@@ -1985,7 +1985,7 @@ class LinuxEnvironmentManager(
                                         out.write(peeked, 0, n)
                                         tar.copyTo(out)
                                     }
-                                    runCatching { Os.chmod(target.absolutePath, e.mode.toInt() and 0xFFF) }
+                                    runCatching { Os.chmod(target.absolutePath, e.mode and 0xFFF) }
                                     // git's ELFs reference the dead Termux shell
                                     // path; neutralize it while the bytes are hot.
                                     if (TermuxShellPath.appliesTo(rel)) TermuxShellPath.patch(target)
@@ -1995,7 +1995,7 @@ class LinuxEnvironmentManager(
                             }
                             if (skipWrite) continue
                             FileOutputStream(target).use { out -> tar.copyTo(out) }
-                            runCatching { Os.chmod(target.absolutePath, e.mode.toInt() and 0xFFF) }
+                            runCatching { Os.chmod(target.absolutePath, e.mode and 0xFFF) }
                         }
                     }
                 }

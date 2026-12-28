@@ -110,7 +110,7 @@ import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Fullscreen
 import androidx.compose.material.icons.outlined.FullscreenExit
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AltRoute
+import androidx.compose.material.icons.automirrored.rounded.AltRoute
 import androidx.compose.material.icons.rounded.HourglassTop
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
@@ -1928,7 +1928,7 @@ private fun QueueSendButton(
                 modifier = Modifier.padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 4.dp),
             )
             SteerMenuItem(
-                icon = Icons.Rounded.AltRoute,
+                icon = Icons.AutoMirrored.Rounded.AltRoute,
                 title = uiContext.getString(R.string.steering_send_steer),
                 detail = uiContext.getString(R.string.steering_send_steer_desc),
                 container = scheme.primaryContainer,

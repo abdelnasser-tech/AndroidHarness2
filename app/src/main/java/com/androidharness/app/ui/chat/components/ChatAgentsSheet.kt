@@ -27,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.Saver
@@ -391,7 +392,7 @@ internal fun ChatAgentEditor(container: AppContainer, initial: ChatAgentProfile,
                                 }
                             }
                         }
-                        AgentEditorGroup(stringResource(R.string.chat_agents_knowledge), Icons.Outlined.MenuBook) {
+                        AgentEditorGroup(stringResource(R.string.chat_agents_knowledge), Icons.AutoMirrored.Outlined.MenuBook) {
                             Text(stringResource(R.string.chat_agents_knowledge_desc), style = MaterialTheme.typography.bodyMedium)
                             Text(stringResource(R.string.chat_agents_knowledge_limit), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             profile.knowledge.forEach { file ->

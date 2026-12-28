@@ -7,6 +7,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -100,7 +101,7 @@ internal fun RootBrowserDialog(access: DeviceAccessManager, projectId: String?, 
                                         else stringResource(R.string.settings_root_size_bytes, entry.size.toString()),
                                     )
                                 },
-                                leadingContent = { Icon(if (entry.directory) Icons.Rounded.Folder else Icons.Rounded.InsertDriveFile, null) },
+                                leadingContent = { Icon(if (entry.directory) Icons.Rounded.Folder else Icons.AutoMirrored.Rounded.InsertDriveFile, null) },
                                 modifier = Modifier.fillMaxWidth().clickable(enabled = !busy) {
                                     if (entry.directory) { directory = null; path = entry.path }
                                     else scope.launch {

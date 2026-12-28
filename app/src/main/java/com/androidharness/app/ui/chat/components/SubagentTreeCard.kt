@@ -20,7 +20,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -172,7 +172,7 @@ private fun SubagentTreeNode(run: SubagentRun, index: Int, last: Boolean, onOpen
                         MarkdownText(if (output.length > 4000) output.take(4000) + "…" else output)
                     }
                     TextButton(onClick = onOpen) {
-                        Icon(Icons.Outlined.OpenInNew, null, Modifier.size(16.dp))
+                        Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(R.string.subagents_open_chat))
                     }

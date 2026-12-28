@@ -3143,7 +3143,7 @@ class CacheKeepaliveManager(
      * backoff retry is scheduled (fresh ping, gates and caps
      * re-checked); only an exhausted retry budget stops.
      */
-    fun noteWorkerFailure(sessionId: String?, generation: String, failure: String) =
+    fun noteWorkerFailure(sessionId: String?, generation: String, failure: String): Unit =
         synchronized(recordsLock) {
         val records = loadRecords()
         val record = (if (sessionId != null) records[sessionId]
@@ -4327,7 +4327,7 @@ class CacheKeepaliveManager(
         if (retry) promoteQueued() else stop(reason, sessionId, generation)
     }
 
-    private fun stop(reason: String, sessionId: String, generation: String? = null) =
+    private fun stop(reason: String, sessionId: String, generation: String? = null): Unit =
         synchronized(recordsLock) {
         val records = loadRecords()
         val existing = records[sessionId]

@@ -208,7 +208,7 @@ private fun ChangeRow(
     confirmation?.let { selection ->
         AlertDialog(onDismissRequest = { confirmation = null },
             title = { Text(if (selection.second == null) uiContext.getString(R.string.ui_undo_this_file) else uiContext.getString(R.string.ui_undo_this_section)) },
-            text = { Text(uiContext.getString(R.string.ui_restore_to_the_shown_original_content_other, (change.relPath).toString())) },
+            text = { Text(uiContext.getString(R.string.ui_restore_to_the_shown_original_content_other, (change.relPath))) },
             confirmButton = { TextButton(onClick = {
                 confirmation = null; applying = true; error = null
                 scope.launch {

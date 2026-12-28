@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1-139 (versionCode 179)
+- CI: actions/cache v4 to v5 (Node 24 runtime) in all workflows, ending the Node 20 deprecation warning.
+- AGP legacy flags (builtInKotlin, newDsl, R8 fullMode off) stay intentional until a dedicated migration; only the unsupported-option deprecation nag is suppressed, behavior unchanged.
+- Kotlin warning cleanup, mechanical only: 115 redundant conversion calls removed at compiler-flagged sites, deprecated icons moved to AutoMirrored variants, CacheKeepalive expression-body returns get explicit Unit (KTLC-288). No behavior, settings, prompt, schema, or routing change.
+
 ## 4.1-138 (versionCode 178)
 - ShellTool symlink cleanup only for a single ln invocation with exact target; compound commands never trigger delete.
 - AdbClient validates dataLength bounds before allocation; AdbShell permit released on write failure and write-after-close throws.

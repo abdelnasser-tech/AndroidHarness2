@@ -89,7 +89,7 @@ internal class DeviceTelemetry(private val context: Context) {
         val free = read("/proc/meminfo")?.lineSequence()?.firstOrNull { it.startsWith("MemFree:") }
             ?.substringAfter(':')?.trim()?.substringBefore(' ')?.toLongOrNull()?.times(1024)
         return TelemetrySnapshot(info.totalMem, info.availMem, free, storage.totalBytes, storage.availableBytes,
-            Debug.getPss().toLong() * 1024, appLoad, system, cores, thermal,
+            Debug.getPss() * 1024, appLoad, system, cores, thermal,
             if (level >= 0 && scale > 0) level * 100 / scale else null,
             temp?.takeUnless { it == Int.MIN_VALUE }?.div(10f), now)
     }

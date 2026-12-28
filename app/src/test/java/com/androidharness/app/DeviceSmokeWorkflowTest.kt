@@ -148,7 +148,7 @@ class DeviceSmokeWorkflowTest {
                 "actions/setup-java@v6",
                 "gradle/actions/setup-gradle@v6",
                 // NDK cache, same action/key as the main build.
-                "actions/cache@v4",
+                "actions/cache@v5",
                 "actions/upload-artifact@v7",
             ),
             actions,

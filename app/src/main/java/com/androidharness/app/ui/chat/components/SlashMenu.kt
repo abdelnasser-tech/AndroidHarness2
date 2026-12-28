@@ -49,10 +49,10 @@ import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Flag
 import androidx.compose.material.icons.outlined.HealthAndSafety
-import androidx.compose.material.icons.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.RateReview
-import androidx.compose.material.icons.outlined.ShortText
+import androidx.compose.material.icons.automirrored.outlined.ShortText
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -146,7 +146,7 @@ private fun slashEntries(state: ChatUiState): List<SlashEntry> {
             }
             state.snippets.forEach { snippet ->
                 add(SlashEntry("/${snippet.name}", snippet.name, snippet.body.lineSequence().firstOrNull().orEmpty()
-                    .ifBlank { s(R.string.slash_snippet_hint) }, SlashCommands.Kind.SNIPPET, Icons.Outlined.ShortText,
+                    .ifBlank { s(R.string.slash_snippet_hint) }, SlashCommands.Kind.SNIPPET, Icons.AutoMirrored.Outlined.ShortText,
                     if ("\$ARG" in snippet.body) s(R.string.slash_usage_snippet) else null))
             }
         }
@@ -335,7 +335,7 @@ private fun MenuNote(text: String) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceBright)
         .padding(horizontal = 14.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Icon(Icons.Outlined.HelpOutline, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(Icons.AutoMirrored.Outlined.HelpOutline, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.automirrored.outlined.ManageSearch
 import androidx.compose.material3.*
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -128,7 +129,7 @@ internal fun WorkspaceToolsSheet(
     fun changeMode(next: WorkspaceToolMode) { if (!busy && !applying) { mode = next; preview = null; receipt = null; error = null } }
     val allCommands = listOf(
         WorkspaceCommand("Quick Open", "Find a file by name · Ctrl+P", Icons.Outlined.FindInPage) { changeMode(WorkspaceToolMode.FILES) },
-        WorkspaceCommand("Search and replace in project", "Find text across files · Ctrl+Shift+F", Icons.Outlined.ManageSearch) { changeMode(WorkspaceToolMode.SEARCH) },
+        WorkspaceCommand("Search and replace in project", "Find text across files · Ctrl+Shift+F", Icons.AutoMirrored.Outlined.ManageSearch) { changeMode(WorkspaceToolMode.SEARCH) },
     ) + commands
     val matchingCommands = allCommands.filter { query.isBlank() || (it.title + " " + it.detail).contains(query.trim(), true) }
     fun activateHighlighted() {
@@ -285,7 +286,7 @@ internal fun WorkspaceToolsSheet(
                     }
                     when {
                         completed != null -> {
-                            item { Text(uiContext.getString(R.string.ui_updated, (completed.saved.size).toString(), (if(completed.saved.size == 1) "file" else "files").toString()), style = MaterialTheme.typography.titleMedium) }
+                            item { Text(uiContext.getString(R.string.ui_updated, (completed.saved.size).toString(), (if(completed.saved.size == 1) "file" else "files")), style = MaterialTheme.typography.titleMedium) }
                             items(completed.saved, key = { "saved:$it" }) { path -> ListItem(headlineContent = { Text(path, maxLines = 2, overflow = TextOverflow.Ellipsis) }, leadingContent = { Icon(Icons.Outlined.CheckCircle, null) }) }
                             items(completed.failed.toList(), key = { "failed:${it.first}" }) { (path, failure) -> ListItem(headlineContent = { Text(path) }, supportingContent = { Text(failure, color = MaterialTheme.colorScheme.error) }) }
                             item { TextButton(onClick = { receipt = null; query = ""; result = null }) { Text(uiContext.getString(R.string.ui_new_search)) } }
@@ -304,7 +305,7 @@ internal fun WorkspaceToolsSheet(
                                                 Text(row.blocked ?: "${row.change.source.count} ${if(row.change.source.count == 1) "match" else "matches"}", style = MaterialTheme.typography.labelSmall,
                                                     color = if(row.blocked != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                                             }
-                                            IconButton(onClick = { expanded = if(path in expanded) expanded - path else expanded + path }, modifier = Modifier.semanticsDescription(uiContext.getString(R.string.ui_preview_903, (path).toString()))) { Icon(if(path in expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null) }
+                                            IconButton(onClick = { expanded = if(path in expanded) expanded - path else expanded + path }, modifier = Modifier.semanticsDescription(uiContext.getString(R.string.ui_preview_903, (path)))) { Icon(if(path in expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore, null) }
                                         }
                                         if(path in expanded) {
                                             HorizontalDivider()
@@ -341,7 +342,7 @@ internal fun WorkspaceToolsSheet(
                                 ExpressiveListRow(i, files.size, path.substringAfterLast('/'), dense = true, selected = i == highlighted,
                                     subtitle = path.substringBeforeLast('/', uiContext.getString(R.string.ui_workspace_root_732)),
                                     onClick = { open(path, line) },
-                                    modifier = Modifier.semanticsDescription(uiContext.getString(R.string.ui_open_file_907, (path).toString()))
+                                    modifier = Modifier.semanticsDescription(uiContext.getString(R.string.ui_open_file_907, (path)))
                                         .animateItem(fadeInSpec = expressiveEffectsSpec(), placementSpec = expressiveSpatialSpec(), fadeOutSpec = expressiveEffectsSpec()),
                                     leading = { ExpressiveIconBadge(Icons.Outlined.Description, size = 36.dp, selected = i == highlighted,
                                         container = MaterialTheme.colorScheme.surfaceContainerHighest, tint = MaterialTheme.colorScheme.onSurfaceVariant) })
@@ -380,7 +381,7 @@ internal fun WorkspaceToolsSheet(
                 if(reviewed != null) {
                     FlowRow(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = { preview = null; error = null }, enabled = !applying) { Text(uiContext.getString(R.string.ui_back_to_search)) }
-                        Button(onClick = ::apply, enabled = selected.isNotEmpty() && !applying) { Text(if(applying) uiContext.getString(R.string.ui_replacing) else uiContext.getString(R.string.ui_replace_in, (selected.size).toString(), (if(selected.size == 1) "file" else "files").toString())) }
+                        Button(onClick = ::apply, enabled = selected.isNotEmpty() && !applying) { Text(if(applying) uiContext.getString(R.string.ui_replacing) else uiContext.getString(R.string.ui_replace_in, (selected.size).toString(), (if(selected.size == 1) "file" else "files"))) }
                     }
                 }
             }

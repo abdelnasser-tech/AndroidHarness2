@@ -31,7 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.Send
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -240,7 +240,7 @@ private fun LiveControls(ui: LiveUi, listener: LiveListener, session: LiveModeSe
         LiveOrb(ui, listener, onTap = session::interrupt)
         if (ui.access == LiveModeAccess.START_TASKS) {
             FilledTonalIconButton(onClick = session::sendPlan, enabled = ui.exchanges.isNotEmpty(), modifier = Modifier.size(56.dp)) {
-                Icon(Icons.Outlined.Send, stringResource(R.string.live_send_plan))
+                Icon(Icons.AutoMirrored.Outlined.Send, stringResource(R.string.live_send_plan))
             }
         } else Spacer(Modifier.size(56.dp))
     }

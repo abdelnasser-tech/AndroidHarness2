@@ -250,7 +250,7 @@ fun GitHubPublishDialog(container: AppContainer, projectId: String, projectName:
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(snapshot.remoteUrl.removePrefix("https://github.com/").removeSuffix(".git"),
                         style = MaterialTheme.typography.titleSmall)
-                    Text(uiContext.getString(R.string.ui_branch, (snapshot.branch).toString()), style = MaterialTheme.typography.bodySmall,
+                    Text(uiContext.getString(R.string.ui_branch, (snapshot.branch)), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(uiContext.getString(R.string.ui_changed_files_app_history_excluded, (snapshot.changes.size).toString()),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -292,7 +292,7 @@ fun GitHubPushPresetDialog(container: AppContainer, projectId: String, projectNa
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     var snapshot by remember { mutableStateOf(initial ?: task?.githubPush) }
-    var title by remember { mutableStateOf(task?.title ?: uiContext.getString(R.string.ui_push_to_github, (projectName).toString())) }
+    var title by remember { mutableStateOf(task?.title ?: uiContext.getString(R.string.ui_push_to_github, (projectName))) }
     var commitMessage by remember { mutableStateOf(initial?.commitMessage ?: task?.githubPush?.commitMessage ?: "Update from AndroidHarness") }
     var schedule by remember { mutableStateOf(task?.schedule ?: AutomationSchedule.MANUAL) }
     var hour by remember { mutableStateOf((task?.hour ?: 8).toString()) }

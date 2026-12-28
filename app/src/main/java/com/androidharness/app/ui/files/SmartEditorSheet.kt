@@ -112,7 +112,7 @@ internal fun SmartEditorSheet(action: SmartEditorAction, path: String, editor: C
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 12.dp)) }
             if (applied) {
                 val count = rename?.changes?.size ?: 0
-                Text(uiContext.getString(R.string.ui_renamed_in_review_the_open_drafts_and, (count).toString(), (if(count == 1) "file" else "files").toString()), modifier = Modifier.padding(vertical = 16.dp))
+                Text(uiContext.getString(R.string.ui_renamed_in_review_the_open_drafts_and, (count).toString(), (if(count == 1) "file" else "files")), modifier = Modifier.padding(vertical = 16.dp))
                 Button(onClick = onDismiss, Modifier.fillMaxWidth()) { Text(uiContext.getString(R.string.ui_back_to_editor)) }
             } else if (!loading) {
                 val result = answer
@@ -152,7 +152,7 @@ internal fun SmartEditorSheet(action: SmartEditorAction, path: String, editor: C
                     }
                 } else if (action == SmartEditorAction.RENAME && rename != null) {
                     val plan = rename!!
-                    Text(uiContext.getString(R.string.ui_in, (plan.edits.size).toString(), (if(plan.edits.size == 1) "reference" else "references").toString(), (plan.changes.size).toString(), (if(plan.changes.size == 1) "file" else "files").toString()), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(vertical = 12.dp))
+                    Text(uiContext.getString(R.string.ui_in, (plan.edits.size).toString(), (if(plan.edits.size == 1) "reference" else "references"), (plan.changes.size).toString(), (if(plan.changes.size == 1) "file" else "files")), style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(vertical = 12.dp))
                     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         itemsIndexed(plan.changes.entries.toList(), key = { _, entry -> entry.key }) { _, entry ->
                             Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -170,7 +170,7 @@ internal fun SmartEditorSheet(action: SmartEditorAction, path: String, editor: C
                         try { check(current()) { uiContext.getString(R.string.ui_the_document_changed_try_again) }; controller.applyRename(plan); applied = true }
                         catch(e: Exception) { if(e is CancellationException) throw e; error = e.message ?: uiContext.getString(R.string.ui_could_not_apply_rename) }
                         finally { loading = false }
-                    } }, enabled = !loading && plan.changes.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) { Text(uiContext.getString(R.string.ui_rename_in, (plan.changes.size).toString(), (if(plan.changes.size == 1) "file" else "files").toString())) }
+                    } }, enabled = !loading && plan.changes.isNotEmpty(), modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) { Text(uiContext.getString(R.string.ui_rename_in, (plan.changes.size).toString(), (if(plan.changes.size == 1) "file" else "files"))) }
                 }
             }
             Spacer(Modifier.height(16.dp))

@@ -48,7 +48,7 @@ import com.androidharness.app.ui.common.TextButton
 internal fun ResponseContextChip(title: String, onRemove: () -> Unit) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
     InputChip(selected = false, onClick = onRemove,
-        label = { Text(uiContext.getString(R.string.ui_response, (title).toString()), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+        label = { Text(uiContext.getString(R.string.ui_response, (title)), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
         trailingIcon = { Icon(Icons.Filled.Close, uiContext.getString(R.string.ui_remove_response_context), Modifier.size(14.dp)) },
         modifier = Modifier.padding(horizontal = 10.dp).widthIn(max = 340.dp))
 }

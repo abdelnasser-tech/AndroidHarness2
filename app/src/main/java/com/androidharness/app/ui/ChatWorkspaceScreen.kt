@@ -247,7 +247,7 @@ private fun WorkspaceAccessMode(permission: PermissionMode, onSelect: (Permissio
             leadingIcon = { Icon(Icons.Outlined.Shield, null, Modifier.size(16.dp)) },
             trailingIcon = { Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(16.dp)) },
             modifier = Modifier.padding(start = 6.dp).pointerHoverIcon(PointerIcon.Hand)
-                .semantics { contentDescription = uiContext.getString(R.string.ui_access_mode, (uiContext.localizedOptionLabel(permission.label)).toString()) })
+                .semantics { contentDescription = uiContext.getString(R.string.ui_access_mode, (uiContext.localizedOptionLabel(permission.label))) })
         DropdownMenu(expanded, { expanded = false }) {
             PermissionMode.entries.forEach { option ->
                 DropdownMenuItem(text = { Text(localizedOption(option.label)) }, onClick = {

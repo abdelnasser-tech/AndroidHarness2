@@ -628,7 +628,7 @@ private fun UpdateActions(
                         modifier = Modifier.size(18.dp),
                     )
                     Spacer(Modifier.width(6.dp))
-                    Text(uiContext.getString(R.string.ui_update_to, (release?.tag ?: "latest").toString()))
+                    Text(uiContext.getString(R.string.ui_update_to, (release?.tag ?: "latest")))
                 }
             }
 

@@ -38,7 +38,7 @@ import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -228,7 +228,7 @@ internal fun VoiceSpeakingCard(
         SettingsGroup(Modifier.animateContentSize(motion.defaultSpatialSpec())) {
             item {
                 VoiceEngineHeader(
-                    icon = Icons.Rounded.VolumeUp,
+                    icon = Icons.AutoMirrored.Rounded.VolumeUp,
                     shape = MaterialShapes.Sunny.toShape(),
                     turned = !engine.onPhone,
                     title = stringResource(R.string.settings_voice_speak_title),
@@ -302,7 +302,7 @@ internal fun VoiceSpeakingCard(
                     title = stringResource(R.string.settings_tts_always_speak),
                     subtitle = stringResource(R.string.settings_tts_always_speak_desc),
                     modifier = Modifier.settingsAnchor(R.string.settings_tts_always_speak),
-                    leading = { SettingsIconBadge(Icons.Rounded.VolumeUp, SettingsTone.SECONDARY, 40.dp) },
+                    leading = { SettingsIconBadge(Icons.AutoMirrored.Rounded.VolumeUp, SettingsTone.SECONDARY, 40.dp) },
                     trailing = {
                         Switch(
                             checked = settings.ttsAlwaysSpeak,
@@ -346,7 +346,7 @@ private fun VoiceTestRow(container: AppContainer) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     when (current) {
                         TtsPhase.IDLE -> {
-                            Icon(Icons.Rounded.VolumeUp, null, Modifier.size(20.dp))
+                            Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, Modifier.size(20.dp))
                             Text(stringResource(R.string.settings_tts_test))
                         }
                         TtsPhase.PREPARING -> {
