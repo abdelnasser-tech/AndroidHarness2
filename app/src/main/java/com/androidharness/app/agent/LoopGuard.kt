@@ -207,6 +207,7 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         var researchFetch: Boolean = false,
         var awaitingVerify: Boolean = false,
         var thirdParty: Boolean = false,
+        var lastEditSignature: String? = null,
     )
     private val thrashByTarget = LinkedHashMap<String, ThrashState>()
     /** Keys whose research steer already fired and research completed
@@ -611,6 +612,11 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
                 while (thrashByTarget.size > MAX_SEEN) {
                     val it = thrashByTarget.iterator(); it.next(); it.remove()
                 }
+                // An identical repeat edit is exact-repeat territory,
+                // not a new hypothesis.
+                val signature = call.name + ":" + call.argumentsJson
+                if (signature == state.lastEditSignature) continue
+                state.lastEditSignature = signature
                 state.edits += 1
                 state.awaitingVerify = true
                 if (isThirdPartyTarget(key, call.argumentsJson)) state.thirdParty = true
