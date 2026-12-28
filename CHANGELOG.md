@@ -1,6 +1,6 @@
 # Changelog
 
-## 4.1-155
+## 4.1-155 (versionCode 195)
 - Fix: v154 keepalive diagnostic fields now pass the identity allowlist, so ping tokens, prefix hash, firstDiff offset, mismatch bucket, tools hash, and timestamps actually reach problem cache. No new settings, frozen surface untouched.
 
 ## 4.1-154 (versionCode 194)
