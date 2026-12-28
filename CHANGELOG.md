@@ -1,5 +1,8 @@
 # Changelog
 
+## 4.1-155
+- Fix: v154 keepalive diagnostic fields now pass the identity allowlist, so ping tokens, prefix hash, firstDiff offset, mismatch bucket, tools hash, and timestamps actually reach problem cache. No new settings, frozen surface untouched.
+
 ## 4.1-154 (versionCode 194)
 - Keepalive diagnostics now record last ping input/cached tokens, deduped count, ping app version, prefix chars/hash, and exact-prefix flag in problem-cache detail. Ping replays exact captured messages; update/restart rearm already fires immediately within caps.
 - Large prefixes at or above 250k tokens cap auto keepalive spacing at 15m instead of ladder 45m; user sparse spacing and cost caps unchanged.
