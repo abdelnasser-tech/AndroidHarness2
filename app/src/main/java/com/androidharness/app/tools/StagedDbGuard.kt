@@ -269,6 +269,101 @@ internal object ShellErrorClassifier {
             "foreground shell fallback (same access tier) if still needed]"
     }
 
+    /**
+     * FileNotFoundError typo suggestion for shell tracebacks, even
+     * when a trailing command masked the exit code to 0. A missing
+     * path component within edit distance 1-2 of an existing sibling
+     * (ZNodes -> ZNotes) or of a shell variable defined in the same
+     * command ($VAULT=/storage/emulated/0/ZNotes) names the likely
+     * intended exact path. Suggestion only: never auto-substitute,
+     * auto-read, or auto-retry a different path. Silent when no
+     * close candidate exists or ambiguity exceeds the cap.
+     * [listSiblings] is injectable for tests; default reads the FS.
+     */
+    fun fileNotFoundTypoNote(
+        command: String,
+        stdout: String,
+        stderr: String,
+        listSiblings: (String) -> List<String> = { parent ->
+            runCatching {
+                java.io.File(parent).listFiles()?.map { it.name } ?: emptyList()
+            }.getOrDefault(emptyList())
+        },
+    ): String? {
+        val text = stdout + "\n" + stderr
+        val missing = Regex(
+            """(?:FileNotFoundError|No such file or directory)[:\s]*(?:\[Errno 2\]\s*No such file or directory:\s*)?['"]([^'"]+)['"]""",
+        ).find(text)?.groupValues?.get(1)?.trim()?.takeIf { it.contains('/') }
+            ?: return null
+        val segments = missing.split('/').filter { it.isNotEmpty() }
+        if (segments.isEmpty()) return null
+        val absolute = missing.startsWith("/")
+        val candidates = linkedSetOf<String>()
+        var variableHint: String? = null
+
+        // Same-command shell variables: VAULT=/storage/emulated/0/ZNotes
+        val variables = Regex("""(?:^|[\s;&|])(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=("[^"]+"|'[^']+'|[^\s;&|]+)""")
+            .findAll(command).map {
+                it.groupValues[1] to it.groupValues[2].trim('"', '\'')
+            }.filter { it.second.contains('/') }.toList()
+        for ((name, value) in variables) {
+            val varSegments = value.split('/').filter { it.isNotEmpty() }
+            val varLeaf = varSegments.lastOrNull() ?: continue
+            for ((index, segment) in segments.withIndex()) {
+                if (segment == varLeaf) continue
+                val distance = MissingPath.editDistance(
+                    segment.lowercase(), varLeaf.lowercase(), 2)
+                if (distance in 1..2) {
+                    val remainder = segments.drop(index + 1)
+                    candidates += (listOf(value.trimEnd('/')) + remainder)
+                        .joinToString("/")
+                    variableHint = name
+                }
+            }
+        }
+
+        // Existing siblings of the first missing component.
+        var prefix = if (absolute) "" else "."
+        for ((index, segment) in segments.withIndex()) {
+            val parent = if (prefix.isEmpty()) "/" else prefix
+            val siblings = listSiblings(parent)
+            if (segment in siblings) {
+                prefix = if (prefix.isEmpty() || prefix == ".") {
+                    if (absolute) "/$segment" else segment
+                } else "$prefix/$segment"
+                continue
+            }
+            val remainder = segments.drop(index + 1)
+            for (sibling in siblings) {
+                if (sibling == segment) continue
+                val distance = MissingPath.editDistance(
+                    segment.lowercase(), sibling.lowercase(), 2)
+                if (distance in 1..2) {
+                    val base = if (parent == "/") "/$sibling"
+                        else if (parent == ".") sibling else "$parent/$sibling"
+                    candidates += (listOf(base) + remainder).joinToString("/")
+                }
+            }
+            break
+        }
+
+        if (candidates.isEmpty() || candidates.size > MAX_TYPO_CANDIDATES) return null
+        val listed = candidates.joinToString(", ")
+        val lead = if (candidates.size == 1)
+            "Likely intended exact path: $listed."
+        else
+            "Ambiguous close paths (${candidates.size}), choose one exact path: $listed."
+        val reuse = variableHint?.let {
+            " Reuse the variable already defined in this command " +
+                "(\$$it, via os.environ[\"$it\"] in Python) instead of retyping the path."
+        } ?: ""
+        return "[path typo steer] $missing does not exist. $lead$reuse " +
+            "Suggestion only: nothing was auto-substituted, auto-read, or auto-retried. " +
+            "Chain with set -e or && so a trailing command cannot mask the traceback exit code."
+    }
+
+    private const val MAX_TYPO_CANDIDATES = 10
+
     fun classify(command: String, exitCode: Int, stdout: String, stderr: String): Classified? {
         val text = (stdout + "\n" + stderr)
         val lower = text.lowercase()

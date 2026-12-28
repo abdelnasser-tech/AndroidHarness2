@@ -203,6 +203,12 @@ class ShellTool(
                 (res.exitCode != 0 || maskedChild != null)) {
                 sb.append(classified.note()).append('\n')
             }
+            // FileNotFoundError typo suggestion fires even on exit 0:
+            // a trailing command (date, echo) can mask the traceback.
+            if (!res.timedOut) {
+                ShellErrorClassifier.fileNotFoundTypoNote(rawCommand, out, err)
+                    ?.let { sb.append(it).append('\n') }
+            }
             if (out.isEmpty() && err.isEmpty()) sb.append("(no output)")
             val shellOk = maskedChild == null && shellResultOk(
                 timedOut = res.timedOut, exitCode = res.exitCode,

@@ -186,7 +186,54 @@ class StagedDbGuardTest {
         val c = ShellErrorClassifier.classify("python3 parse.py", 1, "",
             "AttributeError: 'NoneType' object has no attribute 'endswith'")
         assertTrue(c != null && c.kind == ShellErrorClassifier.Kind.TERMINAL)
-        assertTrue(c!!.cause.contains("nullable JSON"))
+        assertTrue(c!!.cause.contains("NoneType"))
+        assertFalse(c.cause.contains("nullable JSON field used"))
         assertTrue(c.nextProbe.contains("filter None"))
+    }
+
+    @Test
+    fun `filenotfound typo suggests sibling and variable even masked`() {
+        // ZNodes typo, trailing date masks exit code to 0: note still
+        // names ZNotes and the $VAULT variable defined in the command.
+        val note = ShellErrorClassifier.fileNotFoundTypoNote(
+            "VAULT=/storage/emulated/0/ZNotes; python3 - <<'PY'\n" +
+                "open('/storage/emulated/0/ZNodes/note.md')\nPY\ndate",
+            "Mon Dec 28 2026",
+            "FileNotFoundError: [Errno 2] No such file or directory: " +
+                "'/storage/emulated/0/ZNodes/note.md'",
+            listSiblings = { parent ->
+                if (parent == "/storage/emulated/0") listOf("ZNotes", "Download")
+                else listOf("storage")
+            },
+        )
+        assertTrue(note != null && note.contains("/storage/emulated/0/ZNotes/note.md"))
+        assertTrue(note!!.contains("\$VAULT"))
+        assertTrue(note.contains("os.environ"))
+        assertTrue(note.contains("set -e"))
+        assertTrue(note.contains("nothing was auto-substituted"))
+    }
+
+    @Test
+    fun `filenotfound distant path silent ambiguous listed`() {
+        val distant = ShellErrorClassifier.fileNotFoundTypoNote(
+            "python3 x.py", "",
+            "FileNotFoundError: [Errno 2] No such file or directory: " +
+                "'/storage/emulated/0/Qwertyuiop/note.md'",
+            listSiblings = { listOf("ZNotes", "Download") },
+        )
+        assertNull(distant)
+        val ambiguous = ShellErrorClassifier.fileNotFoundTypoNote(
+            "python3 x.py", "",
+            "FileNotFoundError: [Errno 2] No such file or directory: " +
+                "'/data/ZNodes/note.md'",
+            listSiblings = { parent ->
+                if (parent == "/data") listOf("ZNotes", "ZNodez", "Other")
+                else listOf("data")
+            },
+        )
+        assertTrue(ambiguous != null && ambiguous.contains("Ambiguous"))
+        assertTrue(ambiguous!!.contains("/data/ZNotes/note.md"))
+        assertTrue(ambiguous.contains("/data/ZNodez/note.md"))
+        assertFalse(ambiguous.contains("Likely intended"))
     }
 }
