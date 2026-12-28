@@ -617,7 +617,7 @@ data class CacheDiagnostics(
             val fields = raw.split(';').mapNotNull { part ->
                 val name = part.substringBefore('=', "").trim()
                 val value = part.substringAfter('=', "").trim()
-                val valueOk = !(name in STOP_REASON_FIELDS &&
+                val valueOk = (!name.endsWith("HashFull") || Regex("[0-9a-f]{64}").matches(value)) && !(name in STOP_REASON_FIELDS &&
                         SECRETISH_STOP_VALUE.containsMatchIn(value)) &&
                     (IDENTITY_VALUE.matches(value) ||
                     (name in STOP_REASON_FIELDS &&

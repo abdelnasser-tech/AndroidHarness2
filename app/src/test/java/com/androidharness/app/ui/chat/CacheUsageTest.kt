@@ -967,7 +967,7 @@ class CacheUsageTest {
         assertTrue(text.contains(
             "Pending tool schemas: 2 frozen out of this chat; new chats use current schemas " +
                 "(file_read, shell_run)"))
-        assertTrue(text.contains("Headline rate covers main requests only"))
+        assertTrue(text.contains("Headline rate and cost cover main requests only"))
         assertTrue(text.contains("Diagnostics only"))
         assertTrue(text.contains("Recorded: class main"))
         assertTrue(text.contains("protocol OPENAI_RESPONSES"))
