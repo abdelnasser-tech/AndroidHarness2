@@ -81,6 +81,7 @@ internal object ShellScriptSyntaxGuard {
             selfMatchWarning(segment, tokens, command)?.let { insertions += it }
             if (tokens.isNotEmpty()) prevTokens = tokens
         }
+        cmdlineArgv0Warning(command, segments, heredocs)?.let { insertions += it }
         if (insertions.isEmpty()) return command
         val sb = StringBuilder(command)
         for ((offset, text) in insertions.sortedByDescending { it.first }) {
@@ -305,6 +306,42 @@ internal object ShellScriptSyntaxGuard {
         val note = "[note: self-matching scanner: pgrep -f / /proc cmdline grep can match " +
             "this shell's own command line; use the bracket trick ([p]attern) or exclude the scanner PID.]"
         val at = tokens.firstOrNull()?.start ?: segment.start
+        return at to "echo '${note.replace("'", "'\\''")}' >&2; "
+    }
+
+    /**
+     * Advisory: hand-rolled /proc cmdline scanners that keep only
+     * split(null)[0] search argv0 alone. For scripts argv0 is the
+     * interpreter (/system/bin/sh, python3) and the script path is argv1,
+     * so the scan silently finds nothing. Search the full cmdline with
+     * nulls replaced by spaces and exclude the scanner PID.
+     */
+    private fun cmdlineArgv0Warning(
+        command: String,
+        segments: List<Segment>,
+        heredocs: List<HeredocInfo>,
+    ): Pair<Int, String>? {
+        if ("/proc/" !in command || "cmdline" !in command) return null
+        val argv0Only = Regex(
+            """split\s*\(\s*b?["'](?:\\x00|\\0|\\u0000)["']\s*\)\s*\[\s*0\s*]"""
+        ).find(command) ?: return null
+        val searches = Regex(
+            """\b(re\.(search|match|findall)|search|match|find|contains)\b|\bin\s+\w+"""
+        ).containsMatchIn(command)
+        if (!searches) return null
+        val heredoc = heredocs.firstOrNull {
+            it.bodyStart >= 0 && argv0Only.range.first in it.bodyStart until it.bodyEnd
+        }
+        val anchor = heredoc?.operatorStart ?: argv0Only.range.first
+        val segment = segments.firstOrNull { anchor in it.start until it.end }
+            ?: segments.firstOrNull() ?: return null
+        if (segment.prevOp in setOf("|", "|&", "||")) return null
+        val note = "[note: /proc cmdline scanner keeps only argv0 via split(null)[0]: " +
+            "for scripts argv0 is the interpreter and the script path is argv1, so this " +
+            "can silently find nothing; search the full cmdline instead " +
+            "(replace null bytes with spaces) and exclude your own PID.]"
+        val at = segment.start + command.substring(segment.start, segment.end)
+            .indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
         return at to "echo '${note.replace("'", "'\\''")}' >&2; "
     }
 

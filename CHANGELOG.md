@@ -1,5 +1,8 @@
 # Changelog
 
+## 4.1-143 (versionCode 183)
+- Shell guard warns on hand-rolled /proc cmdline scanners that keep only split(null)[0]: argv0 is the interpreter for scripts and the script path is argv1, so the scan can silently find nothing. Warning recommends searching the full cmdline with null bytes replaced by spaces and excluding the scanner PID. Clean full-cmdline scans stay silent.
+
 ## 4.1-142 (versionCode 182)
 - local_chat jbytes guards: null byte array and negative length throw instead of crashing in GetArrayLength; isModelCached returns false on invalid path bytes. Greedy sampler null check before sampling retained from 4.1-141.
 

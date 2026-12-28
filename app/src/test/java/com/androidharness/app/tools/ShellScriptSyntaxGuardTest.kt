@@ -362,6 +362,41 @@ class ShellScriptSyntaxGuardTest {
     }
 
     @Test
+    fun `proc cmdline argv0 scanner warns, full cmdline silent`() {
+        val bytesForm = prepare(
+            "python3 - <<'PY'\n" +
+                "import os,re\n" +
+                "for pid in os.listdir('/proc'):\n" +
+                "    cmd=open(f'/proc/{pid}/cmdline','rb').read()" +
+                ".split(b'\\x00')[0].decode(errors='ignore')\n" +
+                "    if re.search(r'ig-screen-time-daemon',cmd): print(pid,cmd)\n" +
+                "PY"
+        )
+        assertTrue(bytesForm.contains("argv0 is the interpreter"))
+        assertTrue(bytesForm.contains("script path is argv1"))
+        assertTrue(bytesForm.contains("replace null bytes with spaces"))
+        assertTrue(bytesForm.contains("exclude your own PID"))
+
+        val textForm = prepare(
+            "python3 -c \"cmd=open('/proc/1/cmdline').read().split('\\0')[0]; " +
+                "print('daemon.sh' in cmd)\""
+        )
+        assertTrue(textForm.contains("argv0 is the interpreter"))
+
+        val clean = prepare(
+            "python3 - <<'PY'\n" +
+                "import os,re\n" +
+                "for pid in os.listdir('/proc'):\n" +
+                "    if int(pid)==os.getpid(): continue\n" +
+                "    cmd=open(f'/proc/{pid}/cmdline','rb').read()" +
+                ".replace(b'\\x00',b' ').decode(errors='ignore')\n" +
+                "    if re.search(r'ig-screen-time-daemon',cmd): print(pid,cmd)\n" +
+                "PY"
+        )
+        assertFalse(clean.contains("argv0 is the interpreter"))
+    }
+
+    @Test
     fun `stderr footer warns on exit zero hard errors only`() {
         assertTrue(stderrErrorFooter(0, "Traceback (most recent call last)")!!.contains("stderr warning"))
         assertTrue(stderrErrorFooter(0, "sh: x: No such file or directory")!!.contains("No such file"))
