@@ -67,7 +67,7 @@ internal fun deviceOwnerShellVerdict(
     val sigpipeTruncated = shellSigpipeTruncated(command, exitCode, stdout, timedOut)
     val noMatch = shellExitNoMatchInformational(command, exitCode, stderr, timedOut)
     val chainNote = if (!timedOut && !sigpipeTruncated && !noMatch)
-        shellChainFailureNote(command, exitCode, stderr) else null
+        shellChainFailureNote(command, exitCode, stderr, stdout) else null
     val masked = exitCode == 0 && chainNote != null
     val notes = buildList {
         if (sigpipeTruncated) add(shellSigpipeNote(command))

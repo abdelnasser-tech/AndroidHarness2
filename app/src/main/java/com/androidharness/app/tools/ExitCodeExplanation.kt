@@ -489,6 +489,52 @@ internal fun shellExitNoMatchInformational(
     return segments.dropLast(1).all { shellStageReadOnlyOrHarmless(it) }
 }
 
+/**
+ * Expected-probe exit 1: diff/cmp/grep reporting difference or no
+ * match is a successful probe, not a deterministic failure. Diff
+ * is informational only with empty stderr (after advisory
+ * stripping) plus a hunk header (^\d+[acd]\d+ or ^@@) in stdout;
+ * cmp needs a differ line; grep needs empty/no-match output.
+ * Exit >1 (diff missing file exit 2, grep error) still flags.
+ * Final stage, or explicitly captured with $? in a later stage.
+ */
+internal fun expectedProbeExit1(
+    command: String,
+    exitCode: Int,
+    stdout: String,
+    stderr: String,
+): Boolean {
+    if (stripHarnessAdvisoryLines(stderr).isNotBlank()) return false
+    val stages = shellStages(command)
+    if (stages.isEmpty()) return false
+    fun probeOutput(cmd: String, gitSub: String?): Boolean = when {
+        cmd == "diff" || (cmd == "git" && gitSub == "diff") ->
+            stdout.lineSequence().any {
+                Regex("""^\d+[acd]\d+""").containsMatchIn(it) ||
+                    it.startsWith("@@")
+            }
+        cmd == "cmp" -> stdout.contains("differ", ignoreCase = true)
+        cmd in grepFamily || (cmd == "git" && gitSub == "grep") ->
+            stdout.isBlank() || stdout.contains("no match", ignoreCase = true)
+        else -> false
+    }
+    if (exitCode == 1) {
+        val stage = finalShellStage(command) ?: return false
+        if (stage.negated || stage.stderrRedirected) return false
+        return probeOutput(stage.command, stage.gitSubcommand)
+    }
+    if (exitCode == 0) {
+        // Explicitly captured: probe stage, later stage reads $?.
+        val probeIndex = stages.indexOfFirst {
+            val st = finalShellStage(it.text)
+            st != null && probeOutput(st.command, st.gitSubcommand)
+        }
+        if (probeIndex < 0) return false
+        return stages.drop(probeIndex + 1).any { "$?" in it.text }
+    }
+    return false
+}
+
 private val strongChainFailure = Regex(
     """Traceback \(most recent call last\)|\b[A-Z][A-Za-z0-9_]*(?:Error|Exception)\b|""" +
         """No such file or directory|command not found|cannot open|Permission denied|bad interpreter|NullPointerException|￼|""" +
@@ -571,6 +617,7 @@ internal fun shellChainFailureNote(
     command: String,
     exitCode: Int,
     stderr: String,
+    stdout: String = "",
 ): String? {
     val stderr = stripHarnessAdvisoryLines(stderr)
     val (rawParts, separators) =
@@ -597,6 +644,9 @@ internal fun shellChainFailureNote(
         }
     }
     if (stages.size < 2) return null
+    // Expected probe (diff/cmp/grep exit 1, or captured $?) with
+    // clean stderr is success, never a chain failure.
+    if (expectedProbeExit1(command, exitCode, stdout, stderr)) return null
     // Independent read-only recount/probe stages are not dependent:
     // an expected absent-package probe must not turn a successful
     // baseline into a chain-masking warning. Audit sweeps join
@@ -645,6 +695,9 @@ internal fun shellChainFailureNote(
     val stageText = if (likely != null) {
         val preview = stages[likely].replace(Regex("""\s+"""), " ").take(60)
         " Likely failed stage: ${likely + 1} of ${stages.size} (`$preview`)."
+    } else if (stderr.isBlank()) {
+        " One of the ${stages.size} stages failed; stderr is empty " +
+            "after advisory stripping, check stdout and the exit stage."
     } else {
         " One of the ${stages.size} stages failed; stderr above says which."
     }

@@ -167,7 +167,7 @@ class ShellTool(
             // tool-description (cache-prefix) change.
             var maskedChainFailure = false
             if (!res.timedOut && !sigpipeTruncated && !noMatch) {
-                shellChainFailureNote(rawCommand, res.exitCode, res.rawStderr)
+                shellChainFailureNote(rawCommand, res.exitCode, res.rawStderr, res.rawOutput)
                     ?.let { note ->
                         maskedChainFailure = res.exitCode == 0 && !note.contains("masked and unknown")
                         sb.append(note).append('\n')

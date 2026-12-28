@@ -363,4 +363,43 @@ class ExitCodeExplanationTest {
             "grep: missing.txt: No such file or directory")
         assertTrue(note != null && note.contains("masked"))
     }
+
+    @Test fun expectedProbeExit1CleanExit2Flags() {
+        val diffOut = "1c1\n< old\n---\n> new"
+        // Diff differing, exit 1, empty stderr, hunk header: clean.
+        assertTrue(expectedProbeExit1("diff a.txt b.txt", 1, diffOut, ""))
+        assertTrue(expectedProbeExit1("diff -u a.txt b.txt", 1,
+            "@@ -1 +1 @@\n-old\n+new", ""))
+        assertNull(ShellErrorClassifier.classify(
+            "diff a.txt b.txt", 1, diffOut, ""))
+        assertNull(shellChainFailureNote(
+            "ls; diff a.txt b.txt", 1, "", diffOut))
+        // Diff without hunk header or with stderr: not informational.
+        assertFalse(expectedProbeExit1("diff a.txt b.txt", 1, "files differ", ""))
+        assertFalse(expectedProbeExit1("diff a.txt b.txt", 1, diffOut,
+            "diff: a.txt: No such file or directory"))
+        // Diff missing file exit 2 still flags.
+        assertFalse(expectedProbeExit1("diff missing.txt b.txt", 2, "",
+            "diff: missing.txt: No such file or directory"))
+        assertTrue(ShellErrorClassifier.classify(
+            "diff missing.txt b.txt", 2, "",
+            "diff: missing.txt: No such file or directory") != null)
+        // Grep no match captured explicitly: clean, no chain note.
+        assertTrue(expectedProbeExit1(
+            "grep -n clip file.txt; echo rc=$?", 0, "rc=1", ""))
+        assertNull(shellChainFailureNote(
+            "grep -n clip file.txt; echo rc=$?", 0, "", "rc=1"))
+        // Cmp differ exit 1 clean.
+        assertTrue(expectedProbeExit1("cmp a.bin b.bin", 1,
+            "a.bin b.bin differ: byte 3, line 1", ""))
+    }
+
+    @Test fun chainNoteEmptyStderrWording() {
+        val note = shellChainFailureNote(
+            "python3 gen.py; head out.txt; cat other.txt", 1, "")
+        assertTrue(note != null)
+        assertFalse(note!!.contains("stderr above says which"))
+        assertTrue(note.contains("stderr is empty"))
+        assertTrue(note.contains("check stdout"))
+    }
 }

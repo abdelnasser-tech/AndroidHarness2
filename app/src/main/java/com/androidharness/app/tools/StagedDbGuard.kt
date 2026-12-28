@@ -445,6 +445,7 @@ internal object ShellErrorClassifier {
             "no uid for" in lower ->
                 Classified(Kind.TERMINAL, "package absent for this user (expected probe result)",
                     "verify exact package name read-only with pm list packages; do not retry absent name")
+            expectedProbeExit1(command, exitCode, stdout, stderr) -> null
             exitCode != 0 ->
                 Classified(Kind.UNKNOWN, "exit code $exitCode with no classified signature",
                     "one bounded read-only check of the exact failing stage before retrying")
