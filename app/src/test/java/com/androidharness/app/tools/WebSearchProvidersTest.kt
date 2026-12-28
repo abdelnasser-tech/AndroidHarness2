@@ -58,6 +58,43 @@ class WebSearchProvidersTest {
         assertTrue(result.output, result.output.contains("https://linkup.example"))
     }
 
+    @Test fun `diagnostics name attempted and skipped providers with counts`() = runBlocking {
+        val result = tool(client { request ->
+            if (request.url.host == "google.serper.dev") 401 to """{"message":"Unauthorized"}"""
+            else 200 to linkupOk
+        }, both.copy(keyless = true)).execute(args(), ctx)
+        assertTrue(result.output, result.output.contains("[search diagnostics: attempted Serper failed 0, Linkup ok 1;"))
+        assertTrue(result.output, result.output.contains("skipped Public engines not tried after success]"))
+    }
+
+    @Test fun `search controls hydrate persisted settings`() {
+        try {
+            SearchControls.applySettings(
+                engineCount = 3, count = 10, maxAttempts = 3,
+                aiMode = false, autoMode = true, settleMs = 10_000,
+                searchMore = true, maxIntelligence = false,
+                cleanGoogleUa = true, jsEnabled = true, domStorage = true,
+                thirdPartyCookies = true, uaMode = 0, allowPopups = true,
+                timeoutMs = 10_000L, readMaxChars = 20_000,
+            )
+            assertTrue(SearchControls.serpApiAutoMode)
+            assertTrue(SearchControls.searchMoreNudge)
+            assertEquals(10_000, SearchControls.browserAiModeSettleMs)
+            assertEquals(10_000L, SearchControls.browserTimeoutMs)
+            assertEquals(20_000, SearchControls.browserReadMaxChars)
+            assertTrue(SearchControls.useSerpApiAiMode("why does this compare better"))
+        } finally {
+            SearchControls.applySettings(
+                engineCount = 3, count = 10, maxAttempts = 3,
+                aiMode = false, autoMode = false, settleMs = 7_200,
+                searchMore = false, maxIntelligence = false,
+                cleanGoogleUa = true, jsEnabled = true, domStorage = true,
+                thirdPartyCookies = true, uaMode = 0, allowPopups = true,
+                timeoutMs = 20_000L, readMaxChars = 20_000,
+            )
+        }
+    }
+
     @Test fun `a named provider is tried first`() = runBlocking {
         val hosts = ArrayList<String>()
         val result = tool(client { request ->

@@ -41,6 +41,33 @@ object SearchControls {
     /** Ephemeral-tail deep-debug / max-intelligence nudge (opt-in, default false so tail byte tests stay green). */
     @Volatile var maxIntelligenceNudge: Boolean = false
     
+    /** Hydrate every runtime control from persisted settings after restart or import. */
+    fun applySettings(
+        engineCount: Int, count: Int, maxAttempts: Int,
+        aiMode: Boolean, autoMode: Boolean, settleMs: Int,
+        searchMore: Boolean, maxIntelligence: Boolean,
+        cleanGoogleUa: Boolean, jsEnabled: Boolean, domStorage: Boolean,
+        thirdPartyCookies: Boolean, uaMode: Int, allowPopups: Boolean,
+        timeoutMs: Long, readMaxChars: Int,
+    ) {
+        trioEngineCount = engineCount.coerceIn(1, 3)
+        trioCount = count.coerceIn(3, 20)
+        trioMaxAttempts = maxAttempts.coerceIn(1, 3)
+        serpApiAiMode = aiMode
+        serpApiAutoMode = autoMode
+        browserAiModeSettleMs = settleMs.coerceIn(0, 20_000)
+        searchMoreNudge = searchMore
+        maxIntelligenceNudge = maxIntelligence
+        browserCleanGoogleUa = cleanGoogleUa
+        browserJsEnabled = jsEnabled
+        browserDomStorage = domStorage
+        browserThirdPartyCookies = thirdPartyCookies
+        browserUaMode = uaMode.coerceIn(0, 2)
+        browserAllowPopups = allowPopups
+        browserTimeoutMs = timeoutMs.coerceIn(5_000L, 60_000L)
+        browserReadMaxChars = readMaxChars.coerceIn(1_000, 60_000)
+    }
+
     fun apply(
         engineCount: Int = trioEngineCount,
         count: Int = trioCount,

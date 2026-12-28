@@ -61,6 +61,7 @@ class SearchSetupResolver(
         keys.migrateLegacySearchKey(current.webSearchProvider)
         webSearchProvider.set(current.webSearchProvider)
         disabledSearchProviders.set(current.disabledSearchProviders)
+        hydrateSearchControls(current)
         return buildSetup(current.disabledSearchProviders, rotate = true)
     }
 
@@ -76,5 +77,27 @@ class SearchSetupResolver(
         }
         webSearchProvider.set(value.webSearchProvider)
         disabledSearchProviders.set(value.disabledSearchProviders)
+        hydrateSearchControls(value)
+    }
+
+    private fun hydrateSearchControls(value: com.androidharness.app.data.AppSettings) {
+        com.androidharness.app.tools.SearchControls.applySettings(
+            engineCount = value.searchTrioEngineCount,
+            count = value.searchTrioCount,
+            maxAttempts = value.searchTrioMaxAttempts,
+            aiMode = value.serpApiAiMode,
+            autoMode = value.serpApiAutoMode,
+            settleMs = value.browserAiModeSettleMs,
+            searchMore = value.searchMoreNudge,
+            maxIntelligence = value.maxIntelligenceNudge,
+            cleanGoogleUa = value.browserCleanGoogleUa,
+            jsEnabled = value.browserJsEnabled,
+            domStorage = value.browserDomStorage,
+            thirdPartyCookies = value.browserThirdPartyCookies,
+            uaMode = value.browserUaMode,
+            allowPopups = value.browserAllowPopups,
+            timeoutMs = value.browserTimeoutMs,
+            readMaxChars = value.browserReadMaxChars,
+        )
     }
 }

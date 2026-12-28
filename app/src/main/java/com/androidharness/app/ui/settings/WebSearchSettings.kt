@@ -584,12 +584,12 @@ private fun SearchControlsCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
          Text(
-    "auto prioritizes engines by query type and falls back on errors or off-topic results.",
+    "Auto is a fallback chain, not fanout: providers are tried in ranked order until one answers. Search more only nudges the agent to search proactively.",
     style = MaterialTheme.typography.bodySmall,
     color = MaterialTheme.colorScheme.onSurfaceVariant,
 )
 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-    Text("Results per engine", style = MaterialTheme.typography.bodySmall)
+    Text("Trio results cap per engine", style = MaterialTheme.typography.bodySmall)
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -805,6 +805,7 @@ private fun InternalBrowserCard(
                 OutlinedButton(onClick = {
                     android.webkit.CookieManager.getInstance().removeAllCookies(null)
                     android.webkit.WebStorage.getInstance().deleteAllData()
+                    android.webkit.CookieManager.getInstance().flush()
                     cleared = "Cookies & site data cleared"
                 }) {
                     Text("Clear cookies & site data")

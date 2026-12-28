@@ -328,20 +328,33 @@ class WebSearchTool(
         ).joinToString("|")
         WebResultCache.getSearch(cacheKey)?.let { cached ->
             val suffix = (cached.via?.let { "\n[via $it]" } ?: "") + "\n[cached search; no new API request]"
-            return render(cached.results, count, "", suffix, shown)
+            val diag = "[search diagnostics: cache hit via ${cached.via ?: "unknown"}, " +
+                "${minOf(cached.results.size, count)} shown; no provider attempted]\n"
+            return render(cached.results, count, diag, suffix, shown)
         }
         val failures = ArrayList<String>()
         val empty = ArrayList<String>()
+        val attempted = ArrayList<String>()
+        fun providerName(entry: Pair<SearchApiConfig, SearchBackend>) =
+            SearchProviders.name(entry.first.provider) ?: entry.second.label
+        fun diagnostics(skipped: List<String>): String {
+            val skippedText = if (skipped.isEmpty()) "none" else skipped.joinToString(", ")
+            return "[search diagnostics: attempted ${attempted.joinToString(", ").ifEmpty { "none" }}; " +
+                "skipped $skippedText]\n"
+        }
         for ((index, entry) in rankedChain.withIndex()) {
             val (_, backend) = entry
+            val name = providerName(entry)
             try {
                 val outcome = backend.fetch(searchClient, query, count, options)
                 if (outcome.results.isEmpty()) {
                     empty += backend.label
+                    attempted += "$name empty 0"
                     continue
                 }
                 if (provider == "auto" && index < rankedChain.lastIndex && SearchRetryRule.allIrrelevant(query, outcome.results)) 
-                { failures += "${backend.label} returned off-topic results"; continue }
+                { failures += "${backend.label} returned off-topic results"
+                    attempted += "$name off-topic ${outcome.results.size}"; continue }
                 WebResultCache.putSearch(cacheKey, outcome)
                 val suffix = buildString {
                     if (requested != "auto") {
@@ -351,20 +364,30 @@ class WebSearchTool(
                     }
                     append("\n[via ").append(outcome.via ?: backend.label).append(']')
                 }
-                return render(outcome.results, count, fallThroughNote(failures, empty, backend.label), suffix, shown)
+                attempted += "$name ok ${minOf(outcome.results.size, count)}"
+                val skipped = rankedChain.drop(index + 1).map { "${providerName(it)} not tried after success" } +
+                    unusable.map { "${SearchProviders.name(it.provider) ?: it.provider} no enabled key" } +
+                    if (useKeyless) listOf("Public engines not tried after success") else emptyList()
+                return render(outcome.results, count,
+                    diagnostics(skipped) + fallThroughNote(failures, empty, backend.label), suffix, shown)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 failures += "${backend.label} failed: ${SecretRedactor.redact(e.message.orEmpty())}"
+                attempted += "$name failed 0"
             }
         }
         if (!useKeyless) {
             if (failures.isEmpty()) {
                 val names = empty.joinToString(" and ")
-                return render(emptyList(), count, "$names returned no results. Try a different query.\n", "\n[via ${empty.lastOrNull().orEmpty()}]")
+                return render(emptyList(), count,
+                    diagnostics(unusable.map { "${SearchProviders.name(it.provider) ?: it.provider} no enabled key" }) +
+                        "$names returned no results. Try a different query.\n",
+                    "\n[via ${empty.lastOrNull().orEmpty()}]")
             }
             val list = (failures + empty.map { "$it returned no results" }).joinToString("; ")
-            return ToolResult(false, "$list. " +
+            return ToolResult(false, diagnostics(
+                unusable.map { "${SearchProviders.name(it.provider) ?: it.provider} no enabled key" }) + "$list. " +
                 (if (chain.size == 1) "The selected API was not replaced with anonymous scraping. "
                 else "Keyless public engines are turned off, so they were not tried. ") +
                 "Check the API key, available credits, or the reported cooldown.")
@@ -384,8 +407,11 @@ class WebSearchTool(
             return plainToolErrorResult("web_search", e).let { it.copy(output = notes.toString() + it.output) }
         }
         WebResultCache.putSearch(cacheKey, outcome)
+        attempted += "Public engines ok ${minOf(outcome.results.size, count)}"
         val suffix = outcome.via?.let { "\n[via $it]" } ?: ""
-        return render(outcome.results, count, notes.toString(), suffix, shown)
+        return render(outcome.results, count,
+            diagnostics(unusable.map { "${SearchProviders.name(it.provider) ?: it.provider} no enabled key" }) +
+                notes.toString(), suffix, shown)
     }
 
     /**

@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1-144 (versionCode 184)
+- Web search settings now hydrate into runtime controls on every settings emission, so SerpApi Auto, Search more, AI Mode wait, browser timeout, UA, JS, DOM storage, cookies, popups, and browser_read cap survive restart instead of reverting to defaults until toggled again.
+- Search results carry one compact diagnostics line naming providers attempted with ok, empty, off-topic, or failed counts, plus skipped providers and reasons. Auto remains a fallback chain, not fanout.
+- Popups Allow now opens popup targets in the current browser tab instead of always blocking them. Clean mobile UA is clean on every site, not only Google. Settings copy clarifies Auto fallback, Search more as a nudge, and the trio results cap.
+
 ## 4.1-143 (versionCode 183)
 - Shell guard warns on hand-rolled /proc cmdline scanners that keep only split(null)[0]: argv0 is the interpreter for scripts and the script path is argv1, so the scan can silently find nothing. Warning recommends searching the full cmdline with null bytes replaced by spaces and excluding the scanner PID. Clean full-cmdline scans stay silent.
 
