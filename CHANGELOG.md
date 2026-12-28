@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.1-140 (versionCode 180)
+- Heat: HangWatchdog no longer scans all of /proc on every 50ms shell wait poll (20Hz per command, root 73% of a core). CPU ticks sample at baseline, at most every 10s, every 2s near the idle limit, and always at expiry before a hung verdict. Root commandProgress reuses watchdog ticks instead of its own 1Hz scan; cpuDeltaTicks never scans. Code-mode streaming is paced like chat and reveal interval is 50ms, cutting markdown tail reparse.
+- Cache: recovery hint is appended before the tool result is persisted, then clamped, so sent bytes and DB bytes are identical. Previously the hint rode only the working copy and vanished on reload, mutating sent history (965 to 726 chars, 28,953 uncached). hygieneChangeLabel compares the shared prefix instead of bailing on size change.
+- adb_pairing native guards: malloc and NewByteArray nullptr checks.
+- runCatchingSuspend helper rethrows CancellationException; suspend sites in ChatViewModel, RunManager, and BrowserController migrated.
+- FTP LAN sharing shows the cleartext warning in error color when LAN access is on. Silent catches in ChatViewModel, RunManager, and FtpShareManager now log.
+
 ## 4.1-139 (versionCode 179)
 - CI: actions/cache v4 to v5 (Node 24 runtime) in all workflows, ending the Node 20 deprecation warning.
 - AGP legacy flags (builtInKotlin, newDsl, R8 fullMode off) stay intentional until a dedicated migration; only the unsupported-option deprecation nag is suppressed, behavior unchanged.

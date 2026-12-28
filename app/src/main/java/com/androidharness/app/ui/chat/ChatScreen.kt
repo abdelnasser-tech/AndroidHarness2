@@ -2940,8 +2940,10 @@ private fun ChatScreenContent(
                                 // Preserve the item identity and scroll offset when the same response is saved.
                                 val answerKey = if (state.conversation.isChat) "chat-$streamKey-answer" else "message-$streamKey-text"
                                 indexedItem(key = answerKey, contentType = ChatListContentType.AssistantText) {
-                                    // Chat paces bursty chunks into a steady flow; Code shows output as it lands.
-                                    val shownText = if (state.conversation.isChat) rememberPacedText(streaming, live = !state.streamingCommitted) else streaming
+                                    // Pace bursty chunks in both modes: unpaced Code
+                                    // streaming recomposed and reparsed the markdown
+                                    // tail on every token chunk.
+                                    val shownText = rememberPacedText(streaming, live = !state.streamingCommitted)
                                     Column(if (state.conversation.isChat) Modifier.keepLiveHeight(!state.streamingCommitted, shownText.length) else Modifier) {
                                     AssistantText(
                                         chatImages = responseImages,

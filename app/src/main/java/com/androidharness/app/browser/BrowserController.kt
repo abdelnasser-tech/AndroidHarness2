@@ -1,5 +1,7 @@
 package com.androidharness.app.browser
 
+import com.androidharness.app.core.runCatchingSuspend
+
 import android.content.Context
 import android.graphics.Bitmap
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -405,8 +407,8 @@ class BrowserController(
      * a duplicate entry is exactly what makes a step look like it never moved.
      */
     internal suspend fun debugHistoryDump(): String = withContext(Dispatchers.Main) {
-        runCatching {
-            val list = getOrCreateWebView().copyBackForwardList() ?: return@runCatching "no list"
+        runCatchingSuspend {
+            val list = getOrCreateWebView().copyBackForwardList() ?: return@runCatchingSuspend "no list"
             (0 until list.size).joinToString(" | ") { i ->
                 val item = list.getItemAtIndex(i)
                 val mark = if (i == list.currentIndex) "*" else ""
@@ -416,7 +418,7 @@ class BrowserController(
     }
 
     private suspend fun currentUrl(): String? = withContext(Dispatchers.Main) {
-        runCatching { getOrCreateWebView().url }.getOrNull()
+        runCatchingSuspend { getOrCreateWebView().url }.getOrNull()
     }
 
     private suspend fun getOrCreateWebView(): WebView = withContext(Dispatchers.Main) {
@@ -580,10 +582,10 @@ class BrowserController(
         // not stall the poll loop, and the callbacks decide instead when the
         // page says nothing at all.
         val raw = withTimeoutOrNull(PROBE_TIMEOUT_MS) {
-            runCatching { evalRaw(DOCUMENT_PROBE_SCRIPT) }.getOrNull()
+            runCatchingSuspend { evalRaw(DOCUMENT_PROBE_SCRIPT) }.getOrNull()
         } ?: return null
-        return runCatching {
-            val decoded = decodeJsJson(raw) ?: return@runCatching null
+        return runCatchingSuspend {
+            val decoded = decodeJsJson(raw) ?: return@runCatchingSuspend null
             val obj = jsJson.parseToJsonElement(decoded).jsonObject
             PageLoadTracker.DocumentProbe(
                 url = obj["href"]?.let { (it as? JsonPrimitive)?.contentOrNull },
@@ -754,7 +756,7 @@ class BrowserController(
                 if (workspace == null) {
                     throw IllegalArgumentException("No active workspace is set, cannot open '$rel'.")
                 }
-                val node = runCatching { workspace.resolve(rel) }.getOrNull()
+                val node = runCatchingSuspend { workspace.resolve(rel) }.getOrNull()
                 if (node == null || !node.exists) {
                     throw IllegalArgumentException(
                         "Workspace file not found: $rel (workspace: ${workspace.displayPath})"
@@ -787,7 +789,7 @@ class BrowserController(
                     wv.settings.domStorageEnabled = com.androidharness.app.tools.SearchControls.browserDomStorage
                     wv.settings.setSupportMultipleWindows(com.androidharness.app.tools.SearchControls.browserAllowPopups)
                     wv.settings.javaScriptCanOpenWindowsAutomatically = com.androidharness.app.tools.SearchControls.browserAllowPopups
-                    runCatching {
+                    runCatchingSuspend {
                         android.webkit.CookieManager.getInstance()
                             .setAcceptThirdPartyCookies(wv, com.androidharness.app.tools.SearchControls.browserThirdPartyCookies)
                     }
@@ -1063,8 +1065,8 @@ val isGoogle = host == "google.com" || host.endsWith(".google.com")
 
     /** Where the WebView stands in its own back/forward list, or null if unavailable. */
     private suspend fun historyPosition(): HistoryPosition? = withContext(Dispatchers.Main) {
-        runCatching {
-            val list = getOrCreateWebView().copyBackForwardList() ?: return@runCatching null
+        runCatchingSuspend {
+            val list = getOrCreateWebView().copyBackForwardList() ?: return@runCatchingSuspend null
             val index = list.currentIndex
             HistoryPosition(
                 index = index,
@@ -1167,9 +1169,9 @@ val isGoogle = host == "google.com" || host.endsWith(".google.com")
         val raw = evalRaw(
             "(function(){ try { return JSON.stringify({ href: String(window.location.href || ''), title: String(document.title || '') }); } catch (e) { return ''; } })()"
         )
-        val parsed = runCatching {
+        val parsed = runCatchingSuspend {
             val decoded = decodeJsJson(raw)
-            if (decoded.isNullOrBlank()) return@runCatching null
+            if (decoded.isNullOrBlank()) return@runCatchingSuspend null
             val obj = jsJson.parseToJsonElement(decoded).jsonObject
             val href = obj["href"]?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
             val title = obj["title"]?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
@@ -1268,12 +1270,12 @@ val isGoogle = host == "google.com" || host.endsWith(".google.com")
     }
 
     private suspend fun unwedgeWebView(wv: WebView) = withContext(Dispatchers.Main) {
-        runCatching {
+        runCatchingSuspend {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
                 wv.webViewRenderProcess?.terminate()
             }
         }
-        runCatching {
+        runCatchingSuspend {
             wv.stopLoading()
             wv.settings.javaScriptEnabled = false
             wv.loadUrl("about:blank")
@@ -1285,7 +1287,7 @@ val isGoogle = host == "google.com" || host.endsWith(".google.com")
         if (activeWebViewRef?.get() === wv) {
             activeWebViewRef = null
         }
-        runCatching {
+        runCatchingSuspend {
             (wv.parent as? android.view.ViewGroup)?.removeView(wv)
             wv.destroy()
         }

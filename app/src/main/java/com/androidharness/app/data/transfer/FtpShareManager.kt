@@ -50,7 +50,7 @@ internal class FtpShareManager(private val context: Context, private val guard: 
             mutable.value = FtpShareState(running = true, project = selected.name, username = selected.username,
                 addresses = (hosts + "127.0.0.1").distinct().map { "ftp://$it:${instance.port}" }, readOnly = selected.readOnly)
             true
-        } catch (_: Exception) { mutable.value = FtpShareState(error = "Could not start FTP sharing. Check folder access or choose a different port."); false }
+        } catch (e: Exception) { android.util.Log.w("FtpShare", "FTP share start failed", e); mutable.value = FtpShareState(error = "Could not start FTP sharing. Check folder access or choose a different port."); false }
     }
     @Synchronized fun stop(error: String? = null) {
         request = null; server?.close(); server = null; activePassword = null; mutable.value = FtpShareState(error = error)

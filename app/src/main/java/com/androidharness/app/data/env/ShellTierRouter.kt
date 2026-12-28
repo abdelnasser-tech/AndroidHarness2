@@ -382,7 +382,7 @@ class ShellTierRouter(
                         // Proven advance vs proven flat vs never sampled.
                         cpuProgress = when {
                             !watchdog.cpuSampled() -> null
-                            watchdog.lastCpuProgressAtMs()?.let { nowMs - it < 2_000 } == true -> true
+                            watchdog.lastCpuProgressAtMs()?.let { nowMs - it < 12_000 } == true -> true
                             else -> false
                         },
                         processAlive = process.isAlive,

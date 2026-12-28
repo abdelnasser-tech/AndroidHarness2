@@ -1006,10 +1006,12 @@ object CachePrefixLogger {
      * Batch sizes are ContextHygiene's business, not this label's.
      */
     fun hygieneChangeLabel(before: List<ChatMessage>, after: List<ChatMessage>): String? {
-        if (before.size != after.size) return null
+        // Compare the shared prefix: a batch that also drops messages
+        // still shrank/evicted within it, and bailing on size hid the
+        // label exactly when the rewrite was deepest.
         var shrink = false
         var imageEvicted = false
-        for (i in before.indices) {
+        for (i in 0 until minOf(before.size, after.size)) {
             val old = before[i]
             val new = after[i]
             if (old.ephemeral || new.ephemeral) continue

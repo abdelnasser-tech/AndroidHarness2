@@ -282,6 +282,9 @@ class FrozenSystemCacheTest {
         assertEquals("append(+1)", CachePrefixLogger.record(session, "sys", emptyList(),
             stripped + ChatMessage(Role.USER, "next"), identity = "id1", changeLabel = "shrink"))
         assertEquals(null, CachePrefixLogger.hygieneChangeLabel(history, history))
+        // Size-changing batch: shrink within the shared prefix still labels.
+        assertEquals("shrink", CachePrefixLogger.hygieneChangeLabel(
+            history + ChatMessage(Role.USER, "tail"), shrunk))
         CachePrefixLogger.clearSession(session)
     }
 

@@ -306,4 +306,40 @@ class HangGuardTest {
         assertEquals("dumb", env["TERM"])
         assertTrue(env["GIT_SSH_COMMAND"]!!.contains("BatchMode=yes"))
     }
+
+    @Test fun cpuTicksSampledSparselyButForcedAtExpiry() {
+        // 50ms wait-loop polls for the full 60s idle window used to scan
+        // all of /proc 1,201 times (20Hz, root 73% of a core). Sparse
+        // sampling keeps the same hung verdict with about a dozen scans.
+        var now = 0L
+        var scans = 0
+        val watchdog = HangWatchdog(120_000L, pid = { 10 },
+            cpuTicks = { scans++; 500L }, nowMs = { now })
+        var hung = false
+        while (now <= 60_000L) {
+            hung = watchdog.hung()
+            now += 50L
+        }
+        assertTrue(hung)
+        assertTrue("scans=$scans", scans in 5..20)
+    }
+
+    @Test fun silentCompileRescuedByExpirySample() {
+        var now = 0L
+        var ticks = 0L
+        val watchdog = HangWatchdog(120_000L, pid = { 10 },
+            cpuTicks = { ticks }, nowMs = { now })
+        watchdog.hung()
+        now = 59_000L
+        ticks = 5_000L
+        assertFalse(watchdog.hung())
+    }
+
+    @Test fun cpuDeltaTicksDoesNotScanWhenUnsampled() {
+        var scans = 0
+        val watchdog = HangWatchdog(120_000L, pid = { 10 },
+            cpuTicks = { scans++; 500L }, nowMs = { 0L })
+        assertNull(watchdog.cpuDeltaTicks())
+        assertEquals(0, scans)
+    }
 }

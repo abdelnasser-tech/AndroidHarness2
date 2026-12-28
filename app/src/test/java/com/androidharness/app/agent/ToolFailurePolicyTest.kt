@@ -119,6 +119,9 @@ class ToolFailurePolicyTest {
         val guided = withRecoveryHint(missing)
         assertTrue(guided.output.startsWith("Path does not exist: pass-diag/counts.py\nRecovery"))
         assertEquals(guided.output, withRecoveryHint(guided).output)
+        // Hint is appended before persistence commit now; classification
+        // of the guided bytes must match the original failure.
+        assertEquals("not_found", toolErrorClass(guided))
         // Breaker repeats it, forbids deferring, and escalates on repeats.
         val loop = DeterministicToolFailureLoop()
         val sig = "file_info:{\"path\":\"pass-diag/counts.py\"}"

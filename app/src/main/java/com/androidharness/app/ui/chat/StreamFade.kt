@@ -187,5 +187,5 @@ internal fun Modifier.keepLiveHeight(live: Boolean, textLength: Int): Modifier {
 
 private const val PACE_WINDOW_MS = 140L
 private const val MIN_CHARS_PER_SECOND = 90L
-private const val REVEAL_INTERVAL_MS = 33L
+private const val REVEAL_INTERVAL_MS = 50L
 private const val MAX_WORD = 24

@@ -224,6 +224,8 @@ internal fun FtpServerSection(c: AppContainer) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false), modifier = Modifier.fillMaxWidth())
                 TextButton(onClick = { reveal = !reveal }) { Text(stringResource(if (reveal) R.string.transfer_hide_password else R.string.transfer_show_password)) }
                 TransferToggle(stringResource(R.string.ftp_server_allow_lan), lan, { lan = it })
+                if (lan) Text(stringResource(R.string.transfer_ftp_plaintext),
+                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
                 TransferToggle(stringResource(R.string.ftp_server_read_only), readOnly, { readOnly = it })
                 Text(stringResource(R.string.ftp_server_scope_hint), style = MaterialTheme.typography.bodySmall)
                 Button(enabled = fs?.shellRoot != null && password.length >= 8 && username.isNotBlank() && port.toIntOrNull() in 1024..65535, onClick = {

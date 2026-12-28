@@ -1,5 +1,7 @@
 package com.androidharness.app.ui.chat
 
+import com.androidharness.app.core.runCatchingSuspend
+
 import com.androidharness.app.data.SteeringMode
 import com.androidharness.app.R
 import android.net.Uri
@@ -437,7 +439,7 @@ class ChatViewModel(
         pendingSearchDepth = null
         _state.update { it.copy(pendingWorkspaceMcp = null) }
         viewModelScope.launch {
-            val approved = runCatching {
+            val approved = runCatchingSuspend {
                 val workspace = requireNotNull(pendingMcpWorkspace)
                 check(workspace.displayPath == chatWorkspace().displayPath) { c.appContext.getString(R.string.ui_the_workspace_changed_send_your_message_again) }
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -646,7 +648,7 @@ class ChatViewModel(
             // A finished plan persists on the session row, so re-arm the
             // approval card when a chat is (re)opened after process death.
             sessionIdFlow.filterNotNull().collect { sid ->
-                val persisted = runCatching { c.sessions.session(sid) }.getOrNull()?.pendingPlan
+                val persisted = runCatchingSuspend { c.sessions.session(sid) }.getOrNull()?.pendingPlan
                 if (!persisted.isNullOrBlank()) c.runManager.seedPendingPlan(sid, persisted)
             }
         }
@@ -1113,7 +1115,7 @@ class ChatViewModel(
                 com.androidharness.app.skills.CommandTemplate.fileReferences(agentText).isNotEmpty())) {
             // !`shell` lines and @file references are filled in first, as Claude Code does before the model sees the command.
             viewModelScope.launch {
-                val expanded = runCatching { expandCommand(agentText, command) }.getOrElse { e ->
+                val expanded = runCatchingSuspend { expandCommand(agentText, command) }.getOrElse { e ->
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     _state.update { it.copy(error = e.message) }; return@launch
                 }
@@ -1770,7 +1772,7 @@ class ChatViewModel(
             }
             com.androidharness.app.llm.ServerContext.tokens(provider, key)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (_: Exception) { }
+        catch (e: Exception) { android.util.Log.w("ChatViewModel", "server context probe failed", e) }
     }
 
     private suspend fun coldAsideContext(sid: String): com.androidharness.app.agent.SideContext {
@@ -1896,7 +1898,7 @@ class ChatViewModel(
     }
 
     private fun deleteWorkspaceCopy(path: String) {
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { chatWorkspace().resolve(path).delete() } }
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatchingSuspend { chatWorkspace().resolve(path).delete() } }
     }
 
     fun attachmentBlockReason(): String? {
@@ -1936,7 +1938,7 @@ class ChatViewModel(
                     val workspacePath = if (keepOriginal) null else try {
                         writeAttachmentToWorkspace(resolver, uri, imageFileName(name, mime), id, target).first
                     } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                    catch (_: Exception) { null }
+                    catch (e: Exception) { android.util.Log.w("ChatViewModel", "attachment workspace copy failed", e); null }
                     val image = c.images.metadata(ImageRef(stored.file.name, stored.mime, caption = name.take(200), origin = "user_upload",
                         workspacePath = workspacePath))
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
@@ -2010,7 +2012,7 @@ class ChatViewModel(
         if (index < pendingFileAttachments.size) pendingFileAttachments.removeAt(index)
         removed.workspacePath?.let { path ->
             viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { chatWorkspace().resolve(path).delete() }
+                runCatchingSuspend { chatWorkspace().resolve(path).delete() }
             }
         }
         _state.update { it.copy(fileAttachments = it.fileAttachments.toMutableList().apply { removeAt(index) }) }
@@ -2703,7 +2705,7 @@ class ChatViewModel(
         c.runManager.clearPendingPlan(sid)
         // Clear the persisted copy on this scope: the plan-seeding collector
         // shares it, so the card cannot be resurrected by a session switch.
-        viewModelScope.launch { runCatching { c.sessions.setPendingPlan(sid, null) } }
+        viewModelScope.launch { runCatchingSuspend { c.sessions.setPendingPlan(sid, null) } }
         _state.update {
             it.copy(
                 pendingPlan = null,
@@ -2805,7 +2807,7 @@ class ChatViewModel(
 
     suspend fun rewindPreview(turnId: String): RewindPreview? {
         val sid = sessionId ?: return null
-        val ordered = runCatching { c.checkpoints.turnsOrdered(sid) }.getOrDefault(emptyList())
+        val ordered = runCatchingSuspend { c.checkpoints.turnsOrdered(sid) }.getOrDefault(emptyList())
         val idx = ordered.indexOfFirst { it.turnId == turnId }
         val affected = if (idx >= 0) ordered.drop(idx).map { it.turnId } else listOf(turnId)
 
@@ -2820,7 +2822,7 @@ class ChatViewModel(
         // Existed-before from the earliest checkpoint per path: false means the
         // agent created the file inside the undone window.
         val existedBefore = HashMap<String, Boolean>()
-        runCatching { c.checkpoints.entitiesForTurns(sid, affected) }.getOrDefault(emptyList())
+        runCatchingSuspend { c.checkpoints.entitiesForTurns(sid, affected) }.getOrDefault(emptyList())
             .forEach { cp ->
                 existedBefore.putIfAbsent(
                     com.androidharness.app.workspace.normalizeRelPath(cp.relPath),
@@ -2836,7 +2838,7 @@ class ChatViewModel(
             RewindFileStat(path, acc[0], acc[1], willBeDeleted = created && existsNow, existsNow = existsNow)
         }.sortedBy { it.relPath }
 
-        val msgs = runCatching { c.sessions.messages(sid) }.getOrDefault(emptyList())
+        val msgs = runCatchingSuspend { c.sessions.messages(sid) }.getOrDefault(emptyList())
         val boundary = msgs.indexOfFirst { it.turnId == turnId && it.role != Role.USER }
         val messagesDeleted = if (boundary >= 0) msgs.size - boundary else 0
 
@@ -2853,7 +2855,7 @@ class ChatViewModel(
         if (_state.value.busy || sid in c.runManager.runningSessionIds.value) {
             return c.appContext.getString(R.string.ui_stop_the_running_agent_first)
         }
-        val summary = runCatching { c.runManager.rewindFromTurn(sid, turnId) }
+        val summary = runCatchingSuspend { c.runManager.rewindFromTurn(sid, turnId) }
             .getOrElse { e -> return c.appContext.getString(R.string.ui_rewind_failed, (e.message).toString()) }
         _state.update { it.copy(turnsWithCheckpoints = refreshCheckpoints(sid)) }
         return when {
@@ -3022,7 +3024,7 @@ class ChatViewModel(
             val session = c.sessions.session(sid) ?: return@launch
             val config = com.androidharness.app.data.ConversationConfig.decode(session.conversationJson)
             if (config.draftText == text) return@launch
-            runCatching { c.sessions.saveConversation(sid, config.copy(draftText = text)) }
+            runCatchingSuspend { c.sessions.saveConversation(sid, config.copy(draftText = text)) }
         }
     }
 
@@ -3126,7 +3128,7 @@ class ChatViewModel(
         roleFilter: com.androidharness.app.data.FindRoleFilter = com.androidharness.app.data.FindRoleFilter.ALL,
     ): List<com.androidharness.app.data.MessageHit> {
         val sid = sessionId ?: return emptyList()
-        return runCatching {
+        return runCatchingSuspend {
             c.sessions.searchMessagesInSession(sid, query, includeToolsAndThoughts = includeToolsAndThoughts, roleFilter = roleFilter)
         }.getOrDefault(emptyList())
     }
@@ -3136,12 +3138,12 @@ class ChatViewModel(
     // ------------------------------------------------------------------
 
     private suspend fun refreshCheckpoints(sessionId: String): Set<String> =
-        runCatching { c.checkpoints.turnsWithCheckpoints(sessionId) }.getOrDefault(emptySet())
+        runCatchingSuspend { c.checkpoints.turnsWithCheckpoints(sessionId) }.getOrDefault(emptySet())
 
     private suspend fun saveCompactionNotice(sid: String, message: ChatMessage) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {
             // A deleted chat or unavailable storage must not turn recovery into an uncaught UI exception.
-            try { c.sessions.addMessage(sid, message) } catch (_: Exception) { }
+            try { c.sessions.addMessage(sid, message) } catch (e: Exception) { android.util.Log.w("ChatViewModel", "compaction notice save failed", e) }
         }
     }
 

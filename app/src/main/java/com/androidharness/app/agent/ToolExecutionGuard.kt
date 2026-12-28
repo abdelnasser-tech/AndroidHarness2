@@ -148,10 +148,12 @@ internal object ToolExecutionGuard {
             } else if (result.ok) {
                 deterministicFailures.clear(signature)
             }
-            // Recovery guidance rides the first deterministic failure, not
-            // only the third blocked call, so the model self-corrects in
-            // this turn. Recorded above on the original bytes.
-            val guided = withRecoveryHint(result)
+            // Recovery guidance was appended in performWithPermission
+            // before the ToolMessageCommitted persistence emit, so the
+            // working copy sent this turn and the DB bytes reloaded next
+            // turn are identical. Appending it only here mutated sent
+            // history on reload (965 -> 726 chars, 28,953 uncached).
+            val guided = result
             if (result.ok && skillKey != null && skillFingerprint != null) {
                 sessionSkillLoads[skillKey] = skillFingerprint
             }
@@ -283,7 +285,11 @@ internal object ToolExecutionGuard {
                     "TLS failure, and possible site down. Never leave device-wide DNS/TCP broken.")
             } else rawResult
         }
-        val result = resultWithNetworkGuidance
+        // Recovery hint before commit, then clamp: persisted bytes,
+        // working-copy bytes, and sent bytes are one and the same.
+        val guided = withRecoveryHint(resultWithNetworkGuidance)
+        val result = guided.copy(
+            output = com.androidharness.app.data.clampForStorage(guided.output))
         if (hooked && before?.denied == null) {
             val after = runConfig!!.fire(if (result.ok) com.androidharness.app.config.HookEvents.TOOL_AFTER else com.androidharness.app.config.HookEvents.TOOL_FAILED,
                 hookEvent(call) { put("ok", result.ok); put("output", result.output) })

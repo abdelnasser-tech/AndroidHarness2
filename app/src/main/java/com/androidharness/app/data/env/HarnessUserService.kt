@@ -344,6 +344,7 @@ class HarnessUserService() : IHarnessService.Stub() {
     /** Live per-command progress for diagnostics polling; see commandProgress. */
     private class CommandProgressState {
         @Volatile var pid: Int? = null
+        @Volatile var watchdog: HangWatchdog? = null
         val outputChars = java.util.concurrent.atomic.AtomicLong(0)
         val lastOutputAt = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
     }
@@ -383,7 +384,7 @@ class HarnessUserService() : IHarnessService.Stub() {
             pid = pid,
             outputBytes = state.outputChars.get(),
             lastOutputAgeMs = (System.currentTimeMillis() - state.lastOutputAt.get()).coerceAtLeast(0),
-            cpuTicks = pid?.let { HangGuard.groupCpuTicks(it) },
+            cpuTicks = state.watchdog?.totalCpuTicks(),
             alive = pid?.let { runCatching { android.system.Os.kill(it, 0); true }.getOrDefault(false) },
         ).format()
     }
@@ -476,6 +477,7 @@ class HarnessUserService() : IHarnessService.Stub() {
         // not hang until the idle watchdog kills it.
         runCatching { process.outputStream.close() }
         val watchdog = HangWatchdog(timeoutMs.toLong(), { pidOf(process) })
+        progress?.watchdog = watchdog
         fun onText(stream: Int): (String) -> Unit = { text ->
             watchdog.onOutputText(text, stream)
             progress?.let {

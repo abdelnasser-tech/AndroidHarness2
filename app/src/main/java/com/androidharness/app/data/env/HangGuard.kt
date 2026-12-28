@@ -94,12 +94,25 @@ class HangWatchdog(
     private var cpuAtStart: Long? = null
     private var lastCpuTicks: Long? = null
     @Volatile private var lastCpuProgressAt: Long? = null
+    private var lastCpuSampleAt: Long? = null
 
     val idleLimitMs: Long = HangGuard.idleLimitMs(totalMs)
 
     companion object {
         /** About half a second of CPU time at the usual 100 ticks/s. */
         const val MIN_CPU_PROGRESS_TICKS = 50L
+
+        /**
+         * CPU sampling cadence. groupCpuTicks scans all of /proc, so it
+         * must never run on the 50ms wait-loop poll: that was a 20Hz
+         * full scan per command, 73% of a core as root. Baseline once,
+         * then at most every 10s, every 2s within 15s of the idle
+         * limit, and always once at expiry before a hung verdict, so a
+         * silent compile is rescued on fresh data.
+         */
+        const val CPU_SAMPLE_MAX_GAP_MS = 10_000L
+        const val CPU_SAMPLE_NEAR_MS = 15_000L
+        const val CPU_SAMPLE_INTERVAL_MS = 2_000L
 
         /**
          * Output chars that must accumulate since the last progress mark
@@ -216,7 +229,8 @@ class HangWatchdog(
     /** Latest sampled group CPU ticks, or null if never sampled. */
     fun totalCpuTicks(): Long? = lastCpuTicks
     fun cpuDeltaTicks(): Long? {
-        val ticks = lastCpuTicks ?: pid()?.takeIf { it > 0 }?.let(cpuTicks) ?: return null
+        // Read-only: never trigger a /proc scan from diagnostics.
+        val ticks = lastCpuTicks ?: return null
         val baseline = cpuAtStart ?: return 0
         return (ticks - baseline).coerceAtLeast(0)
     }
@@ -233,7 +247,16 @@ class HangWatchdog(
             outputAtProgress = novelOutputChars.get()
             lastProgressAt = maxOf(lastProgressAt, lastOutputAt.get())
         }
-        val ticks = pid()?.takeIf { it > 0 }?.let(cpuTicks)
+        val quietMs = now - lastProgressAt
+        val sinceSample = lastCpuSampleAt?.let { now - it }
+        val sampleDue = sinceSample == null || quietMs >= idleLimitMs ||
+            sinceSample >= CPU_SAMPLE_MAX_GAP_MS ||
+            (quietMs >= idleLimitMs - CPU_SAMPLE_NEAR_MS &&
+                sinceSample >= CPU_SAMPLE_INTERVAL_MS)
+        val ticks = if (sampleDue) {
+            lastCpuSampleAt = now
+            pid()?.takeIf { it > 0 }?.let(cpuTicks)
+        } else null
         if (ticks != null) {
             lastCpuTicks = ticks
             if (cpuAtStart == null) cpuAtStart = ticks

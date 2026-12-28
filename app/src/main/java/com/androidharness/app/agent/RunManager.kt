@@ -1,5 +1,7 @@
 package com.androidharness.app.agent
 
+import com.androidharness.app.core.runCatchingSuspend
+
 import android.content.Context
 import com.androidharness.app.AgentRunStatus
 import com.androidharness.app.AgentService
@@ -382,7 +384,7 @@ class RunManager(
                         subagentContinuation = true)
                 }
             } catch (ce: CancellationException) { throw ce }
-            catch (_: Exception) { /* Results remain pending for the next user turn. */ }
+            catch (e: Exception) { android.util.Log.w("RunManager", "subagent follow-up start failed; results remain pending", e) }
         }
         subagentFollowUps.put(sessionId, next)?.cancel()
         next.invokeOnCompletion { subagentFollowUps.remove(sessionId, next) }
@@ -806,7 +808,7 @@ class RunManager(
             text = RunRecovery.resolvePrompt(record.resumePrompt, settings.settings.first().resumePrompt),
             id = if (conversation.isChat) RunRecovery.CHAT_CONTINUATION_ID_PREFIX + UUID.randomUUID() else null), turnId)
         // A new run replaces any plan approval still pending on this session.
-        runCatching { sessions.setPendingPlan(sid, null) }
+        runCatchingSuspend { sessions.setPendingPlan(sid, null) }
         live.update {
             it.copy(
                 running = true, cancelled = false, error = null, turnId = turnId,
@@ -882,7 +884,7 @@ class RunManager(
                 }
                 // Mirror blocking prompts into RuntimeNotifier so the foreground
                 // service can post answerable notifications while backgrounded.
-                val sessionTitle = runCatching { sessions.session(sid)?.title }.getOrNull() ?: "Chat"
+                val sessionTitle = runCatchingSuspend { sessions.session(sid)?.title }.getOrNull() ?: "Chat"
                 promptJob = launch {
                     live.map { pendingPromptsOf(it, sessionTitle) }
                         .distinctUntilChanged()
@@ -900,7 +902,7 @@ class RunManager(
                         is com.androidharness.app.llm.ModelCatalog.Result.Failed -> error(r.message)
                     }
                 }
-                val repoMapOn = runCatching { settings.settings.first().repoMapEnabled }.getOrDefault(true)
+                val repoMapOn = runCatchingSuspend { settings.settings.first().repoMapEnabled }.getOrDefault(true)
                 // Only the plugins and plugin tools this workspace trusts reach the run; activeTools checks servers itself.
                 val projectToolsApproved = conversation.isChat || mcp != null
                 val dispatchStartMs = System.currentTimeMillis()
@@ -938,11 +940,11 @@ class RunManager(
                     // Live read: flipping the permission mode mid-run applies
                     // from the very next tool call, not the next message.
                     permissionMode = {
-                        runCatching { settings.settings.first().permissionMode }
+                        runCatchingSuspend { settings.settings.first().permissionMode }
                             .getOrDefault(permissionMode)
                     },
                     capabilityMode = {
-                        runCatching { settings.settings.first().capabilityMode }
+                        runCatchingSuspend { settings.settings.first().capabilityMode }
                             .getOrDefault(com.androidharness.app.data.CapabilityMode.FULL)
                     },
                     sessionAllowedTools = allowedTools[sid] ?: mutableSetOf(),
@@ -1037,7 +1039,7 @@ class RunManager(
                 val pendingPlan = planText?.takeIf { t -> t.isNotBlank() }
                 // Persist alongside the live state: the approval card must
                 // survive process death, not just this app scope.
-                runCatching { sessions.setPendingPlan(sid, pendingPlan) }
+                runCatchingSuspend { sessions.setPendingPlan(sid, pendingPlan) }
                 live.update {
                     val now = System.currentTimeMillis()
                     val report = it.activity?.takeIf { activity ->
@@ -1094,7 +1096,7 @@ class RunManager(
                     val schedule = cacheKeepaliveSchedule
                     val actualConfig = sideContext(sid)?.config ?: runConfig
                     if (schedule != null) {
-                        runCatching { schedule(sid, actualConfig, lastMainInputTokens) }
+                        runCatchingSuspend { schedule(sid, actualConfig, lastMainInputTokens) }
                     }
                 }
                 mainRunningSessionIds.update { it - sid }
@@ -1469,7 +1471,7 @@ class RunManager(
                 controls.flow(sessionId).value.provider?.takeIf { event.persistSelection }?.let { from ->
                     try { chatModels.providerChanged(sessionId, from, event.config) }
                     catch (ce: CancellationException) { throw ce }
-                    catch (_: Exception) { /* The running task still records the actual account below. */ }
+                    catch (e: Exception) { android.util.Log.w("RunManager", "provider change record failed", e) }
                 }
                 controls.update(sessionId) { it.copy(provider = event.config, usedProviderIds = it.usedProviderIds + event.config.id) }
                 val noticeId = sessions.addMessage(sessionId, ChatMessage(role = Role.SYSTEM, text = HarnessContext.NOTICE_PREFIX + event.reason, turnId = turnId))
@@ -1650,7 +1652,7 @@ class RunManager(
         }
         // Mirror to answerable notifications too: side questions, goal
         // checks and manual compaction have no main-run prompt collector.
-        val title = runCatching { sessions.session(sessionId)?.title }.getOrNull() ?: "Chat"
+        val title = runCatchingSuspend { sessions.session(sessionId)?.title }.getOrNull() ?: "Chat"
         runCatching { RuntimeNotifier.setSessionPrompts(sessionId, pendingPromptsOf(live.value, title)) }
         try {
             return awaitApprovalDecision(request, timeoutMs)
@@ -1818,8 +1820,8 @@ class RunManager(
         val active = synchronized(lock) { jobs.values.toList() }
         active.forEach { it.cancel() }
         subagents.stopAllAndJoin()
-        active.forEach { runCatching { it.join() } }
-        successors.forEach { runCatching { it.join() } }
+        active.forEach { runCatchingSuspend { it.join() } }
+        successors.forEach { runCatchingSuspend { it.join() } }
     }
 
     /**
@@ -1840,7 +1842,7 @@ class RunManager(
     /** Dismisses the pending PLAN-mode plan card without executing it. */
     fun clearPendingPlan(sessionId: String) {
         stateOf(sessionId).update { it.copy(pendingPlan = null) }
-        appScope.launch { runCatching { sessions.setPendingPlan(sessionId, null) } }
+        appScope.launch { runCatchingSuspend { sessions.setPendingPlan(sessionId, null) } }
     }
 
     /**
@@ -2459,12 +2461,12 @@ class RunManager(
     }
 
     private suspend fun notifyGoal(sessionId: String, ok: Boolean, summary: String) {
-        val title = runCatching { sessions.session(sessionId)?.title }.getOrNull() ?: "Chat"
+        val title = runCatchingSuspend { sessions.session(sessionId)?.title }.getOrNull() ?: "Chat"
         RuntimeNotifier.notifyResult(RunResultNotification(sessionId = sessionId, title = title, ok = ok, summary = summary.take(160)))
     }
 
     private suspend fun notifyFinished(sessionId: String, error: String?): RunResultNotification {
-        val title = runCatching { sessions.session(sessionId)?.title }.getOrNull() ?: "Chat"
+        val title = runCatchingSuspend { sessions.session(sessionId)?.title }.getOrNull() ?: "Chat"
         val result = RunResultNotification(
             sessionId = sessionId,
             title = title,
