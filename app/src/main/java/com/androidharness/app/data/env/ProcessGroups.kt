@@ -158,9 +158,11 @@ internal fun joinGobblers(
 }
 internal fun signalProcessGroup(pid: Int, signal: Int) {
     // Primary route: one -pgid signal. The setsid wrapper makes the
-    // leader pid the pgid, so this reaches the whole command tree
-    // without spawning helper processes on the Stop path.
-    if (runCatching { android.system.Os.kill(-pid, signal) }.isSuccess) return
+    // leader pid the pgid, so this reaches the whole command tree.
+    // Fallback helpers still run: Os.kill can succeed for the group
+    // leader while a member in another uid/session escapes it, and
+    // Stop is rare enough to afford the bounded helper sequence.
+    runCatching { android.system.Os.kill(-pid, signal) }
     val sig = "-$signal"
     val killBin = if (File("/system/bin/kill").exists()) "/system/bin/kill" else "kill"
     fun boundedExec(argv: Array<String>) {
