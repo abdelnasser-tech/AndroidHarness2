@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.1-158 (versionCode 198)
+- Filename fix: screenshot/capture tools return an indexed exact-path manifest to copy verbatim instead of reconstructing timestamped names. Missing image/file errors rank unique same prefix+slot (different timestamp) first and name the likely intended exact path, list ambiguous same-core matches without guessing, and cap directory listings at 10 entries plus omitted count. No different file is auto-read silently.
+- Frozen prompt, tool schemas, ordering, descriptions, and routing untouched. No new settings.
+
 ## 4.1-157 (versionCode 197)
 - Compaction identity: each summary request diffs against last main baseline with idle, last-ping, firstDiff, mismatch, full 64-hex component and aggregate hashes beside truncated hashes. Exact warm label requires full-hash equality plus routing, wire, endpoint, model, headers/order, strip, safety, field order, params, and key identity when recorded; unknown never exact. Compaction cost, savings, and hit rate report separately from main headline and dashboard subtotals. Manual compaction cancels and waits out keepalive ping, no double-send or mid-fold re-arm.
 - Image guard: images and imageData filter by same kept indices. Provider invalid-image 400 eviction persists per chat by payload hash with deterministic cache-stable placeholder, original never deleted, replay byte-identical across turns and restart. serializeImageSlots is static with no OkHttpClient allocation. Partial repair that changes dimensions or format adds a deterministic diagnostic note once.

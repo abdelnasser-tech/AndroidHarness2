@@ -97,8 +97,8 @@ internal fun protectedPathFailure(path: String): ToolFailure? {
  * path or recover the file without another probe call.
  */
 internal object MissingPath {
-    private const val MAX_LISTED = 40
-    private const val MAX_SUGGESTIONS = 5
+    private const val MAX_LISTED = 10
+    private const val MAX_SUGGESTIONS = 10
 
     /** Levenshtein distance, capped early once it exceeds [cap]. */
     internal fun editDistance(a: String, b: String, cap: Int = Int.MAX_VALUE): Int {
@@ -129,19 +129,41 @@ internal object MissingPath {
      * no plausible relation are not suggested — the full listing is
      * already in the error.
      */
+    /** Stem with a trailing timestamp/id segment removed: bonefix2-s7-1798... -> bonefix2-s7. */
+    internal fun coreStem(name: String): String {
+        val stem = name.lowercase().substringBeforeLast('.', name.lowercase())
+        val cut = maxOf(stem.lastIndexOf('-'), stem.lastIndexOf('_'))
+        if (cut <= 0) return stem
+        val tail = stem.substring(cut + 1)
+        return if (tail.length >= 6 && tail.all { it.isDigit() }) stem.substring(0, cut) else stem
+    }
+
+    /** Siblings sharing the exact prefix+slot core, differing only in timestamp/id. */
+    internal fun sameCoreNames(leaf: String, siblings: List<String>): List<String> {
+        val core = coreStem(leaf)
+        if (core == leaf.lowercase().substringBeforeLast('.', leaf.lowercase())) return emptyList()
+        return siblings.filter { it.lowercase() != leaf.lowercase() && coreStem(it) == core }
+            .sortedBy { it.lowercase() }
+    }
+
     internal fun closestNames(leaf: String, siblings: List<String>): List<String> {
         val lower = leaf.lowercase()
         val stem = lower.substringBeforeLast('.', lower)
+        val core = coreStem(leaf)
         fun score(name: String): Int? {
             val n = name.lowercase()
             if (n == lower) return 0
-            if (n.startsWith(lower) || lower.startsWith(n)) return 1
+            // Same prefix+slot, only the timestamp differs: the mixed-up
+            // filename case. Rank above every fuzzy match.
+            if (core != stem && coreStem(name) == core) return 1
+            if (n.startsWith(lower) || lower.startsWith(n)) return 2
             val nStem = n.substringBeforeLast('.', n)
-            if (stem.isNotEmpty() && (nStem.startsWith(stem) || stem.startsWith(nStem))) return 2
-            if (lower in n || n in lower) return 3
+            if (stem.isNotEmpty() && (nStem.startsWith(stem) || stem.startsWith(nStem))) return 3
+            if (core.isNotEmpty() && core in n) return 4
+            if (lower in n || n in lower) return 5
             val cap = maxOf(2, leaf.length / 3)
             val d = editDistance(lower, n, cap)
-            return if (d <= cap) 3 + d else null
+            return if (d <= cap) 5 + d else null
         }
         return siblings.mapNotNull { name -> score(name)?.let { name to it } }
             .sortedWith(compareBy({ it.second }, { it.first.lowercase() }))
@@ -190,14 +212,26 @@ internal object MissingPath {
             if (ancestorRel != segments.dropLast(1).joinToString("/").ifEmpty { "." }) {
                 sb.append("\nNearest existing ancestor is $where; '$missingSegment' is not in it.")
             }
+            val sameCore = sameCoreNames(missingSegment, names)
+            fun fullPath(name: String): String {
+                val full = if (ancestorRel == ".") name else "$ancestorRel/$name"
+                val isDir = children.firstOrNull { it.name == name }
+                    ?.let { runCatching { it.isDirectory }.getOrDefault(false) } == true
+                return if (isDir) "$full/" else full
+            }
+            if (sameCore.size == 1) {
+                sb.append("\nLikely intended exact path (unique same prefix+slot, different timestamp): ")
+                    .append(fullPath(sameCore.single()))
+                    .append(". Copy that exact path; it was not read automatically.")
+            } else if (sameCore.size > 1) {
+                sb.append("\nAmbiguous same prefix+slot matches (${sameCore.size}): ")
+                    .append(sameCore.take(MAX_LISTED).joinToString(", ") { fullPath(it) })
+                if (sameCore.size > MAX_LISTED) sb.append(", and ${sameCore.size - MAX_LISTED} more omitted")
+                sb.append(". Choose one exact path; none was read automatically.")
+            }
             if (suggestions.isNotEmpty()) {
                 sb.append("\nClosest matches in $where: ")
-                    .append(suggestions.joinToString(", ") { name ->
-                        val full = if (ancestorRel == ".") name else "$ancestorRel/$name"
-                        val isDir = children.firstOrNull { it.name == name }
-                            ?.let { runCatching { it.isDirectory }.getOrDefault(false) } == true
-                        if (isDir) "$full/" else full
-                    })
+                    .append(suggestions.joinToString(", ") { fullPath(it) })
             }
             if (children.isEmpty()) {
                 sb.append("\n$where is empty.")
@@ -206,7 +240,7 @@ internal object MissingPath {
                 sb.append(children.take(MAX_LISTED).joinToString(", ") { node ->
                     node.name + if (runCatching { node.isDirectory }.getOrDefault(false)) "/" else ""
                 })
-                if (children.size > MAX_LISTED) sb.append(", … and ${children.size - MAX_LISTED} more")
+                if (children.size > MAX_LISTED) sb.append(", and ${children.size - MAX_LISTED} more omitted")
             }
         }
         sb.append("\nDo not retry the same path.")

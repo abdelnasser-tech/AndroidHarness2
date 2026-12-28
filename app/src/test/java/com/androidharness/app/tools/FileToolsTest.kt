@@ -694,7 +694,7 @@ class FileToolsTest {
         repeat(45) { file("f%02d.txt".format(it)).writeText("x") }
         val message = runExpectingFailure(FileInfoTool(), "path" to "zzzzzz.py")
         assertTrue(message, message.contains("contains (45):"))
-        assertTrue(message, message.contains("and 5 more"))
+        assertTrue(message, message.contains("and 35 more omitted"))
         assertFalse(message, message.contains("Closest matches"))
     }
 
@@ -707,6 +707,49 @@ class FileToolsTest {
         assertEquals(emptyList<String>(), MissingPath.closestNames("counts.py", listOf("report.md")))
         assertEquals(1, MissingPath.editDistance("counts", "count"))
         assertEquals(0, MissingPath.editDistance("same", "same"))
+    }
+
+    @Test
+    fun `mixed timestamp suggests unique same prefix slot exact path`() = runBlocking {
+        val dir = file(".harness/screenshots/guides-20261225"); dir.mkdirs()
+        dir.resolve("bone3-s7-1798426724764.png").writeBytes(byteArrayOf(1))
+        dir.resolve("bonefix2-s7-1798489445701.png").writeBytes(byteArrayOf(1))
+        dir.resolve("bonefix2-s8-1798489447658.png").writeBytes(byteArrayOf(1))
+        val message = runExpectingFailure(FileInfoTool(), "path" to ".harness/screenshots/guides-20261225/bonefix2-s7-1798426724764.png")
+        assertTrue(message, message.contains("Likely intended exact path (unique same prefix+slot, different timestamp): .harness/screenshots/guides-20261225/bonefix2-s7-1798489445701.png"))
+        assertTrue(message, message.contains("not read automatically"))
+        assertEquals("bonefix2-s7", MissingPath.coreStem("bonefix2-s7-1798426724764.png"))
+        assertEquals(listOf("bonefix2-s7-1798489445701.png"),
+            MissingPath.sameCoreNames("bonefix2-s7-1798426724764.png",
+                listOf("bone3-s7-1798426724764.png", "bonefix2-s7-1798489445701.png")))
+    }
+
+    @Test
+    fun `ambiguous same prefix slot lists matches without likely path`() = runBlocking {
+        val dir = file("shots"); dir.mkdirs()
+        dir.resolve("bonefix2-s7-1798489445701.png").writeBytes(byteArrayOf(1))
+        dir.resolve("bonefix2-s7-1798489450000.png").writeBytes(byteArrayOf(1))
+        val message = runExpectingFailure(FileInfoTool(), "path" to "shots/bonefix2-s7-1798426724764.png")
+        assertTrue(message, message.contains("Ambiguous same prefix+slot matches (2)"))
+        assertFalse(message, message.contains("Likely intended"))
+    }
+
+    @Test
+    fun `missing path listing caps at ten with omitted count`() = runBlocking {
+        val dir = file("many"); dir.mkdirs()
+        repeat(90) { dir.resolve("f%02d.png".format(it)).writeBytes(byteArrayOf(1)) }
+        val message = runExpectingFailure(FileInfoTool(), "path" to "many/zzzzzz.png")
+        assertTrue(message, message.contains("contains (90):"))
+        assertTrue(message, message.contains("and 80 more omitted"))
+        assertFalse(message, message.contains("f10.png"))
+    }
+
+    @Test
+    fun `capture manifest indexes exact paths`() {
+        val text = CaptureManifest.render(listOf(".harness/screenshots/a-1.jpg", ".harness/screenshots/b-2.jpg"))
+        assertTrue(text, text.contains("1. .harness/screenshots/a-1.jpg"))
+        assertTrue(text, text.contains("2. .harness/screenshots/b-2.jpg"))
+        assertTrue(text, text.contains("do not reconstruct"))
     }
 
     @Test

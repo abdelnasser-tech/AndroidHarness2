@@ -372,6 +372,7 @@ class BrowserReadTool(
                         if (captured.truncated) "The full page exceeds the capture limit; the bottom is truncated." else "The requested capture is complete.")
                 val envelope = Json.parseToJsonElement(inspected.output).jsonObject
                 inspected.copy(output = kotlinx.serialization.json.JsonObject(envelope + mapOf(
+                    "capture_manifest" to kotlinx.serialization.json.JsonPrimitive(CaptureManifest.render(listOf(ref.name))),
                     "truncated" to kotlinx.serialization.json.JsonPrimitive(captured.truncated),
                     "capture_mode" to kotlinx.serialization.json.JsonPrimitive(screenshot))).toString())
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -504,6 +505,20 @@ class BrowserEvalTool(
     }
 }
 
+
+/**
+ * Exact capture manifest: indexed, copyable paths so the model never
+ * reconstructs a timestamped filename from memory (mixed prefix +
+ * old timestamp was the v157 failure). Batch captures list every
+ * path in capture order.
+ */
+internal object CaptureManifest {
+    fun render(paths: List<String>): String = buildString {
+        append("Capture manifest (copy exact path verbatim, do not reconstruct the timestamp):")
+        paths.forEachIndexed { i, path -> append("\n").append(i + 1).append(". ").append(path) }
+    }
+}
+
 /**
  * Captures a screenshot of the current page.
  */
@@ -525,7 +540,8 @@ class BrowserScreenshotTool(
                 ToolResult(
                     true,
                     "Screenshot captured: ${result.relPath} (${result.sizeBytes} bytes). " +
-                        "Saved to workspace and shown in chat transcript.",
+                        "Saved to workspace and shown in chat transcript.\n" +
+                        CaptureManifest.render(listOf(result.relPath)),
                     image = com.androidharness.app.core.ImageRef(result.filename, result.mime),
                 )
             } else {
