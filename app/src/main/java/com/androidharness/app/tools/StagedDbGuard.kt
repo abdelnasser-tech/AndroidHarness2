@@ -215,8 +215,8 @@ internal object ShellErrorClassifier {
         if (wrapperExitCode != 0) return null
         val m = childRc.findAll(stdout + "\n" + stderr).firstOrNull { hit ->
             val label = hit.groupValues[1].lowercase()
-            val expectedProbe = listOf("pm_path", "appop", "pidof", "probe", "dot_")
-                .any { it in label } &&
+            val expectedProbe = label in setOf(
+                "pm_path_rc", "dot_pm_path_rc", "appop_rc", "pidof_rc", "probe_rc") &&
                 (label in command.lowercase() || "expected_nonzero" in command.lowercase() ||
                     "gate_baseline_done" in stdout.lowercase() ||
                     "freeze_done" in stdout.lowercase())

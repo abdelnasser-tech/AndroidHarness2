@@ -216,7 +216,7 @@ internal fun shellStageReadOnlyOrHarmless(stage: String): Boolean {
         when {
             head.command in readOnlyVerbs -> {
                 !(head.command == "find" &&
-                    Regex("-delete|-exec|-fprint").containsMatchIn(segment)) &&
+                    Regex("-delete|-exec|-execdir|-ok|-okdir|-fprint|-fprintf|-fls").containsMatchIn(segment)) &&
                 !(head.command == "date" &&
                     Regex("""\s-[a-z]*s\b|--set""").containsMatchIn(segment)) &&
                     !(head.command in grepFamily &&
@@ -355,7 +355,7 @@ internal fun shellChainFailureNote(
     // baseline into a chain-masking warning.
     if (exitCode == 0 && stages.all { stage ->
             shellStageReadOnlyOrHarmless(stage) ||
-            Regex("^\\s*(echo|printf|content\\s+query|dumpsys|pidof|for|do|done|case|esac|if|then|fi|head|grep|find|date|cat)\\b")
+            Regex("^\\s*(echo|printf|content\\s+query|dumpsys|pidof|for|do|done|case|esac|if|then|fi|head|grep|date|cat)\\b")
                 .containsMatchIn(stage)
         }) return null
     if (joinedBy.none { it == ";" || it == "\n" || it == "&" }) return null

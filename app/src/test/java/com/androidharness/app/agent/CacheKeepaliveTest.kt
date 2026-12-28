@@ -3204,4 +3204,14 @@ class CacheKeepaliveTest {
         assertEquals(0.60, CacheKeepalivePolicy.budgetFraction(
             543, 22, 8, proven, now), 0.0)
     }
+
+    @Test fun `large prefix auto interval caps at dense fifteen`() {
+        val none = CacheKeepalivePolicy.Evidence()
+        assertEquals(45, CacheKeepalivePolicy.nextIntervalMinutes(25, 500, 26, none, 0L))
+        assertEquals(15, CacheKeepalivePolicy.nextIntervalMinutes(
+            25, 500, 26, none, 0L, prefixTokens = 783_016))
+        // User sparse spacing stays exact.
+        assertEquals(45, CacheKeepalivePolicy.nextIntervalMinutes(
+            45, 500, 26, none, 0L, prefixTokens = 783_016))
+    }
 }

@@ -58,6 +58,8 @@ class StagedDbGuardTest {
             "pm_path_rc=1\nGATE_BASELINE_DONE", "Error: No UID for com.dot.gallery",
             "pm path com.dot.gallery; echo pm_path_rc=\$?"))
         assertNotNull(ShellErrorClassifier.maskedChildFailure(0,"python_rc=1","","python3 x.py"))
+        assertNotNull(ShellErrorClassifier.maskedChildFailure(0,
+            "dot_export_rc=1\nGATE_BASELINE_DONE", "", "export; echo dot_export_rc=\$?"))
         assertTrue(StagedDbGuard.packageEnabledRestoreCommands("com.x",0)[0].contains("default-state"))
         assertTrue(StagedDbGuard.packageEnabledRestoreCommands("com.x",4)[0].contains("disable-until-used"))
         assertFalse(StagedDbGuard.recountProtocolComplete(true,true,false,false))

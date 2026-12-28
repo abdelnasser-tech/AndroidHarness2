@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.1-154 (versionCode 194)
+- Keepalive diagnostics now record last ping input/cached tokens, deduped count, ping app version, prefix chars/hash, and exact-prefix flag in problem-cache detail. Ping replays exact captured messages; update/restart rearm already fires immediately within caps.
+- Large prefixes at or above 250k tokens cap auto keepalive spacing at 15m instead of ladder 45m; user sparse spacing and cost caps unchanged.
+- Expected-probe rc allowlist narrowed to exact probe names; find write flags (-execdir/-ok/-fprintf/-fls etc.) no longer count read-only for chain warnings.
+- Frozen prompt, tool schemas, ordering, descriptions, and routing untouched. No new settings.
+
 ## 4.1-153 (versionCode 193)
 - Background root shell SIGINT: monitored command traps INT in outer and subshell, root background route uses background isolation builder, pgid reap returns status (needed SIGKILL, group live after).
 - Structured errors: expected-nonzero pm_path/appop/pidof probe rc no longer false deterministic failure when baseline succeeds; absent package classified terminal expected probe. Independent read-only recount chains suppress chain-masking warning; dependent stages still warn.

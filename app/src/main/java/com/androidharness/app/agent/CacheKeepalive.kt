@@ -362,6 +362,7 @@ internal object CacheKeepalivePolicy {
      */
     val PROBE_LADDER_MINUTES = listOf(20, 25, 30, 45)
     const val PROBE_CAP_MINUTES = 45
+    const val LARGE_PREFIX_TOKENS = 250_000
     const val EVIDENCE_STALE_MS = 30L * 24L * 60L * 60L * 1_000L
     /** Single-eviction ceiling is provisional; decays/retests after this. */
     const val PROVISIONAL_CEILING_TTL_MS = 7L * 24L * 60L * 60L * 1_000L
@@ -504,6 +505,7 @@ internal object CacheKeepalivePolicy {
         now: Long,
         protectionIntervalMinutes: Int = 0,
         noRetention: Boolean = false,
+        prefixTokens: Int = 0,
     ): Int {
         if (protectionIntervalMinutes > 0) return minOf(
             protectionIntervalMinutes, evidenceCapMinutes(evidence, now))
@@ -519,8 +521,13 @@ internal object CacheKeepalivePolicy {
             .coerceIn(0, PROBE_LADDER_MINUTES.lastIndex)
         val ladder = PROBE_LADDER_MINUTES[ladderIndex]
         val proven = minOf(current.provenSurvivalMinutes, PROBE_CAP_MINUTES)
-        return minOf(maxOf(ladder, proven), evidenceCapMinutes(current, now))
-            .coerceAtLeast(1)
+        val interval = minOf(maxOf(ladder, proven), evidenceCapMinutes(current, now))
+        // Large prefixes: one cold return costs far more than dense
+        // cached pings, so auto spacing never stretches past 15m.
+        // Cost caps still bind in the pre-fire gate.
+        return if (prefixTokens >= LARGE_PREFIX_TOKENS) {
+            minOf(interval, DENSE_INTERVAL_MINUTES)
+        } else interval.coerceAtLeast(1)
     }
 
     fun adaptiveIntervalMinutes(
@@ -2204,6 +2211,10 @@ internal data class KeepaliveRecord(
     val lastScheduledGapMin: Int = -1,
     val lastActualGapMin: Int = -1,
     val capFraction: Double = 0.0,
+    val lastDedupedCount: Int = 0,
+    val lastPingAppVersionCode: Int = 0,
+    val lastPrefixChars: Int = 0,
+    val lastPrefixHash: String = "",
 ) {
     fun status(): CacheKeepaliveStatus = CacheKeepaliveStatus(
         state = state, sessionId = sessionId, model = model, pingsSent = pingsSent,
@@ -2251,6 +2262,10 @@ internal data class KeepaliveRecord(
         put("lastScheduledGapMin", lastScheduledGapMin)
         put("lastActualGapMin", lastActualGapMin)
         put("capFraction", capFraction.takeIf { it.isFinite() } ?: 0.0)
+        put("lastDedupedCount", lastDedupedCount)
+        put("lastPingAppVersionCode", lastPingAppVersionCode)
+        put("lastPrefixChars", lastPrefixChars)
+        put("lastPrefixHash", lastPrefixHash)
     }
     companion object {
         fun fromJson(o: org.json.JSONObject): KeepaliveRecord? {
@@ -2314,6 +2329,10 @@ internal data class KeepaliveRecord(
                 lastActualGapMin = o.optInt("lastActualGapMin", -1),
                 capFraction = o.optDouble("capFraction", 0.0)
                     .takeIf { it.isFinite() }?.coerceIn(0.0, 1.0) ?: 0.0,
+                lastDedupedCount = o.optInt("lastDedupedCount").coerceAtLeast(0),
+                lastPingAppVersionCode = o.optInt("lastPingAppVersionCode").coerceAtLeast(0),
+                lastPrefixChars = o.optInt("lastPrefixChars").coerceAtLeast(0),
+                lastPrefixHash = raw("lastPrefixHash"),
             )
         }
     }
@@ -2803,6 +2822,13 @@ class CacheKeepaliveManager(
             "keepaliveLastAgeMin=${ageMin(record.lastPingAt)}",
             "keepaliveLastHit=${"%.1f".format(java.util.Locale.US, record.status().lastHitPercent)}",
             "keepaliveLastCost=${"%.4f".format(java.util.Locale.US, record.lastCostUsd)}",
+            "keepaliveLastInputTokens=${record.lastInputTokens}",
+            "keepaliveLastCachedTokens=${record.lastCachedTokens}",
+            "keepaliveLastDeduped=${record.lastDedupedCount}",
+            "keepaliveLastPingAppVersion=${record.lastPingAppVersionCode}",
+            "keepaliveLastPrefixChars=${record.lastPrefixChars}",
+            "keepaliveLastPrefixHash=${record.lastPrefixHash.take(16)}",
+            "keepalivePrefixExact=${if (record.lastInputTokens > 0 && record.lastPrefixHash.isNotEmpty()) 1 else 0}",
             "keepaliveNextMin=${if (record.nextPingAt > now) ((record.nextPingAt - now + 59_999L) / 60_000L).toInt() else if (record.nextPingAt > 0) ((record.nextPingAt - now) / 60_000L).toInt() else -1}",
             // A ping past its time in any live state means background
             // work has not run or not finished (Doze, force-stop, no
@@ -3344,7 +3370,8 @@ class CacheKeepaliveManager(
                     config, side.options)))
         val interval = CacheKeepalivePolicy.nextIntervalMinutes(
             settings.cacheKeepaliveIntervalMinutes, 0, 0,
-            loadEvidence(), now, noRetention = armNoRetention)
+            loadEvidence(), now, noRetention = armNoRetention,
+            prefixTokens = inputTokens)
         val record = KeepaliveRecord(
             sessionId = sessionId,
             generation = generation,
@@ -3875,6 +3902,12 @@ class CacheKeepaliveManager(
             ((record.nextPingAt - lastActivityAt) / 60_000L).toInt()
         } else record.currentIntervalMinutes.takeIf { it > 0 } ?: -1
         val phaseAtSend = keepalivePhase(record, System.currentTimeMillis())
+        val pingPrefixChars = systemPrompt.length +
+            pingMessages.sumOf { it.text.length } +
+            tools.sumOf { it.name.length + it.description.length }
+        val pingPrefixHash = CachePrefixLogger.snapshot(
+            systemPrompt, tools, pingMessages,
+            current.type.name + "|" + current.baseUrl + "|" + current.model).systemHash
         record = record.copy(
             state = "pinging", nextPingAt = 0L,
             pingStartedAt = System.currentTimeMillis(),
@@ -4211,7 +4244,8 @@ class CacheKeepaliveManager(
         }
         val nextInterval = CacheKeepalivePolicy.nextIntervalMinutes(
             settings.cacheKeepaliveIntervalMinutes, idleElapsedMinutes,
-            fullHitStreak, evidence, pingFinishedAt, protectInterval, noRetention)
+            fullHitStreak, evidence, pingFinishedAt, protectInterval, noRetention,
+            prefixTokens = observed.inputTokens)
         val pingDetail = keepalivePingDetail(
             status.pingsSent + 1, idleGapMinutes, hit, dedupedCount, recoveredDuplicate,
             nextIntervalMinutes = nextInterval,
@@ -4284,6 +4318,10 @@ class CacheKeepaliveManager(
             lastScheduledGapMin = scheduledGapMin,
             lastActualGapMin = idleGapMinutes,
             capFraction = decision.capFraction,
+            lastDedupedCount = dedupedCount,
+            lastPingAppVersionCode = CachePrefixLogger.currentAppVersionCode(),
+            lastPrefixChars = pingPrefixChars,
+            lastPrefixHash = pingPrefixHash,
             // Session-persisted working strip: survives even if the
             // shared registry entry expires mid-idle-period.
             cacheStrip = maxOf(record.cacheStrip, options.cacheStrip),
