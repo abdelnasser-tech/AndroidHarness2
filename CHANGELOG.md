@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.1-147 (versionCode 187)
+- Stream flush ordering: drain and apply now happen under the same per-session buffer lock, and the run finally block flushes the coalesced tail under NonCancellable before cancelling the flush job or removing the buffer, including stop and cancel.
+- Markdown tracker exact prefix validation restored, so mid-string mutations beyond 512 chars cannot reuse stale stable blocks. Chat new-lines remember is unconditional, glyph orbit matches the 2200 ms period, logo idle step count is coerced, URL extraction and visual detection are bucketed and tail-scoped instead of full-text per chunk.
+- Remaining active infinite animations in WithdrawnDraft, ChatTurnIntro, FloatingSubagentDeck, GoalSheet, and SetupScreen are stepped or static. onGloballyPositioned writes in MainHeader, FloatingTaskPill, FloatingSubagentDeck, and MessageComposer only write on change. Scheduled lists carry stable keys and content types.
+- Frozen prompt, tool schemas, and routing untouched. No Immutable spam.
+
 ## 4.1-146 (versionCode 186)
 - Continuous redraw fix: device gfxinfo showed about 128 fps during an active turn. Blinking cursor is now a discrete 500 ms toggle, activity glyph and status logo run on stepped 125 ms clocks, inline activity pulse toggles at 500 ms, sidebar running cookie steps every 200 ms, dot loading steps every 180 ms, stream fade redraws at the 50 ms paced cadence instead of every frame, and unread badge plus loading skeleton plus activity shimmer are static. No infinite transition remains in those active-turn components.
 - Markdown streaming fast paths: follow-up strip returns immediately without the :: sentinel instead of splitting the full answer into lines per reveal, preview directive strip checks its sentinel first, table delimiter regex is hoisted, and the stream tracker verifies append-only growth with head and tail anchors instead of comparing the full previous text. Finalized blocks stay cached, only the trailing tail reparses.

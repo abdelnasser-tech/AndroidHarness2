@@ -18,6 +18,12 @@ class MarkdownFastPathTest {
     }
 
     @Test
+    fun stripDirectivesRemovesActualPreviewDirective() {
+        val text = "answer\n::web-preview{target=\"index.html\"}"
+        assertEquals("answer", WebResourceExtractor.stripDirectives(text))
+    }
+
+    @Test
     fun stripDirectivesFastPathReturnsSameInstanceWithoutSentinel() {
         val text = "preview word but no directive"
         assertSame(text, WebResourceExtractor.stripDirectives(text))

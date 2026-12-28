@@ -104,7 +104,7 @@ fun HarnessActivityLogo(
         var step = 0
         while (true) {
             kotlinx.coroutines.delay(125)
-            step = (step + 1) % (IDLE_PERIOD_MS / 125)
+            step = (step + 1) % (IDLE_PERIOD_MS / 125).coerceAtLeast(1)
             clockState.floatValue = step * 125f / IDLE_PERIOD_MS
         }
     }

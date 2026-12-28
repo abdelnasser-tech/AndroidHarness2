@@ -1459,7 +1459,7 @@ private fun HuliaMicButton(
                 .requiredSize(composerHitSizeDp(size.value.toInt()).dp)
                 // Track window coordinates because opening the recording panel
                 // changes the input height while this gesture is still in progress.
-                .onGloballyPositioned { windowPosition = it.positionInWindow() }
+                .onGloballyPositioned { val next = it.positionInWindow(); if (next != windowPosition) windowPosition = next }
                 .pointerInput(available) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)

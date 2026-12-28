@@ -158,7 +158,7 @@ internal fun FloatingSubagentDock(
         SubagentBubblePositionProvider(gap, edge, bubbleSize, topInset, { savedPosition }) { placement = it }
     }
     val panelHeight = with(density) { (placement?.maxPanelHeight ?: 0).toDp() }.coerceAtLeast(0.dp)
-    Box(Modifier.fillMaxWidth().height(0.dp).onGloballyPositioned { anchorTop = it.positionInWindow().y.toInt() }) {
+    Box(Modifier.fillMaxWidth().height(0.dp).onGloballyPositioned { val next = it.positionInWindow().y.toInt(); if (next != anchorTop) anchorTop = next }) {
         // IME panning can move the text field independently of this popup window.
         // Restore the bubble after typing, rather than drawing over the input controls.
         if (!keyboardOpen && anchorTop >= with(density) { 64.dp.roundToPx() } &&
@@ -466,9 +466,11 @@ private fun SubagentChip(running: Boolean) {
     Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
         Crossfade(running, animationSpec = expressiveEffectsSpec(), label = "Subagent chip") { active ->
             if (active) {
-                val spin = rememberInfiniteTransition(label = "Subagent chip spin")
-                    .animateFloat(0f, 360f, infiniteRepeatable(tween(7000, easing = LinearEasing)), label = "Subagent chip angle")
-                Box(Modifier.size(32.dp).graphicsLayer { rotationZ = spin.value }
+                var spinStep by remember { mutableIntStateOf(0) }
+                LaunchedEffect(Unit) {
+                    while (true) { kotlinx.coroutines.delay(250); spinStep = (spinStep + 1) % 28 }
+                }
+                Box(Modifier.size(32.dp).graphicsLayer { rotationZ = spinStep * (360f / 28f) }
                     .background(scheme.primaryContainer, MaterialShapes.Cookie6Sided.toShape()))
             } else {
                 Box(Modifier.size(32.dp).background(scheme.secondaryContainer, CircleShape))
@@ -494,13 +496,16 @@ private fun SubagentBubbleStatus(status: SubagentStatus) {
                 Icon(Icons.Default.Check, null, Modifier.size(14.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value }, tint = color)
             }
             SubagentStatus.RUNNING -> {
-                val pulse = rememberInfiniteTransition(label = "Subagent status pulse")
-                    .animateFloat(0f, 1f, infiniteRepeatable(tween(1300, easing = LinearOutSlowInEasing)), label = "Subagent status ring")
+                var pulseStep by remember { mutableIntStateOf(0) }
+                LaunchedEffect(Unit) {
+                    while (true) { kotlinx.coroutines.delay(200); pulseStep = (pulseStep + 1) % 7 }
+                }
+                val pulseValue = pulseStep / 6f
                 Box(Modifier.size(6.dp).graphicsLayer {
-                    val grow = 1f + 1.8f * pulse.value
+                    val grow = 1f + 1.8f * pulseValue
                     scaleX = grow
                     scaleY = grow
-                    alpha = (1f - pulse.value) * .55f
+                    alpha = (1f - pulseValue) * .55f
                 }.background(color, CircleShape))
                 Box(Modifier.size(6.dp).background(color, CircleShape))
             }

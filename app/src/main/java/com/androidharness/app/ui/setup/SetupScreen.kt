@@ -606,8 +606,7 @@ private fun HeroMark() {
     val still = animationsOff()
     val pop = remember { Animatable(if (still) 1f else 0.4f) }
     LaunchedEffect(Unit) { pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessLow)) }
-    val spin = if (still) 0f else rememberInfiniteTransition(label = "hero spin").animateFloat(
-        0f, 360f, infiniteRepeatable(tween(24_000, easing = LinearEasing)), label = "hero angle").value
+    val spin = 0f
     Box(
         Modifier.size(168.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value; alpha = pop.value.coerceIn(0f, 1f) },
         contentAlignment = Alignment.Center,
@@ -662,8 +661,7 @@ private fun MorphBadge(done: Boolean, icon: ImageVector, size: Dp, seed: Rounded
         val target = if (done) 1f else 0f
         if (still) progress.snapTo(target) else progress.animateTo(target, spring(dampingRatio = 0.5f, stiffness = Spring.StiffnessLow))
     }
-    val spin = if (still || done) 0f else rememberInfiniteTransition(label = "badge spin").animateFloat(
-        0f, 360f, infiniteRepeatable(tween(if (compact) 18_000 else 30_000, easing = LinearEasing)), label = "badge angle").value
+    val spin = 0f
     val fill by animateColorAsState(if (done) scheme.primary else scheme.primaryContainer, label = "badge fill")
     val ink by animateColorAsState(if (done) scheme.onPrimary else scheme.onPrimaryContainer, label = "badge ink")
     Box(
@@ -800,8 +798,7 @@ private fun ShapeField(progress: Float) {
     val still = animationsOff()
     val scheme = MaterialTheme.colorScheme
     val shift by animateFloatAsState(progress, spring(dampingRatio = 0.9f, stiffness = Spring.StiffnessVeryLow), label = "field shift")
-    val turn = if (still) 0f else rememberInfiniteTransition(label = "field").animateFloat(
-        0f, 360f, infiniteRepeatable(tween(60_000, easing = LinearEasing), RepeatMode.Restart), label = "field turn").value
+    val turn = 0f
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val w = maxWidth
         val h = maxHeight

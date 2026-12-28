@@ -286,7 +286,7 @@ internal fun FloatingTaskDock(sessionKey: String?, todos: List<TodoItem>) {
     }
     val panelHeight = with(density) { (placement?.maxPanelHeight ?: 0).toDp() }.coerceAtLeast(0.dp)
 
-    Box(Modifier.fillMaxWidth().height(0.dp).onGloballyPositioned { anchorTop = it.positionInWindow().y.toInt() }) {
+    Box(Modifier.fillMaxWidth().height(0.dp).onGloballyPositioned { val next = it.positionInWindow().y.toInt(); if (next != anchorTop) anchorTop = next }) {
         if (anchorTop >= with(density) { 64.dp.roundToPx() } &&
             (popupVisibility.currentState || popupVisibility.targetState || !popupVisibility.isIdle)) {
             // The pill's window keeps one size. The open list lives in a window of its own,

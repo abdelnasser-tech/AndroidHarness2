@@ -166,10 +166,7 @@ private fun GoalSegments(goal: GoalState, running: Boolean, modifier: Modifier, 
         else -> goal.turns
     }
     val done = finished.coerceAtMost(goal.turnLimit).toFloat() / goal.turnLimit.coerceAtLeast(1) * segments
-    val pulse = if (running && goal.status == GoalState.Status.ACTIVE) {
-        rememberInfiniteTransition(label = "goal-pulse")
-            .animateFloat(0.35f, 1f, infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "goal-pulse-alpha").value
-    } else 0f
+    val pulse = if (running && goal.status == GoalState.Status.ACTIVE) 0.7f else 0f
     val track = scheme.surfaceContainerHighest
     Canvas(modifier.height(height)) {
         val gap = 2.dp.toPx()
@@ -500,8 +497,7 @@ private fun GoalHero(goal: GoalState, running: Boolean, stalled: Boolean) {
     val scheme = MaterialTheme.colorScheme
     val (tone, icon) = if (stalled) scheme.tertiary to Icons.Outlined.Pause else goalTone(goal.status)
     val working = running && goal.status == GoalState.Status.ACTIVE
-    val spin = if (working) rememberInfiniteTransition(label = "goal-hero")
-        .animateFloat(0f, 360f, infiniteRepeatable(tween(6_000, easing = LinearEasing)), label = "goal-hero-spin").value else 0f
+    val spin = 0f
     Surface(shape = RoundedCornerShape(28.dp), color = scheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -712,9 +708,8 @@ private fun CheckNode(check: GoalCheck) {
 @Composable
 private fun NowNode() {
     val scheme = MaterialTheme.colorScheme
-    val motion = rememberInfiniteTransition(label = "goal-now")
-    val spin by motion.animateFloat(0f, 360f, infiniteRepeatable(tween(4_000, easing = LinearEasing)), label = "goal-now-spin")
-    val breathe by motion.animateFloat(0.86f, 1.06f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "goal-now-scale")
+    val spin = 0f
+    val breathe = 1f
     Box(Modifier.size(NODE), contentAlignment = Alignment.Center) {
         Box(Modifier.matchParentSize().graphicsLayer { rotationZ = spin; scaleX = breathe; scaleY = breathe }
             .background(scheme.primary, MaterialShapes.Cookie9Sided.toShape()))

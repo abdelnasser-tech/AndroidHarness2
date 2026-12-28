@@ -93,6 +93,21 @@ class MarkdownStreamingTest {
         assertEquals("Done **bold** text", stabilizeLiveTail("Done **bold** text"))
     }
 
+    @Test fun midStringMutationBeyond512InvalidatesAndShrinkResets() {
+        val tracker = MarkdownStreamTracker()
+        val head = "a".repeat(600)
+        val before = tracker.update(head + "\n\nTail")
+        val mutated = head.replaceRange(300, 301, "b") + "\n\nTail"
+        val after = tracker.update(mutated)
+        assertTrue(after.revision > before.revision)
+        assertEquals(0, tracker.update("short").stableEnd)
+    }
+
+    @Test fun tableStartUsesHoistedDelimiterRegex() {
+        assertTrue(isTableStart(listOf("| a | b |", "| --- | ---: |"), 0))
+        assertFalse(isTableStart(listOf("| a | b |", "| nope | --- |"), 0))
+    }
+
     @Test fun pacingStopsOnWordBoundaries() {
         val text = "Hello brave world"
         assertEquals(5, wordEnd(text, 0, 2))

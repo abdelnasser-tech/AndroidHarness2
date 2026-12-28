@@ -198,7 +198,7 @@ fun AutomationScreen(
                 if (history.isEmpty()) {
                     item { AutomationEmptyHistory() }
                 } else {
-                    items(history, key = { it.id }) { entry ->
+                    items(history, key = { it.id }, contentType = { "history" }) { entry ->
                         HistoryCard(
                             entry = entry,
                             canRunAgain = tasks.any { it.id == entry.taskId },
@@ -219,7 +219,7 @@ fun AutomationScreen(
                         )
                     }
                 } else {
-                    items(tasks, key = { it.id }) { task ->
+                    items(tasks, key = { it.id }, contentType = { "task" }) { task ->
                         AutomationTaskCard(
                             task = task.copy(projectName = projects.firstOrNull { it.id == task.projectId }?.name ?: task.projectName),
                             onRun = { act { manager.runNow(task.id) } },
@@ -1314,7 +1314,7 @@ private fun AskAiAutomationEditor(
                     }
                 }
             } else {
-                items(turns) { turn -> AutomationAiBubble(turn) }
+                items(turns, key = { it.hashCode() }, contentType = { "turn" }) { turn -> AutomationAiBubble(turn) }
             }
 
             if (busy) {

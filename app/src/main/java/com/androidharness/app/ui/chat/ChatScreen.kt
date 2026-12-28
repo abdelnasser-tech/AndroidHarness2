@@ -985,7 +985,7 @@ private fun ChatScreenContent(
             startAtSources = webPreviewUrl == null,
             workspace = fs,
             messages = state.messages,
-            additionalLinks = remember(state.streamingText) {
+            additionalLinks = remember(state.streamingText?.length?.div(512)) {
                 com.androidharness.app.core.WebResourceExtractor.extractUrls(state.streamingText.orEmpty())
             },
             browserController = viewModel.container.browser,
@@ -2091,8 +2091,9 @@ private fun ChatScreenContent(
                 val rumbleBreath = rememberRumbleFlow(appSettings.rumbleStyle)
                 // Chat only: prose streaming in breathes one way, a rich visual being written another.
                 val flowing = state.conversation.isChat && state.busy && !state.streamingCommitted && !state.streamingText.isNullOrBlank()
-                val streamingVisual = flowing && remember(state.streamingText) {
-                    RichResponse.isBuildingVisual(ChatRichResponse.normalize(state.streamingText.orEmpty(), true))
+                val streamingVisual = flowing && remember(state.streamingText?.length?.div(256), state.streamingText?.takeLast(64)) {
+                    val tail = state.streamingText.orEmpty().takeLast(8192)
+                    RichResponse.isBuildingVisual(ChatRichResponse.normalize(tail, true))
                 }
                 val rumbleFlowPhase = when {
                     !flowing || !appSettings.rumbleFlow || !appSettings.rumbleInChat -> null
@@ -3121,8 +3122,8 @@ private fun ChatScreenContent(
                 // Only scan for the away-from-bottom badge. Counting lines over
                 // the full reply on every streaming recomposition was O(N)
                 // work for a badge that is usually hidden.
-                val newLines = if (!showJumpToLatest) 0 else remember(latestReplyId, latestReply.length, awayFrom) {
-                    awayFrom?.let { (id, length) ->
+                val newLines = remember(showJumpToLatest, latestReplyId, latestReply.length, awayFrom) {
+                    if (!showJumpToLatest) 0 else awayFrom?.let { (id, length) ->
                         (if (id == latestReplyId) latestReply.drop(length) else latestReply).lines().count { it.isNotBlank() }
                     } ?: 0
                 }

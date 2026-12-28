@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -81,8 +82,11 @@ internal fun ChatTurnIntro(started: Boolean, onFinished: () -> Unit, modifier: M
         delay(260)
         finished()
     }
-    val spin by rememberInfiniteTransition(label = "Intro arc").animateFloat(
-        0f, 360f, infiniteRepeatable(tween(1_100, easing = LinearEasing), RepeatMode.Restart), label = "Intro arc angle")
+    var spinStep by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) { delay(125); spinStep = (spinStep + 1) % 9 }
+    }
+    val spin = spinStep * 40f
     Row(
         // Matches the live row's header: 4dp inset, 40dp tall.
         modifier.fillMaxWidth().heightIn(min = 40.dp).padding(horizontal = 4.dp).semantics { contentDescription = WORDMARK },

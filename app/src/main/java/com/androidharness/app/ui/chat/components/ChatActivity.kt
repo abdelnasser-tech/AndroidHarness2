@@ -821,7 +821,7 @@ private fun ChatActivityGlyph(name: String?, live: Boolean, motion: Boolean) {
                 tick = (tick + 1) % 48
             }
         }
-        angle = (tick * 45f) % 360f
+        angle = (tick * 360f * 125f / 2200f) % 360f
         sparkleHop = if (tick % 8 in 2..3) -1f else 0f
         starBlink = if (tick % 16 == 8) 0.15f else 1f
         searchX = if (tick % 8 in 2..4) -3f else 0f

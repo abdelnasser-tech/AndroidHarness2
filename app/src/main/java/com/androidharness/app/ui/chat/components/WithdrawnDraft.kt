@@ -17,7 +17,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -40,8 +44,11 @@ import com.androidharness.app.ui.chat.rich.RichResponseContent
 @Composable
 internal fun WithdrawnDraft(text: String) {
     val scheme = MaterialTheme.colorScheme
-    val pulse by rememberInfiniteTransition(label = "Draft pulse").animateFloat(
-        0.35f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "Draft pulse alpha")
+    var pulseOn by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        while (true) { kotlinx.coroutines.delay(500); pulseOn = !pulseOn }
+    }
+    val pulse = if (pulseOn) 1f else 0.35f
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(Modifier.size(7.dp).graphicsLayer { alpha = pulse }.background(scheme.primary, CircleShape))

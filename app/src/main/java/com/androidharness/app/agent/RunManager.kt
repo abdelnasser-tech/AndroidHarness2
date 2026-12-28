@@ -498,40 +498,31 @@ class RunManager(
      */
     private fun flushDeltas(sessionId: String) {
         val buf = buffer(sessionId) ?: return
-        var textOut: String? = null
-        var thinkingOut: String? = null
+        // Drain and apply under the same per-session buffer lock. Draining
+        // first and applying after releasing the lock let a later flush
+        // overtake an earlier one and reorder streamed text.
         synchronized(buf) {
             if (!buf.dirty) return
-            if (buf.text.isNotEmpty()) {
-                textOut = buf.text.toString()
-                buf.text.setLength(0)
-            }
-            if (buf.thinking.isNotEmpty()) {
-                thinkingOut = buf.thinking.toString()
-                buf.thinking.setLength(0)
-            }
+            val text = if (buf.text.isNotEmpty()) buf.text.toString().also { buf.text.setLength(0) } else null
+            val thinking = if (buf.thinking.isNotEmpty()) buf.thinking.toString().also { buf.thinking.setLength(0) } else null
             buf.dirty = false
-        }
-        val text = textOut
-        val thinking = thinkingOut
-        if (text == null && thinking == null) return
-        stateOf(sessionId).update { st ->
-            st.copy(
-                activity = st.activity?.let { activity ->
-                    val now = System.currentTimeMillis()
-                    activity.stream(
-                        now,
-                        if (text != null) "text delta" else "thinking delta",
-                        outputChars = (st.streamingText?.length ?: 0) + (text?.length ?: 0),
-                        thinkingChars = (st.streamingThinking?.length ?: 0) + (thinking?.length ?: 0),
-                    ).queue(now, runCatching { controls.flow(sessionId).value.queue.size }.getOrDefault(activity.queuedCount))
-                },
-                // An iteration that starts streaming gets a stable id up front;
-                // the commit reuses it so the UI's live bubble becomes the row.
-                liveMessageId = st.liveMessageId ?: UUID.randomUUID().toString(),
-                streamingText = if (text != null) (st.streamingText ?: "") + text else st.streamingText,
-                streamingThinking = if (thinking != null) (st.streamingThinking ?: "") + thinking else st.streamingThinking,
-            )
+            if (text == null && thinking == null) return
+            stateOf(sessionId).update { st ->
+                st.copy(
+                    activity = st.activity?.let { activity ->
+                        val now = System.currentTimeMillis()
+                        activity.stream(
+                            now,
+                            if (text != null) "text delta" else "thinking delta",
+                            outputChars = (st.streamingText?.length ?: 0) + (text?.length ?: 0),
+                            thinkingChars = (st.streamingThinking?.length ?: 0) + (thinking?.length ?: 0),
+                        ).queue(now, runCatching { controls.flow(sessionId).value.queue.size }.getOrDefault(activity.queuedCount))
+                    },
+                    liveMessageId = st.liveMessageId ?: UUID.randomUUID().toString(),
+                    streamingText = if (text != null) (st.streamingText ?: "") + text else st.streamingText,
+                    streamingThinking = if (thinking != null) (st.streamingThinking ?: "") + thinking else st.streamingThinking,
+                )
+            }
         }
     }
 
@@ -1018,6 +1009,9 @@ class RunManager(
                 live.update { it.copy(error = e.message ?: "Unexpected error") }
             } finally {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                // Flush any coalesced tail before cancelling the flush
+                // job or removing the buffer, including on stop/cancel.
+                flushDeltas(sid)
                 mcp?.releaseWorkspaceTools("$sid:$turnId")
                 compactionSnapshots.remove(sid)
                 flushJob?.cancel()

@@ -657,7 +657,7 @@ internal fun HeaderThinkingControl(
         .coerceIn(edgeMargin.toFloat(), (windowWidth - edgeMargin - menuWidth).coerceAtLeast(edgeMargin).toFloat())
     val horizontalOffset = if (layoutDirection == LayoutDirection.Ltr) menuLeft - anchorBounds.left
         else anchorBounds.right - menuLeft - menuWidth
-    Box(Modifier.onGloballyPositioned { anchorBounds = it.boundsInWindow() }) {
+    Box(Modifier.onGloballyPositioned { val next = it.boundsInWindow(); if (next != anchorBounds) anchorBounds = next }) {
         // The visible badge stays small; clickable expands its touch target as needed.
         Box(
             Modifier.widthIn(max = 148.dp).heightIn(min = 36.dp).clip(RoundedCornerShape(if (LocalHarnessGlass.current.mode != HarnessGlassMode.OFF) 100.dp else 8.dp)).clickable { onMenuChange(true) },
