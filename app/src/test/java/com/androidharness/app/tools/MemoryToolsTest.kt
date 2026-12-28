@@ -56,7 +56,7 @@ class MemoryToolsTest {
 
     @Test
     fun `memory_write refuses topics that would be silently renamed`() = runBlocking {
-        for (bad in listOf("../../etc", "a/b", "GitHub Workflows", "Kotlin-Style", "..")) {
+        for (bad in listOf("../../etc", "a/b", "GitHub Workflows", "..")) {
             try {
                 run(MemoryWriteTool(), "content" to "x", "topic" to bad)
                 error("expected ToolFailure for '$bad'")
@@ -70,6 +70,9 @@ class MemoryToolsTest {
         // Nothing escaped the memory dir under laundered names.
         val dir = tmp.root.resolve(".harness/memory")
         assertTrue(!dir.exists() || dir.list().isNullOrEmpty())
+        // Case-only topics normalize deterministically instead of refusing.
+        val normalized = run(MemoryWriteTool(), "content" to "x", "topic" to " Kotlin-Style ")
+        assertTrue(normalized.output.contains("kotlin-style.md"))
     }
 
     // --- memory_read ----------------------------------------------------------
