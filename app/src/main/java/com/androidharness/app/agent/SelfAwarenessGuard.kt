@@ -535,8 +535,13 @@ internal object SelfAwarenessGuard {
             "logs, dumpsys, package/UID probes via app/root/Shizuku shell; 3 intents, deep links, content providers, " +
             "settings, service/activity manager commands; 4 accessibility semantic actions or read-only UI hierarchy; " +
             "5 screenshot vision/OCR for verification. Call env_status if capability is uncertain. " +
-            "If those routes are checked, proven unavailable, or unsafe, retry the UI automation with the foreground " +
-            "app verified, bounded steps, stop on app change, and verify the result by non-UI evidence where possible."
+            "Split read-only discovery from UI automation into separate calls: never bundle vault/file/log " +
+            "reads and coordinate taps or swipes in one shell call, because this guard blocks the whole call " +
+            "including the read-only part. This block is a steer, not a final answer: execute the recovery " +
+            "in this same turn instead of ending on the block. If those routes are checked, proven " +
+            "unavailable, or unsafe, state that check, then retry the UI automation in its own call with " +
+            "the foreground app verified, bounded steps, stop on app change, and verify the result by " +
+            "non-UI evidence where possible."
 
     /** Route selection fixture: first applicable route wins, UI automation last. */
     enum class Route { DIRECT, DATA, INTENT, ACCESSIBILITY, SCREENSHOT, UI_AUTOMATION }

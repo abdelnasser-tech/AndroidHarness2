@@ -286,7 +286,8 @@ internal object ShellErrorClassifier {
                         "retry the background route")
             "attributeerror" in lower && "nonetype" in lower ->
                 Classified(Kind.TERMINAL,
-                    "Python nullable JSON field used unguarded (AttributeError on NoneType)",
+                    "Python None value used unguarded (AttributeError on NoneType; " +
+                        "often a nullable field, not always JSON)",
                     "filter None / guard with (value or \"\") or isinstance(value, str) " +
                         "before .endswith/.strip/etc, then rerun the read-only parse")
             "database is locked" in lower || "database table is locked" in lower ||

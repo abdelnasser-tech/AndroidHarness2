@@ -32,7 +32,11 @@ internal object VerificationEvidence {
     private val checkTools = setOf("read_file", "file_info", "list_dir", "search_files",
         "grep", "read_image", "env_status", "doctor", "file_history", "search_chats")
     private val tokenStop = setOf("shell", "device", "owner", "exit", "code", "stdout",
-        "stderr", "true", "false", "echo", "printf", "command", "path", "file", "the", "and")
+        "stderr", "true", "false", "echo", "printf", "command", "path", "file", "the", "and",
+        // Common non-distinctive directory/tool/extension tokens: sharing
+        // /tmp or python3 must never make two commands "relevant".
+        "tmp", "sdcard", "data", "bin", "lib", "python3", "python", "cat", "grep",
+        "log", "json", "png", "app", "storage", "emulated", "usr", "etc", "var")
     private fun tokens(text: String): Set<String> =
         Regex("[a-z0-9_./-]+").findAll(text.lowercase()).map { it.value.trim('.', '/', '-') }
             .filter { it.length >= 3 && it !in tokenStop }.toSet()
@@ -66,7 +70,10 @@ internal object VerificationEvidence {
                 if (!message.isError && call.name in checkTools &&
                     (pendingFailures.isNotEmpty() ||
                         checks.values.any { it.status == CheckStatus.FAILED })) {
-                    val probe = call.argumentsJson + " " + message.text.take(2000)
+                    // Arguments only, never result body free text: a
+                    // read_file body merely mentioning app.apk must not
+                    // clear a failed pm install.
+                    val probe = call.argumentsJson
                     val clearedPending = pendingFailures.filter { relevant(it, probe) }
                     val clearedChecks = checks.entries.filter {
                         it.value.status == CheckStatus.FAILED && relevant(it.key, probe)

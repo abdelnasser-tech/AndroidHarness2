@@ -800,4 +800,113 @@ class LoopGuardTest {
                 ok(QuestionAutoContinue.answeredToolResult(answer))))
         }
     }
+
+    // -- Hypothesis-thrash research escalation gate (v161) --
+
+    private fun edit(path: String, content: String) = call(
+        "edit_file",
+        "{\"path\":${jsonString(path)},\"old_string\":${jsonString("old $content")}," +
+            "\"new_string\":${jsonString("new $content")}}",
+    )
+
+    private fun verifyShell(command: String) = shell(command)
+
+    @Test fun twoFailedHypothesesOnSameTargetFireResearchSteer() {
+        val guard = LoopGuard()
+        assertStage(LoopGuardStage.NONE,
+            round(guard, edit("src/Renderer.kt", "a"), ok("edited Renderer a")))
+        assertStage(LoopGuardStage.NONE,
+            round(guard, verifyShell("grep -n clip src/Renderer.kt"),
+                err("line 171 offset 31.8px still clipped, verification failed")))
+        assertStage(LoopGuardStage.NONE,
+            round(guard, edit("src/Renderer.kt", "b"), ok("edited Renderer b")))
+        // Shifting line numbers/offsets must not fork the counter.
+        val steer = round(guard, verifyShell("grep -n caption src/Renderer.kt"),
+            err("line 204 offset 12.1px still clipped, verification failed"))
+        assertStage(LoopGuardStage.STEER, steer)
+        assertEquals(LoopGuardReason.HYPOTHESIS_THRASH, steer.reason)
+        assertTrue(steer.note.contains("web_search"))
+        assertTrue(steer.note.contains("web_fetch"))
+        assertTrue(steer.note.contains("no source found"))
+        assertTrue(steer.note.contains("cite"))
+        assertEquals(1, guard.hypothesisSteerCount)
+    }
+
+    @Test fun differentTargetsDoNotAccumulateThrash() {
+        val guard = LoopGuard()
+        round(guard, edit("src/Alpha.kt", "a"), ok("edited Alpha"))
+        round(guard, verifyShell("grep -n x src/Alpha.kt"), err("still failing alpha"))
+        round(guard, edit("src/Beta.kt", "b"), ok("edited Beta"))
+        val verdict = round(guard, verifyShell("grep -n y src/Beta.kt"), err("still failing beta"))
+        assertFalse(verdict.reason == LoopGuardReason.HYPOTHESIS_THRASH)
+    }
+
+    @Test fun verifiedFixClearsThrashStrikes() {
+        val guard = LoopGuard()
+        round(guard, edit("src/Renderer.kt", "a"), ok("edited a"))
+        round(guard, verifyShell("grep -n clip src/Renderer.kt"), err("still clipped"))
+        round(guard, edit("src/Renderer.kt", "b"), ok("edited b"))
+        round(guard, verifyShell("grep -n caption src/Renderer.kt"),
+            ok("caption verified fixed, now matches reading view"))
+        round(guard, edit("src/Renderer.kt", "c"), ok("edited c"))
+        val verdict = round(guard, verifyShell("grep -n clip2 src/Renderer.kt"),
+            err("still clipped again"))
+        assertFalse(verdict.reason == LoopGuardReason.HYPOTHESIS_THRASH)
+    }
+
+    @Test fun threeEditsSameTargetWithoutVerifiedFixSteer() {
+        val guard = LoopGuard()
+        round(guard, edit("src/Renderer.kt", "a"), ok("edited a"))
+        round(guard, edit("src/Renderer.kt", "b"), ok("edited b"))
+        val steer = round(guard, edit("src/Renderer.kt", "c"), ok("edited c"))
+        assertStage(LoopGuardStage.STEER, steer)
+        assertEquals(LoopGuardReason.HYPOTHESIS_THRASH, steer.reason)
+    }
+
+    @Test fun thirdPartyTargetSteersAfterFirstFailedHypothesis() {
+        val guard = LoopGuard()
+        round(guard, edit("ZNotes/.obsidian/snippets/pure-black-red.css", "a"), ok("edited css a"))
+        val steer = round(guard, call("read_screen", "{}"),
+            ok("screenshot shows caption still clipped under the embed"))
+        assertStage(LoopGuardStage.STEER, steer)
+        assertEquals(LoopGuardReason.HYPOTHESIS_THRASH, steer.reason)
+    }
+
+    @Test fun researchCompletionCapsSteerAtOncePerKey() {
+        val guard = LoopGuard()
+        round(guard, edit("src/Renderer.kt", "a"), ok("edited a"))
+        round(guard, verifyShell("grep -n clip src/Renderer.kt"), err("still clipped"))
+        round(guard, edit("src/Renderer.kt", "b"), ok("edited b"))
+        val steer = round(guard, verifyShell("grep -n caption src/Renderer.kt"),
+            err("still clipped"))
+        assertEquals(LoopGuardReason.HYPOTHESIS_THRASH, steer.reason)
+        // Real research runs and finds nothing usable: accepted, and
+        // the same key never re-steers this turn.
+        round(guard, call("web_search", "{\"query\":\"renderer clip known issue\"}"),
+            ok("search results with no usable solution for this clip"))
+        round(guard, call("web_fetch", "{\"url\":\"https://example.com/docs\"}"),
+            ok("fetched docs page, nothing usable, no source found"))
+        round(guard, edit("src/Renderer.kt", "c"), ok("edited c"))
+        round(guard, verifyShell("grep -n clip3 src/Renderer.kt"), err("still clipped"))
+        round(guard, edit("src/Renderer.kt", "d"), ok("edited d"))
+        val verdict = round(guard, verifyShell("grep -n clip4 src/Renderer.kt"),
+            err("still clipped"))
+        assertFalse(verdict.reason == LoopGuardReason.HYPOTHESIS_THRASH)
+        assertEquals(1, guard.hypothesisSteerCount)
+    }
+
+    @Test fun trivialLocalScriptBugsDoNotFireResearchSteer() {
+        val guard = LoopGuard()
+        round(guard, edit("tools/parse.py", "a"), ok("edited parse a"))
+        round(guard, shell("python3 tools/parse.py"),
+            err("SyntaxError: invalid syntax at line 4"))
+        round(guard, edit("tools/parse.py", "b"), ok("edited parse b"))
+        round(guard, shell("python3 tools/parse.py --verbose"),
+            err("NameError: name 'rows' is not defined"))
+        round(guard, edit("tools/parse.py", "c"), ok("edited parse c"))
+        val verdict = round(guard, shell("python3 tools/parse.py --all"),
+            err("AttributeError: 'NoneType' object has no attribute 'strip'"))
+        assertFalse(verdict.reason == LoopGuardReason.HYPOTHESIS_THRASH)
+        assertEquals(0, guard.hypothesisSteerCount)
+    }
 }

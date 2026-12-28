@@ -45,6 +45,7 @@ enum class LoopGuardReason {
     TOOL_DISCOVERY,
     ANSWER_ONLY_IGNORED,
     QUESTION_AUTO_CONTINUE,
+    HYPOTHESIS_THRASH,
 }
 
 data class LoopGuardVerdict(
@@ -187,6 +188,36 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
      *  second silence into a decision. */
     private var autoAnsweredAsks = 0
 
+    /**
+     * Hypothesis-thrash state, deliberately outside progress epochs:
+     * an edit is hard progress and a verify round with new DOM/pixel
+     * data is soft progress, so epoch counters reset every cycle and
+     * 50+ rounds of local hypothesis iteration never steered (the
+     * Obsidian embed-caption incident). Keyed by normalized target
+     * path, never raw error strings, so shifting line numbers or
+     * DOM/pixel offsets cannot fork or reset the counter. Only a
+     * verified fix or completed research clears a key; new
+     * diagnostic data alone does not.
+     */
+    private data class ThrashState(
+        var edits: Int = 0,
+        var failedHypotheses: Int = 0,
+        var steered: Boolean = false,
+        var researchSearch: Boolean = false,
+        var researchFetch: Boolean = false,
+        var awaitingVerify: Boolean = false,
+        var thirdParty: Boolean = false,
+    )
+    private val thrashByTarget = LinkedHashMap<String, ThrashState>()
+    /** Keys whose research steer already fired and research completed
+     *  (or no source was found): never re-steer the same key in the
+     *  same turn, so the gate cannot loop. */
+    private val thrashCompleted = LinkedHashSet<String>()
+    private var lastEditTarget: String? = null
+    /** Research steers fired this turn; the final report names it. */
+    var hypothesisSteerCount: Int = 0
+        private set
+
     fun reset() {
         synchronized(this) {
             epoch = 0
@@ -213,6 +244,10 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
             uselessCounts.clear()
             breakerCounts.clear()
             autoAnsweredAsks = 0
+            thrashByTarget.clear()
+            thrashCompleted.clear()
+            lastEditTarget = null
+            hypothesisSteerCount = 0
         }
     }
 
@@ -266,6 +301,18 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
                 LoopGuardReason.ANSWER_ONLY_IGNORED,
                 "Tool calls continued after the answer-only instruction",
             )
+        }
+
+        // Hypothesis thrash is judged before progress handling: edits
+        // and fresh verify data are progress, and that is exactly what
+        // laundered local iteration. The steer consumes no strike and
+        // never escalates, so the research calls it asks for can run.
+        thrashSignal(calls, results)?.let { signal ->
+            appendRound(infos, text, thinking)
+            hypothesisSteerCount += 1
+            stage = LoopGuardStage.STEER
+            lastReason = LoopGuardReason.HYPOTHESIS_THRASH
+            return verdict(LoopGuardStage.STEER, LoopGuardReason.HYPOTHESIS_THRASH, signal)
         }
 
         if (infos.isNotEmpty()) {
@@ -454,16 +501,26 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
     }
 
     private fun verdict(stage: LoopGuardStage, reason: LoopGuardReason, detail: String): LoopGuardVerdict {
-        val note = when (stage) {
-            LoopGuardStage.NONE -> ""
-            LoopGuardStage.STEER -> "[Loop guard] $detail with no progress since the last " +
+        val note = when {
+            stage == LoopGuardStage.STEER && reason == LoopGuardReason.HYPOTHESIS_THRASH ->
+                "[Research escalation] $detail. Stop local iteration and research before " +
+                    "the next edit: run web_search and web_fetch for known solutions first " +
+                    "(official docs, GitHub issues, forum threads for the exact third-party " +
+                    "behavior), read at least one real source page, then state which source " +
+                    "supports the next hypothesis or plainly say no source found. The next " +
+                    "edit must cite that source or the no-source finding. Carve-out: purely " +
+                    "local deterministic bugs (SyntaxError, NameError, AttributeError on None " +
+                    "in a one-off script) are exempt; this steer is for real API/platform " +
+                    "unknowns. State in your final report that this research steer fired."
+            stage == LoopGuardStage.NONE -> ""
+            stage == LoopGuardStage.STEER -> "[Loop guard] $detail with no progress since the last " +
                 "change or new result. " + steerAdvice(reason)
-            LoopGuardStage.ANSWER_ONLY -> "[Loop guard] $detail again after a steer. " +
+            stage == LoopGuardStage.ANSWER_ONLY -> "[Loop guard] $detail again after a steer. " +
                 "No more tool calls this turn except a final todo_write to close the task list silently. " +
                 "Give the substantive final answer now from evidence already gathered, leading with the outcome, " +
                 "findings, changes, and verification, and name any blocker plainly. Task list status is at most " +
                 "one short trailing line; never answer with status only."
-            LoopGuardStage.STOP -> "[Loop guard] $detail. Stop this turn instead of " +
+            else -> "[Loop guard] $detail. Stop this turn instead of " +
                 "looping. Summarize what is done, what is blocked, and the next step."
         }
         return LoopGuardVerdict(stage, reason, note, epoch, strikes,
@@ -506,6 +563,144 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         else ->
             "Do not repeat it. Use the result already in context, try a materially " +
                 "different approach, or answer and name the blocker."
+    }
+
+    /**
+     * Hypothesis-thrash detector. Returns steer detail when a target
+     * crosses the threshold this round, else null. Thresholds: 2
+     * failed hypotheses (edit applied, verification still failing) or
+     * 3 edits to the same target without a verified fix; unfamiliar
+     * third-party targets steer after the first failed hypothesis,
+     * before the second edit. One steer per key per turn.
+     */
+    private fun thrashSignal(
+        calls: List<ToolCallData>,
+        results: Map<String, ToolResult>,
+    ): String? {
+        var signal: String? = null
+        for (call in calls) {
+            val result = results[call.id]
+            val args = parseArgs(call.argumentsJson)
+            when (call.name) {
+                "web_search" -> thrashByTarget.values.forEach {
+                    if (it.steered) it.researchSearch = true
+                }
+                "web_fetch", "browser_read" -> thrashByTarget.values.forEach {
+                    if (it.steered) it.researchFetch = true
+                }
+            }
+            // Research done (search plus at least one fetched source
+            // page, usable or not): accept the source-backed change or
+            // the explicit no-source finding and never re-steer this
+            // key in this turn.
+            val researched = thrashByTarget.entries
+                .filter { it.value.steered && it.value.researchSearch && it.value.researchFetch }
+                .map { it.key }
+            for (key in researched) {
+                thrashByTarget.remove(key)
+                thrashCompleted += key
+                if (lastEditTarget == key) lastEditTarget = null
+            }
+
+            val editTarget = editTargetOf(call, args)
+            if (editTarget != null) {
+                if (result?.ok == false) continue
+                val key = normalizeThrashKey(editTarget)
+                if (key in thrashCompleted) continue
+                val state = thrashByTarget.getOrPut(key) { ThrashState() }
+                while (thrashByTarget.size > MAX_SEEN) {
+                    val it = thrashByTarget.iterator(); it.next(); it.remove()
+                }
+                state.edits += 1
+                state.awaitingVerify = true
+                if (isThirdPartyTarget(key, call.argumentsJson)) state.thirdParty = true
+                lastEditTarget = key
+                if (!state.steered && state.edits >= THRASH_EDIT_THRESHOLD) {
+                    state.steered = true
+                    signal = signal ?: "${state.edits} edits to $key without a verified fix"
+                }
+                continue
+            }
+
+            // Verification of the most recent edit: any substantive
+            // non-edit, non-research, non-todo call while a fix is
+            // awaiting verification. New diagnostic data alone clears
+            // nothing; only the outcomes below move the counter.
+            val key = lastEditTarget ?: continue
+            val state = thrashByTarget[key] ?: continue
+            if (!state.awaitingVerify) continue
+            if (call.name in setOf("todo_write", "ask_user", "web_search", "web_fetch")) continue
+            val output = result?.output.orEmpty()
+            val command = stringArg(args, "command", "cmd", "script").orEmpty()
+            state.awaitingVerify = false
+            when {
+                isTrivialLocalBug(key, command, output) -> {
+                    // Local deterministic typo class: this hypothesis
+                    // does not count toward thrash at all.
+                    state.edits = maxOf(0, state.edits - 1)
+                }
+                result?.ok == true && VERIFY_SUCCESS.containsMatchIn(output) -> {
+                    // Verified fix clears the key outright.
+                    thrashByTarget.remove(key)
+                    if (lastEditTarget == key) lastEditTarget = null
+                }
+                result?.ok == false || VERIFY_FAILURE.containsMatchIn(output) -> {
+                    state.failedHypotheses += 1
+                    val threshold = if (state.thirdParty) 1 else THRASH_FAILED_THRESHOLD
+                    if (!state.steered && state.failedHypotheses >= threshold) {
+                        state.steered = true
+                        signal = signal ?: "${state.failedHypotheses} failed " +
+                            "hypotheses on $key (edit applied, verification still failing)"
+                    }
+                }
+                else -> {
+                    // Neutral diagnostic round: strikes stand.
+                }
+            }
+        }
+        return signal
+    }
+
+    /** Normalized target/symptom key: path only, offsets stripped. */
+    private fun normalizeThrashKey(target: String): String {
+        var key = target.trim().trim('"', '\'').replace('\\', '/').lowercase()
+        key = key.substringBefore('#')
+        key = key.replace(Regex(":\\d+(:\\d+)?$"), "")
+        key = key.replace(Regex("/{2,}"), "/")
+        while (key.startsWith("./")) key = key.removePrefix("./")
+        if (key.length > 1) key = key.removeSuffix("/")
+        return key
+    }
+
+    private fun editTargetOf(call: ToolCallData, args: Map<String, Any?>): String? {
+        if (call.name in EDIT_TOOLS) {
+            return stringArg(args, "path", "file_path", "filepath", "file", "destination", "target")
+        }
+        if (call.name in SHELL_TOOLS) {
+            val command = stringArg(args, "command", "cmd", "script") ?: return null
+            // sed -i ... file / tee file / cp|mv src dst / > file
+            Regex("""\bsed\s+(?:-\S+\s+)*-i\S*\s+(?:'[^']*'|"[^"]*"|\S+)\s+(\S+)""")
+                .find(command)?.let { return it.groupValues[1] }
+            Regex("""\btee\s+(?:-\S+\s+)*(\S+)""").find(command)?.let { return it.groupValues[1] }
+            Regex("""\b(?:cp|mv)\s+(?:-\S+\s+)*\S+\s+(\S+)""")
+                .find(command)?.let { return it.groupValues[1] }
+            Regex("""(?<!\d)>\s*([^\s;|&]+)""").find(command)?.let {
+                val target = it.groupValues[1]
+                if (target != "/dev/null") return target
+            }
+        }
+        return null
+    }
+
+    private fun isThirdPartyTarget(key: String, argumentsJson: String): Boolean {
+        val haystack = key + " " + argumentsJson.lowercase()
+        return THIRD_PARTY_MARKERS.any { it in haystack }
+    }
+
+    private fun isTrivialLocalBug(key: String, command: String, output: String): Boolean {
+        if (!TRIVIAL_LOCAL_ERROR.containsMatchIn(output)) return false
+        return key.endsWith(".py") || "python" in command.lowercase() ||
+            key.substringAfterLast('/').contains("script")
     }
 
     private fun appendRound(infos: List<CallEntry>, text: String, thinking: String) {
@@ -1448,6 +1643,33 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         private const val MIN_SENTENCE_CHARS = 30
         private const val SENTENCE_REPEAT_THRESHOLD = 4
         private const val DISCOVERY_STEER_ROUNDS = 3
+        private const val THRASH_FAILED_THRESHOLD = 2
+        private const val THRASH_EDIT_THRESHOLD = 3
+        private val EDIT_TOOLS = setOf(
+            "edit_file", "write_file", "multi_edit", "apply_patch",
+            "move_file", "delete_file", "create_dir", "file_restore",
+        )
+        /** Targets whose behavior is another app's rendering/API, not
+         *  this codebase: research after the first failed hypothesis. */
+        private val THIRD_PARTY_MARKERS = listOf(
+            ".obsidian", "obsidian", "codemirror", "cm6", "/plugins/",
+            "internal-embed", ".css", "snippet",
+        )
+        private val VERIFY_FAILURE = Regex(
+            "still failing|still clipped|still broken|still wrong|not fixed|" +
+                "verification failed|verify failed|mismatch|does not match|" +
+                "no improvement|unchanged after|\\bFAIL\\b|failed verification",
+            RegexOption.IGNORE_CASE,
+        )
+        private val VERIFY_SUCCESS = Regex(
+            "verified fixed|fix verified|verification passed|verify passed|" +
+                "now matches|no longer clipped|no longer failing|all checks pass|" +
+                "verified:.*(?:fixed|pass|match)",
+            RegexOption.IGNORE_CASE,
+        )
+        private val TRIVIAL_LOCAL_ERROR = Regex(
+            "SyntaxError|NameError|AttributeError.*NoneType|IndentationError",
+        )
         /** Explicit no-result success, matched on normalized text (numbers
          *  already folded to #). Strong phrases anywhere; weaker words
          *  only anchored at the start, so a substantive result that merely

@@ -372,7 +372,7 @@ class BrowserReadTool(
                         if (captured.truncated) "The full page exceeds the capture limit; the bottom is truncated." else "The requested capture is complete.")
                 val envelope = Json.parseToJsonElement(inspected.output).jsonObject
                 inspected.copy(output = kotlinx.serialization.json.JsonObject(envelope + mapOf(
-                    "capture_manifest" to kotlinx.serialization.json.JsonPrimitive(CaptureManifest.render(listOf(ref.name))),
+                    "capture_manifest" to kotlinx.serialization.json.JsonPrimitive(CaptureManifest.render(listOf(CaptureManifest.pathFor(ref)))),
                     "truncated" to kotlinx.serialization.json.JsonPrimitive(captured.truncated),
                     "capture_mode" to kotlinx.serialization.json.JsonPrimitive(screenshot))).toString())
             } catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -513,6 +513,11 @@ class BrowserEvalTool(
  * path in capture order.
  */
 internal object CaptureManifest {
+    /** Consistent relative workspace path when available, so verbatim
+     *  copy never drops a directory prefix; basename only as fallback. */
+    fun pathFor(ref: com.androidharness.app.core.ImageRef): String =
+        ref.workspacePath?.takeIf { it.isNotBlank() } ?: ref.name
+
     fun render(paths: List<String>): String = buildString {
         append("Capture manifest (copy exact path verbatim, do not reconstruct the timestamp):")
         paths.forEachIndexed { i, path -> append("\n").append(i + 1).append(". ").append(path) }

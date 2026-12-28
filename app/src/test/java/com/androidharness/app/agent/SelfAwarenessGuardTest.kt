@@ -125,6 +125,14 @@ class SelfAwarenessGuardTest {
         assertEquals(SelfAwarenessGuard.Route.UI_AUTOMATION,
             SelfAwarenessGuard.selectRoute(false, false, false, false, false))
         assertTrue(SelfAwarenessGuard.uiAutomationWarning().contains("last resort"))
+        // Guard recovery: split read-only from UI automation and
+        // execute the named recovery in the same turn.
+        assertTrue(SelfAwarenessGuard.uiAutomationWarning()
+            .contains("Split read-only discovery from UI automation"))
+        assertTrue(SelfAwarenessGuard.uiAutomationWarning()
+            .contains("execute the recovery"))
+        assertTrue(SelfAwarenessGuard.uiAutomationWarning()
+            .contains("not a final answer"))
     }
 
     @Test fun `dec23 artd anr does not prove dec23 panic without same boot label`() {

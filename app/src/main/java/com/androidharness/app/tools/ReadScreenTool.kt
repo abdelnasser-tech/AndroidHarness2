@@ -111,7 +111,7 @@ class ReadScreenTool : Tool {
         val described = if (image == null && content.describeShot != null) shared?.screenshotDescription() else null
         val read = if (image == null && described == null && content.saveShot != null) shared?.screenshotText() else null
         val note = when {
-            image != null -> "The screenshot is attached.\n" + CaptureManifest.render(listOf(image.name))
+            image != null -> "The screenshot is attached.\n" + CaptureManifest.render(listOf(CaptureManifest.pathFor(image)))
             described != null -> "This model cannot see images, so the screenshot was described by the " +
                 "configured Vision model instead.\n\n" + described
             read != null -> "This model cannot see images, so the screenshot's text was read on the device instead.\n\n" +

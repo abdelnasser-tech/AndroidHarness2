@@ -298,4 +298,24 @@ class VerificationEvidenceTest {
                 exchange("./gradlew testDebugUnitTest", id = "b"))
         assertEquals(listOf(CheckStatus.PASSED), superseded.map { it.status })
     }
+
+    @Test fun `shared tmp or python3 tokens do not clear unrelated failure`() {
+        fun toolArgs(name: String, args: String, output: String, id: String) = listOf(
+            ChatMessage(Role.ASSISTANT, "", toolCalls = listOf(ToolCallData(id, name, args))),
+            ChatMessage(Role.TOOL, output, toolCallId = id, isError = false),
+        )
+        // Passing read of a different /tmp file shares only tmp/python3
+        // style tokens with the failed script: banner stays owed.
+        val unresolved = VerificationEvidence.collect(
+            exchange("python3 /tmp/broken.py", "exit code: 1", true, "a") +
+                toolArgs("read_file", "{\"path\":\"/tmp/other.txt\"}", "contents", "b"))
+        assertTrue(unresolved.any { it.status == CheckStatus.NOT_RUN })
+        // Result body free text mentioning the artifact clears nothing:
+        // relevance matches arguments, not message.text.
+        val bodyMention = VerificationEvidence.collect(
+            exchange("pm install -r /sdcard/app.apk", "exit code: 1", true, "a") +
+                toolArgs("read_file", "{\"path\":\"notes.txt\"}",
+                    "remember to install app.apk from sdcard later", "b"))
+        assertTrue(bodyMention.any { it.status == CheckStatus.NOT_RUN })
+    }
 }

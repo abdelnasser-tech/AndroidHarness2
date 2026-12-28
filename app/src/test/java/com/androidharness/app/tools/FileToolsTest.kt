@@ -750,6 +750,13 @@ class FileToolsTest {
         assertTrue(text, text.contains("1. .harness/screenshots/a-1.jpg"))
         assertTrue(text, text.contains("2. .harness/screenshots/b-2.jpg"))
         assertTrue(text, text.contains("do not reconstruct"))
+        // Relative workspace path wins over basename when available,
+        // for browser_read and read_screen refs alike.
+        val withRel = com.androidharness.app.core.ImageRef(
+            "shot-1.png", "image/png", workspacePath = ".harness/screenshots/shot-1.png")
+        assertEquals(".harness/screenshots/shot-1.png", CaptureManifest.pathFor(withRel))
+        val basenameOnly = com.androidharness.app.core.ImageRef("shot-2.png", "image/png")
+        assertEquals("shot-2.png", CaptureManifest.pathFor(basenameOnly))
     }
 
     @Test

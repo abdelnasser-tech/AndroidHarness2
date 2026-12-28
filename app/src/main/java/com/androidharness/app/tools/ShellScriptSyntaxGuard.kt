@@ -564,7 +564,9 @@ internal object ShellScriptSyntaxGuard {
             val rest = command.substring(m.range.last + 1)
             val use = Regex("""\b$v\s*\.($methods)\s*\(""").find(rest) ?: continue
             val beforeUse = rest.substring(0, use.range.first)
-            val guarded = Regex("""\(\s*$v\s+or\s+""").containsMatchIn(rest) ||
+            // Guard scope is beforeUse only: a later (v or "") must
+            // not silence an earlier unguarded v.strip().
+            val guarded = Regex("""\(\s*$v\s+or\s+""").containsMatchIn(beforeUse) ||
                 Regex("""isinstance\s*\(\s*$v\s*,""").containsMatchIn(beforeUse) ||
                 Regex("""\bif\s+$v\b""").containsMatchIn(beforeUse) ||
                 Regex("""\b$v\s+is\s+not\s+None\b""").containsMatchIn(beforeUse) ||

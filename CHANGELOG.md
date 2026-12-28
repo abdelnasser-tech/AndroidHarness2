@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1-161 (versionCode 201)
+- Research escalation gate: LoopGuard tracks edit-then-verify cycles per normalized target outside progress epochs, so new diagnostic data no longer resets strikes. After 2 failed hypotheses or 3 edits to the same target without a verified fix (1 failed hypothesis for third-party targets like Obsidian/CSS), an ephemeral steer requires web_search plus web_fetch of a real source page before the next edit, citing the source or plainly saying no source found. One steer per target per turn, research completion accepts no-source and never re-steers, trivial local script bugs (SyntaxError, NameError, AttributeError on None) are exempt, verified fix clears. Guard recovery: UI-automation block now says split read-only discovery from UI automation into separate calls and execute the named recovery in the same turn, a guard block is a steer not a final answer.
+- v160 audit minors: verification relevance excludes common tokens (tmp, sdcard, data, bin, lib, python3, cat, grep, log, json, png, app) and matches arguments only, never result body text; capture manifest uses relative workspace paths when available for browser_read and read_screen; pythonNullableNote guard scope is beforeUse only; NoneType classification wording no longer assumes a JSON field.
+- Frozen prompt, tool schemas, ordering, descriptions, and routing untouched. No new settings.
+
 ## 4.1-160 (versionCode 200)
 - Verification banner precision: a recovered failed shell/check cleared by a later relevant successful check through any tool no longer banners; only unresolved final failures do. Relevance is a shared distinctive token, unrelated successful reads clear nothing. Includes v4.1-158 filename fix and v4.1-159 Python nullable guard.
 - Frozen prompt, tool schemas, ordering, descriptions, and routing untouched. No new settings.
