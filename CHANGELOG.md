@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.1-157 (versionCode 197)
+- Compaction identity: each summary request diffs against last main baseline with idle, last-ping, firstDiff, mismatch, full 64-hex component and aggregate hashes beside truncated hashes. Exact warm label requires full-hash equality plus routing, wire, endpoint, model, headers/order, strip, safety, field order, params, and key identity when recorded; unknown never exact. Compaction cost, savings, and hit rate report separately from main headline and dashboard subtotals. Manual compaction cancels and waits out keepalive ping, no double-send or mid-fold re-arm.
+- Image guard: images and imageData filter by same kept indices. Provider invalid-image 400 eviction persists per chat by payload hash with deterministic cache-stable placeholder, original never deleted, replay byte-identical across turns and restart. serializeImageSlots is static with no OkHttpClient allocation. Partial repair that changes dimensions or format adds a deterministic diagnostic note once.
+- Audit diagnostics: chain warning exempts independent read-only audit stages, arithmetic/PID guard recognizes validated numeric case checks. Device-incident helpers are namespace-first /proc/1/root DB copy with full table inventory, strictly read-only Samsung store_mode node diagnostic (never writes store, slate, or test nodes, no compatibility check), deep-sleep evidence labeling, Bluetooth bonded delta/flap diagnosis, and GPU pwrlevel/cur/min/max/governor/thermal semantics in one batch.
+- Frozen prompt, tool schemas, ordering, descriptions, and routing untouched. No new settings.
+
 ## 4.1-156 (versionCode 196)
 - Fix: keepalivePrefixExact now requires mismatch bucket none, firstDiffOffset below 0, and zero deduped items. Last prefix hash and recent-hash rearm matching cover system, tools, and all message hashes, with deferred-rearm wording when a recent full match pushes the ping forward.
 - Large-prefix spacing: arm passes its budget fraction, interval is at least 1m, and spacing caps at 25m when budgetFraction is at most 0.50 or 15m above 0.50. Identity sanitizing retains bounded hash and epoch diagnostic values.

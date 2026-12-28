@@ -683,6 +683,12 @@ private fun compactionMissReason(
         warmCold == "compactionWarmPrefixChanged" ->
             "Warm compaction replayed the current main prefix, but that prefix had " +
                 "already changed since the last request, so $served.$downgrade"
+        warmCold == "compactionWarmIdentityChanged" ->
+            "Warm compaction replayed the main prefix bytes, but the request " +
+                "identity around them changed since the last main request " +
+                "(routing, wire, endpoint, model, headers, strip, safety, " +
+                "field order, key, or parameters), so the replay was warm " +
+                "without being proven exact and $served.$downgrade"
         warmCold == "compactionColdDifferentModel" ->
             "Expected cold compaction: the summary model differs from the main model, so it " +
                 "summarized from a transcript instead of replaying the main prefix.$downgrade"
@@ -1099,6 +1105,27 @@ private fun componentPhrase(
             if (suppressStrip) null
             else "Cache-field strip level changed since the previous request, so " +
                 "cache routing fields were added or removed"
+        component == "routing" ->
+            "Cache routing identity changed since the previous request, so it may " +
+                "have routed to a backend without the warm prefix"
+        component == "wire" -> "Wire protocol changed since the previous request"
+        component == "endpoint" -> "Endpoint changed since the previous request"
+        component == "model" -> "Model changed since the previous request"
+        component == "headers" -> "Request headers changed since the previous request"
+        component == "headersOrder" ->
+            "Request header order changed since the previous request"
+        component == "safety" ->
+            "Safety identity changed since the previous request"
+        component == "fieldOrder" ->
+            "Serialized field order changed since the previous request"
+        component == "keyIdentity" ->
+            "Account key identity changed since the previous request, so it may " +
+                "have routed to a different cache scope"
+        component == "metadataUserId" ->
+            "Metadata user identity changed since the previous request"
+        component == "history" -> "History changed since the previous request"
+        component == "aggregate" ->
+            "Request identity aggregate changed since the previous request"
         else -> null
     }
 }
@@ -1377,6 +1404,9 @@ internal fun cacheProblemKinds(
             component == "tools" || component.startsWith("tools[") ||
             component == "toolsAppend" || component.startsWith("toolsAppend(") ||
             component == "params" || component == "key" || component == "strip" ||
+            component in setOf("routing", "wire", "endpoint", "model", "headers",
+                "headersOrder", "safety", "fieldOrder", "keyIdentity",
+                "metadataUserId", "aggregate", "history") ||
             component.startsWith("msg[") || component == "msgCount" ||
             component.startsWith("msgCount(") ||
             component == "firstRequestProviderSwitch" ||
@@ -1412,7 +1442,11 @@ internal fun cacheProblemKinds(
             component == "tools" || component.startsWith("tools[") ||
                 component == "toolsAppend" || component.startsWith("toolsAppend(") ->
                 kinds += "tools"
-            component == "params" || component == "key" -> kinds += "routing"
+            component == "params" || component == "key" ||
+                component in setOf("routing", "wire", "endpoint", "model",
+                    "headers", "headersOrder", "safety", "fieldOrder",
+                    "keyIdentity", "metadataUserId", "aggregate") ->
+                kinds += "routing"
             component == "strip" -> kinds += "strip"
             // Warm restart or provider switch: not a problem by itself.
             // Any other problem component beside it still adds its kind.
@@ -1668,6 +1702,15 @@ internal fun problemCacheCopyText(
         if (models.isNotEmpty()) appendLine("Model: ${models.joinToString(", ")}")
         costLabel?.takeIf { it.isNotBlank() }?.let { appendLine("Input cost this turn: $it") }
         savingsLabel?.takeIf { it.isNotBlank() }?.let { appendLine("Cache savings this turn: $it") }
+        // Compaction cost/hit are their own line, never folded
+        // into the main headline above.
+        compactionCacheSummary(rows)?.let { compaction ->
+            appendLine(
+                "Compaction (separate from main headline): ${compaction.label} · " +
+                    "${cacheTokenCount(compaction.cached)} of " +
+                    "${cacheTokenCount(compaction.input)} compaction input tokens cached · " +
+                    "compaction requests: ${compaction.countsLabel}")
+        }
         // Panel facts the export used to drop: schemas held for the
         // next fold explain a later tools change, and the headline
         // scope note keeps aux rows from looking like headline rows.
@@ -1677,7 +1720,8 @@ internal fun problemCacheCopyText(
                     "new chats use current schemas (${pending.namesLabel()})")
         }
         if (rows.any { !isMainCacheRow(it) } && rows.any(::isMainCacheRow)) appendLine(
-            "Headline rate covers main requests only. Compaction, subagent, " +
+            "Headline rate and cost cover main requests only. Compaction " +
+                "cost and hit rate are reported separately above; subagent, " +
                 "vision and other auxiliary requests are labeled below and " +
                 "counted in cost, not in the headline hit rate.")
         appendLine(
@@ -1904,7 +1948,44 @@ internal data class TurnCostTotals(
     val unknownCostRows: Int,
     val knownSavings: Double?,
     val unknownSavingsRows: Int,
+    /**
+     * Compaction rows split out of the headline totals above:
+     * [knownInputCost] and [knownSavings] cover non-compaction
+     * rows only, so a fold's spend never inflates or hides inside
+     * the main headline. Null when no compaction row could be
+     * priced; [compactionRows] counts compaction rows either way.
+     */
+    val compactionKnownInputCost: Double? = null,
+    val compactionUnknownCostRows: Int = 0,
+    val compactionKnownSavings: Double? = null,
+    val compactionUnknownSavingsRows: Int = 0,
+    val compactionRows: Int = 0,
 )
+
+/** True for compaction-class rows, whose cost/hit report separately. */
+internal fun isCompactionCacheRow(row: UsageEventEntity): Boolean =
+    row.cacheClass == "compaction"
+
+/**
+ * Hit summary over compaction rows only, separate from the main
+ * headline: a warm fold at 98% and a cold transcript at 0% are
+ * compaction economics, not main-prefix health.
+ */
+internal fun compactionCacheSummary(rows: List<UsageEventEntity>): CacheUsageSummary? {
+    val compaction = rows.filter(::isCompactionCacheRow)
+    if (compaction.isEmpty()) return null
+    val noSupport = compaction.count(::hasNoCacheSupport)
+    val known = compaction.filter { validCacheUsage(it) && !hasNoCacheSupport(it) }
+    return CacheUsageSummary(
+        input = known.sumOf { it.inputTokens },
+        cached = known.sumOf { it.cachedTokens.coerceIn(0, it.inputTokens) },
+        hits = known.count { isCacheHit(it.cachedTokens, it.inputTokens) },
+        partials = known.count { isCachePartial(it.cachedTokens, it.inputTokens) },
+        misses = known.count { it.cachedTokens <= 0 },
+        unknown = compaction.size - known.size - noSupport,
+        noSupport = noSupport,
+    )
+}
 
 internal fun turnCostTotals(
     rows: List<UsageEventEntity>,
@@ -1914,15 +1995,36 @@ internal fun turnCostTotals(
     var costKnown = 0
     var savings = 0.0
     var savingsKnown = 0
+    var compactionCost = 0.0
+    var compactionCostKnown = 0
+    var compactionSavings = 0.0
+    var compactionSavingsKnown = 0
+    var compactionRows = 0
     rows.forEachIndexed { index, row ->
-        totalInputCost(row, prices.getOrNull(index))?.let { cost += it; costKnown++ }
-        cacheSavings(row, prices.getOrNull(index))?.let { savings += it; savingsKnown++ }
+        if (isCompactionCacheRow(row)) {
+            compactionRows++
+            totalInputCost(row, prices.getOrNull(index))
+                ?.let { compactionCost += it; compactionCostKnown++ }
+            cacheSavings(row, prices.getOrNull(index))
+                ?.let { compactionSavings += it; compactionSavingsKnown++ }
+        } else {
+            totalInputCost(row, prices.getOrNull(index))?.let { cost += it; costKnown++ }
+            cacheSavings(row, prices.getOrNull(index))?.let { savings += it; savingsKnown++ }
+        }
     }
+    val headlineRows = rows.size - compactionRows
     return TurnCostTotals(
         knownInputCost = if (costKnown > 0) cost else null,
-        unknownCostRows = rows.size - costKnown,
+        unknownCostRows = headlineRows - costKnown,
         knownSavings = if (savingsKnown > 0) savings else null,
-        unknownSavingsRows = rows.size - savingsKnown,
+        unknownSavingsRows = headlineRows - savingsKnown,
+        compactionKnownInputCost =
+            if (compactionCostKnown > 0) compactionCost else null,
+        compactionUnknownCostRows = compactionRows - compactionCostKnown,
+        compactionKnownSavings =
+            if (compactionSavingsKnown > 0) compactionSavings else null,
+        compactionUnknownSavingsRows = compactionRows - compactionSavingsKnown,
+        compactionRows = compactionRows,
     )
 }
 
@@ -2059,6 +2161,8 @@ internal fun CacheUsageFooter(
                         })
                     })
                 Text(
+                    (if (rows.none(::isMainCacheRow) &&
+                        rows.any(::isCompactionCacheRow)) "Compaction · " else "") +
                     when {
                         indicator.rate == null -> indicator.label
                         missed -> uiContext.getString(R.string.ui_cache_missed)
@@ -2145,6 +2249,33 @@ internal fun CacheUsageFooter(
                             if (totals.unknownSavingsRows > 0)
                                 " + ${totals.unknownSavingsRows} unpriced" else ""),
                         style = MaterialTheme.typography.labelSmall, color = successColor)
+                    // Compaction spend and hit rate, separate from
+                    // the main headline cost/rate above: a fold is
+                    // its own economics, not main-prefix health.
+                    val compactionSummary = remember(rows) { compactionCacheSummary(rows) }
+                    if (compactionSummary != null) {
+                        Row(Modifier.fillMaxWidth().background(scheme.surfaceContainer, RoundedCornerShape(16.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("Compaction (separate from main headline): " +
+                                compactionSummary.label,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                            Text(totals.compactionKnownInputCost?.let {
+                                "est. ${cacheMoney(it)}" +
+                                    if (totals.compactionUnknownCostRows > 0)
+                                        " + ${totals.compactionUnknownCostRows} unpriced" else ""
+                            } ?: uiContext.getString(R.string.ui_unavailable),
+                                style = MaterialTheme.typography.titleSmall, color = scheme.onSurface)
+                        }
+                        Text("${cacheTokenCount(compactionSummary.cached)} of " +
+                            "${cacheTokenCount(compactionSummary.input)} compaction input " +
+                            "tokens cached · ${compactionSummary.countsLabel}" +
+                            (totals.compactionKnownSavings?.takeIf { it > 0 }?.let {
+                                " · compaction cache savings est. ${cacheMoney(it)}"
+                            } ?: ""),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant)
+                    }
                     Text(uiContext.getString(R.string.ui_estimated_total_input_including_cached_uncached_and),
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                     val problemKinds = remember(rows) { cacheProblemKindsByRow(rows) }
@@ -2257,13 +2388,16 @@ internal fun CacheUsageFooter(
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                     if (summary.unknown > 0) Text(uiContext.getString(R.string.ui_requests_did_not_report_cache_usage_excluded, (summary.unknown).toString()),
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                    // Aux rows are in the cost total above but not in the
-                    // headline rate; say so instead of letting the numbers
-                    // look inconsistent.
+                    // Aux rows are labeled below but not in the
+                    // headline rate; compaction cost/hit have their
+                    // own line above. Say so instead of letting the
+                    // numbers look inconsistent.
                     if (hasProblems && rows.any { !isMainCacheRow(it) } && rows.any(::isMainCacheRow)) Text(
-                        "Headline rate covers main requests only. Compaction, subagent, " +
-                            "vision and other auxiliary requests are labeled below and " +
-                            "counted in cost, not in the headline hit rate.",
+                        "Headline rate and cost cover main requests only. " +
+                            "Compaction cost and hit rate are reported separately " +
+                            "above; subagent, vision and other auxiliary requests " +
+                            "are labeled below and counted in cost, not in the " +
+                            "headline hit rate.",
                         style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                     // Healthy runs collapse to one summary line each;
                     // problem rows always render in full.

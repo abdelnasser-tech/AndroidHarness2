@@ -587,7 +587,10 @@ class HistoryCompactorTest {
     }
 
     @Test fun `compaction cache label states warm truth and cold reason`() {
-        assertEquals("compactionWarm", compactionCacheLabel(
+        // Warm without an exact-gate proof is unproven, never exact:
+        // a restart wrapper or a tail-only diff alone cannot claim
+        // the replay matched the last main baseline.
+        assertEquals("compactionWarmNoSnapshot", compactionCacheLabel(
             HistoryCompactor.Path.WARM, null, "firstRequestRestart"))
         assertEquals("compactionWarmNoSnapshot", compactionCacheLabel(
             HistoryCompactor.Path.WARM, null, "firstRequestNoSnapshot"))
@@ -605,8 +608,18 @@ class HistoryCompactorTest {
                 HistoryCompactor.Path.WARM, null,
                 "firstRequestPrefixChanged+system[0]+key",
                 changedComponents = listOf("imageEvicted", "msg[103](TOOL)")))
-        assertEquals("compactionWarm", compactionCacheLabel(
+        assertEquals("compactionWarmNoSnapshot", compactionCacheLabel(
             HistoryCompactor.Path.WARM, null, "msg[9](USER(tail))"))
+        // Identity change around unchanged prefix bytes is its own
+        // label, and unknown gate components stay unproven.
+        assertEquals("compactionWarmIdentityChanged+params+key", compactionCacheLabel(
+            HistoryCompactor.Path.WARM, null, null,
+            changedComponents = listOf("params", "key")))
+        assertEquals("compactionWarmNoSnapshot", compactionCacheLabel(
+            HistoryCompactor.Path.WARM, null, null,
+            unknownComponents = listOf("history", "headers")))
+        assertEquals("compactionWarm", compactionCacheLabel(
+            HistoryCompactor.Path.WARM, null, null, exactReplay = true))
         assertEquals("compactionColdDifferentModel", compactionCacheLabel(
             HistoryCompactor.Path.TRANSCRIPT,
             HistoryCompactor.ColdReason.DIFFERENT_MODEL, null))
@@ -661,7 +674,9 @@ class HistoryCompactorTest {
         val extended = HistoryCompactor.extendCaptured(captured, listOf(m1, m2, m3))
         assertEquals("sys-old", extended?.systemPrompt)
         assertEquals(listOf(m1, m2, tail, m3), extended?.messages)
-        assertEquals(true, extended?.exactReplay)
+        // Capture alone is not exact proof; the gate on the actual
+        // summary request decides.
+        assertEquals(false, extended?.exactReplay)
         // Early rewrite since capture: no extension. Captured identity
         // still replays the exact system, tools, and options with the
         // current history, so a volatile system change after the last

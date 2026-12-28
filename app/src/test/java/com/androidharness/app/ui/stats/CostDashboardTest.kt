@@ -115,4 +115,23 @@ class CostDashboardTest {
         // Keepalive hit-rate counters stay valid-rows-only.
         assertEquals(0, dash.keepaliveRequests)
     }
+    @Test fun `compaction spend and hit split out of dashboard totals`() {
+        val dash = costDashboardSummary(listOf(
+            row(1_000_000, 900_000, cacheClass = "main"),
+            row(1_000_000, 0, cacheClass = "compaction"),
+            row(100_000, 50_000, cacheClass = "compaction"),
+        ))
+        assertEquals(2, dash.compactionRequests)
+        assertEquals(1_100_000L, dash.compactionInput)
+        assertEquals(50_000L, dash.compactionCached)
+        assertEquals(50_000.0 * 100.0 / 1_100_000.0,
+            dash.compactionHitRatePercent!!, 0.0001)
+        // Ember: 1M cold at $0.07 + 50k uncached $0.07 + 50k read
+        // $0.002, per 1M.
+        assertEquals(0.07 + 0.0035 + 0.0001,
+            dash.compactionKnownInputCost, 0.0000001)
+        assertEquals(0, dash.compactionUnknownCostRows)
+        // Totals still include compaction; the split is additive.
+        assertTrue(dash.knownInputCost > dash.compactionKnownInputCost)
+    }
 }

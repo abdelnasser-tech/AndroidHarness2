@@ -166,6 +166,16 @@ internal fun StatsScreen(repository: SessionRepository, onBack: () -> Unit) {
                             ", est. input cost ${dashMoney(dash.keepaliveKnownInputCost)}. " +
                             "Counted in totals above and shown separately here, never as a user turn.",
                         style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                    if (dash.compactionRequests > 0) Text(
+                        "Compaction: ${dash.compactionRequests} summary request(s), " +
+                            "${dash.compactionCached} of ${dash.compactionInput} input tokens cached" +
+                            (dash.compactionHitRatePercent?.let { " (${"%.1f".format(it)}%)" } ?: "") +
+                            ", est. input cost ${dashMoney(dash.compactionKnownInputCost)}" +
+                            (if (dash.compactionUnknownCostRows > 0)
+                                " + ${dash.compactionUnknownCostRows} unpriced" else "") +
+                            ". Counted in totals above and shown separately here, " +
+                            "never in the main headline.",
+                        style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
                     dash.noCacheMultiple?.let {
                         Text("Without cache this would have cost about ${"%.2f".format(it)}x as much on priced rows.",
                             style = MaterialTheme.typography.bodySmall, color = green)

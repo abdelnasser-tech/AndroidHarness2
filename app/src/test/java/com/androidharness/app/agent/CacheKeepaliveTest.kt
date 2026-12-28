@@ -3251,4 +3251,26 @@ class CacheKeepaliveTest {
         assertFalse(keepaliveRecentFullPrefixMatch(
             record.copy(lastPrefixHash = "system"), now))
     }
+    @Test fun `manual compaction guard blocks ping start until fold ends`() {
+        val guard = ManualCompactionGuard()
+        assertFalse(guard.active("sid"))
+        assertTrue(guard.enter("sid"))
+        assertTrue(guard.active("sid"))
+        // Nested entry is not outermost; other chats unaffected.
+        assertFalse(guard.enter("sid"))
+        assertFalse(guard.active("other"))
+        guard.exit("sid")
+        assertFalse(guard.active("sid"))
+        // Source contract: coordination marks, cancels, waits out
+        // the in-flight ping on pingMutex, and both ping start and
+        // re-arm check the guard, so no double-send race remains.
+        val source = java.io.File(
+            "src/main/java/com/androidharness/app/agent/CacheKeepalive.kt")
+            .readText()
+        assertTrue(source.contains("suspend fun <T> withManualCompaction"))
+        assertTrue(source.contains("cancel(\"manual compaction\", sessionId)"))
+        assertTrue(source.contains("pingMutex.withLock { }"))
+        assertTrue(source.contains(
+            "if (manualCompactionActive(sessionId)) return"))
+    }
 }

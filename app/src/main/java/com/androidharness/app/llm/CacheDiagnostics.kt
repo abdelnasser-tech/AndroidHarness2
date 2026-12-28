@@ -75,20 +75,78 @@ data class CacheDiagnostics(
          * snapshots.
          */
         val metadataUserIdHash: String = "",
+        /**
+         * Full 64-hex SHA-256 digests beside each truncated hash
+         * above (the truncated value is a prefix of the full one).
+         * Exact-identity gating compares these, never the truncated
+         * forms: a 16-hex prefix match is not proof two requests
+         * were identical. Empty on legacy snapshots, which read
+         * unknown for exact gating instead of exact.
+         */
+        val paramsHashFull: String = "",
+        val keyHashFull: String = "",
+        val stripHashFull: String = "",
+        val safetyHashFull: String = "",
+        val fieldOrderHashFull: String = "",
+        val metadataUserIdHashFull: String = "",
+        /**
+         * Params identity with deliberate generation deltas removed
+         * (thinking level/effort/budget, output cap, reasoning
+         * summary, force-thinking-off): temperature, routing class,
+         * and retention only. A warm compaction summary runs
+         * thinking-off with a fitted output cap by design, so the
+         * exact params hash always differs from the main request;
+         * this normalized hash is what exact gating compares, so a
+         * temperature, routing-class, or retention change still
+         * breaks exact while the designed deltas do not.
+         */
+        val paramsNormalizedHash: String = "",
+        val paramsNormalizedHashFull: String = "",
     ) {
-        /** Only bounded lowercase hex survives; anything else reads as unknown. */
-        fun sanitized(): RequestHashes = RequestHashes(
-            paramsHash = paramsHash.takeIf { HASH.matches(it) }.orEmpty(),
-            keyHash = keyHash.takeIf { HASH.matches(it) }.orEmpty(),
-            stripHash = stripHash.takeIf { HASH.matches(it) }.orEmpty(),
-            safetyHash = safetyHash.takeIf { HASH.matches(it) }.orEmpty(),
-            fieldOrderHash = fieldOrderHash.takeIf { HASH.matches(it) }.orEmpty(),
-            metadataUserIdHash =
-                metadataUserIdHash.takeIf { HASH.matches(it) }.orEmpty(),
-        )
+        /**
+         * Only bounded lowercase hex survives; anything else reads
+         * as unknown. A full hash survives only as exactly 64 hex
+         * chars and, when its truncated sibling is present, only
+         * when the truncated value is its prefix: a mismatched pair
+         * is a caller bug and the full value drops to unknown
+         * rather than proving exact against the wrong digest.
+         */
+        fun sanitized(): RequestHashes {
+            fun truncated(value: String): String =
+                value.takeIf { HASH.matches(it) }.orEmpty()
+            fun full(value: String, sibling: String): String =
+                value.takeIf {
+                    FULL_HASH.matches(it) &&
+                        (sibling.isEmpty() || it.startsWith(sibling))
+                }.orEmpty()
+            val params = truncated(paramsHash)
+            val key = truncated(keyHash)
+            val strip = truncated(stripHash)
+            val safety = truncated(safetyHash)
+            val fieldOrder = truncated(fieldOrderHash)
+            val metadata = truncated(metadataUserIdHash)
+            val normalized = truncated(paramsNormalizedHash)
+            return RequestHashes(
+                paramsHash = params,
+                keyHash = key,
+                stripHash = strip,
+                safetyHash = safety,
+                fieldOrderHash = fieldOrder,
+                metadataUserIdHash = metadata,
+                paramsHashFull = full(paramsHashFull, params),
+                keyHashFull = full(keyHashFull, key),
+                stripHashFull = full(stripHashFull, strip),
+                safetyHashFull = full(safetyHashFull, safety),
+                fieldOrderHashFull = full(fieldOrderHashFull, fieldOrder),
+                metadataUserIdHashFull = full(metadataUserIdHashFull, metadata),
+                paramsNormalizedHash = normalized,
+                paramsNormalizedHashFull = full(paramsNormalizedHashFull, normalized),
+            )
+        }
 
         companion object {
             private val HASH = Regex("[0-9a-f]{16,64}")
+            private val FULL_HASH = Regex("[0-9a-f]{64}")
         }
     }
 
@@ -127,7 +185,8 @@ data class CacheDiagnostics(
         /** Warm/cold truth for a compaction summary request row. */
         val COMPACTION_LABELS = setOf(
             "compactionWarm", "compactionWarmNoSnapshot",
-            "compactionWarmPrefixChanged", "compactionColdDifferentModel",
+            "compactionWarmPrefixChanged", "compactionWarmIdentityChanged",
+            "compactionColdDifferentModel",
             "compactionColdNoPrefix", "compactionColdTooLarge",
             "compactionColdWarmFailed", "compactionColdCompression",
         )
@@ -136,6 +195,14 @@ data class CacheDiagnostics(
         val DIFF_LABELS = setOf(
             "none", "system", "tools", "toolsAppend", "append", "msgCount",
             "params", "key", "strip",
+            // Exact-gate identity components beside a warm compaction
+            // label: the prefix bytes matched but routing, wire,
+            // endpoint, model, headers, safety, field order, or the
+            // account key identity did not, so the replay was warm
+            // without being proven exact.
+            "routing", "wire", "endpoint", "model", "headers",
+            "headersOrder", "safety", "fieldOrder", "keyIdentity",
+            "metadataUserId", "history", "aggregate",
         ) + CHANGE_LABELS + COMPACTION_LABELS
 
         /** Most components a composite firstDiff label may carry. */
@@ -337,7 +404,10 @@ data class CacheDiagnostics(
                     uncached * 50 <= inputTokens)
         }
 
-        private const val MAX_IDENTITY_DETAIL_CHARS = 2400
+        // Full-hash fields add roughly 1.4k chars beside the base
+        // identity and keepalive detail; the cap rises so whole
+        // fields are not dropped for carrying the exact proof.
+        private const val MAX_IDENTITY_DETAIL_CHARS = 6400
 
         private val IDENTITY_FIELDS = setOf(
             "system", "tools", "history", "tail", "images", "params", "routingKey",
@@ -390,6 +460,22 @@ data class CacheDiagnostics(
             // hash, and sends in the trailing 60s across same-session,
             // same-head spawns. Hashes/labels/counts only; verifies
             // the shared-key decision against burst rate.
+            // Full 64-hex component and aggregate hashes of the
+            // current request, beside their truncated siblings in
+            // the snapshot. Exact gating compares these; the
+            // identityDetail same/changed states alone are only
+            // truncated-hash proof.
+            "systemHashFull", "toolsHashFull", "historyHashFull",
+            "wireHistoryHashFull", "identityHashFull", "aggregateHashFull",
+            "paramsHashFull", "paramsNormalizedHashFull", "routingKeyHashFull",
+            "stripHashFull", "safetyHashFull", "fieldOrderHashFull",
+            "metadataUserIdHashFull", "headersHashFull", "headersOrderHashFull",
+            "wireHashFull", "endpointHashFull", "modelHashFull",
+            "keyIdentityHashFull", "tailHashFull",
+            // Compaction exact-gate verdict versus the last main
+            // baseline: 1 only when every gated component proved
+            // full-hash equality; changed/unknown name the rest.
+            "compactionExact", "compactionGateChanged", "compactionGateUnknown",
             "subagentRoute", "subagentIter", "subagentHead",
             "subagentShard", "subagentTools", "subagentBurst60s",
         )
@@ -404,7 +490,7 @@ data class CacheDiagnostics(
         // while overlong or signed decimals still fail closed.
         private val IDENTITY_VALUE = Regex(
             "same|changed|unknown|append\\(\\+\\d{1,6}\\)|sent|notSent|" +
-                "-?\\d{1,9}|\\d{10,13}|[0-9a-f]{16}|\\d{1,3}\\.\\d{1,6}|" +
+                "-?\\d{1,9}|\\d{10,13}|[0-9a-f]{64}|[0-9a-f]{16}|\\d{1,3}\\.\\d{1,6}|" +
                 "[a-z][a-zA-Z0-9]{0,95}|\\d{1,9}->\\d{1,9}|" +
                 "\\d{1,6}:[a-zA-Z]{1,32}:chars[\\d?]{1,9}->[\\d?]{1,9}:count\\d{1,6}->\\d{1,6}"
         )
@@ -508,6 +594,15 @@ data class CacheDiagnostics(
         private val SYSTEM_KEY_FIELDS_VALUE = Regex(
             "($SYSTEM_KEY_FIELD)(,($SYSTEM_KEY_FIELD)){0,20}")
 
+        // Compaction exact-gate component names, comma list from a
+        // fixed vocabulary only (see CachePrefixLogger.exactGate).
+        private const val GATE_COMPONENT =
+            "system|tools|history|wireHistory|routing|key|keyIdentity|wire|" +
+                "endpoint|model|headers|headersOrder|strip|safety|fieldOrder|" +
+                "metadataUserId|params|aggregate|baseline"
+        private val GATE_COMPONENTS_VALUE = Regex(
+            "($GATE_COMPONENT)(,($GATE_COMPONENT)){0,20}")
+
         /**
          * Identity detail is diagnostic proof, not free text. Only named
          * fields with bounded enum/numeric values survive, plus the
@@ -529,6 +624,9 @@ data class CacheDiagnostics(
                         STOP_REASON_VALUE.matches(value)) ||
                     ((name == "toolSchemaFrozenPendingNames" || name == "toolSchemaPendingFoldNames") && TOOL_NAMES_VALUE.matches(value)) ||
                     (name == "systemKeyChanged" && SYSTEM_KEY_FIELDS_VALUE.matches(value)) ||
+                    ((name == "compactionGateChanged" ||
+                        name == "compactionGateUnknown") &&
+                        GATE_COMPONENTS_VALUE.matches(value)) ||
                     ((name == "keepaliveStopMessage" || name == "keepaliveStopErrorParam") &&
                         STOP_ERROR_VALUE.matches(value)))
                 if (name in IDENTITY_FIELDS && valueOk) "$name=$value" else null

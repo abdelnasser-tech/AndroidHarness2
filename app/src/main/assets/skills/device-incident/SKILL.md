@@ -78,3 +78,138 @@ with the reason.
 - Package freeze: save exact enabled state (0 default,1 enabled,4 disabled-until-used), restore exact state and verify, not blanket pm enable.
 - Recount protocol: restart, +60s, +10m required unless early row return explicitly makes timers moot.
 - Blocked todo: recheck gate against latest evidence and refresh status/reason same round.
+
+## Audit diagnostic helpers (v4.1-157)
+
+Chain shape: independent read-only audit stages joined by semicolons
+(dumpsys, `content query`, pidof, cat, grep, head, labels, pipelines,
+harmless `2>/dev/null`/`2>&1`) need no chain warning and one absent
+probe does not mask the rest. Mutating stages (`content delete`,
+`dumpsys battery set`, `settings put`, write redirects) and dependent
+stages (a later stage expanding a variable an earlier stage assigned,
+cd/export/set state) keep the warning: join those with && or a
+set -e subshell. Validate a substitution PID before arithmetic or
+kill with a case check covering empty AND non-digits, for example
+`case "$pid" in ''|*[!0-9]*) echo bad pid >&2; exit 1;; esac`.
+A pattern without the empty alternative still lets empty input slip.
+
+### Namespace-first DB copy, full table list
+Try the init namespace first; an app-namespace view can show a missing
+or empty DB that is not the live one. Copy DB plus -wal/-shm as one
+set to an offline destination, hash it, and inventory the copy
+read-only. Report the FULL table list with a row count for every
+table. Never sample tables and never cap the inventory.
+
+```sh
+INIT=/proc/1/root/data/user/0/<pkg>/databases/<db>
+LOCAL=/data/user/0/<pkg>/databases/<db>
+DEST=/data/local/tmp/db_copy
+ls -laZ "$INIT" "$INIT-wal" "$INIT-shm" 2>&1
+ls -laZ "$LOCAL" "$LOCAL-wal" "$LOCAL-shm" 2>&1
+if [ -f "$INIT" ]; then SRC="$INIT"; SRC_NS=init;
+elif [ -f "$LOCAL" ]; then SRC="$LOCAL"; SRC_NS=local;
+else echo 'db_copy=UNPROVEN source_missing_in_both_namespaces'; exit 2; fi
+echo "db_source_namespace=$SRC_NS src=$SRC"
+mkdir -p "$DEST" || exit 3
+for suffix in "" "-wal" "-shm"; do
+  if [ -f "$SRC$suffix" ]; then cp "$SRC$suffix" "$DEST/<db>$suffix" || exit 4; fi
+done
+sha256sum "$DEST/<db>"
+python3 - "$DEST/<db>" <<'PY'
+import sqlite3, sys, urllib.parse
+p = sys.argv[1]
+c = sqlite3.connect('file:' + urllib.parse.quote(p) + '?mode=ro', uri=True)
+print('integrity_check=' + str(c.execute('PRAGMA integrity_check').fetchone()[0]))
+tables = [r[0] for r in c.execute(
+    "SELECT name FROM sqlite_master WHERE type='table' "
+    "AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+print('table_count=%d' % len(tables))
+for t in tables:
+    n = c.execute('SELECT COUNT(*) FROM "' + t.replace('"', '""') + '"').fetchone()[0]
+    print('table %s rows=%d' % (t, n))
+print('full_table_list=' + ','.join(tables))
+PY
+```
+
+Offline copy only; the live DB is never opened or written. If the
+owner was running, the WAL set may be torn: quiesce the owner or
+repeat the copy and compare sha256 and size before trusting counts.
+
+### Samsung store_mode: read the node
+Strictly read-only diagnostic. Evidence is the sysfs node itself.
+Module config files and last_check absence prove nothing about the
+node. Read it, never write store_mode, batt_slate_mode, or test_mode
+to clear a latch or for any other reason, and never run a Launch
+Compatibility Check, which writes those charging nodes.
+
+```sh
+echo 'store_mode_evidence=node_read_only strictly_read_only never_write_store_slate_test_nodes never_compat_check'
+for node in /sys/class/power_supply/battery/store_mode /sys/devices/platform/battery/power_supply/battery/store_mode; do
+  if [ -e "$node" ]; then echo "store_mode_node=$node"; ls -l "$node"; echo "store_mode_value=$(cat "$node" 2>&1)"; fi
+done
+dumpsys battery | grep -E 'AC powered|USB powered|Wireless powered|status:|level:|present:' | head -n 20
+```
+
+No node means `store_mode=UNPROVEN`, not inferred from module files.
+Value 1 is a charging-path block candidate; a latched value did not
+clear by rewriting 0, so the reboot decision is the user's.
+
+### Deep sleep evidence route
+Kernel suspend_stats first. When it is unavailable, dumpsys power,
+dumpsys battery, and dumpsys batterystats are alternatives for
+context only. Screen off, doze, or a flat battery line do not prove
+suspend: label deep sleep UNPROVEN unless a suspend_stats success
+delta, or wall clock advancing more than kernel uptime over a
+screen-off interval (uptime pauses in suspend, wall does not),
+proves it. Dumpsys-only evidence is INFERRED at best.
+
+```sh
+echo "wall=$(date +%s)"; echo "uptime=$(cat /proc/uptime)"
+for f in /sys/kernel/debug/suspend_stats /d/suspend_stats /sys/power/suspend_stats; do
+  if [ -r "$f" ]; then echo "suspend_stats=$f"; cat "$f"; fi
+done
+dumpsys power | grep -i -E 'mWakefulness|wake lock|wakelock|suspend|doze|mHolding' | head -n 60
+dumpsys battery | head -n 30
+dumpsys batterystats | grep -i -E 'suspend|doze|screen off|wakeup|deep sleep' | head -n 60
+```
+
+### Bluetooth bonded delta and flap
+Take at least two bounded samples; one sample proves no delta.
+Compare bonded sets by device, report added and removed by name
+(mask MAC addresses in the final report), and call flap only on
+oscillation: bonded count direction reverses, a bond leaves and
+returns, the bluetooth PID turns over at least twice, or the adapter
+state toggles at least three times. A bond present then absent is
+removed and owed a re-pair. Never toggle Bluetooth, unpair, or
+restart the stack as a diagnostic.
+
+```sh
+i=1
+while [ "$i" -le 3 ]; do
+  echo "sample=$i wall=$(date +%s) bluetooth_pid=$(pidof com.android.bluetooth)"
+  out=$(dumpsys bluetooth_manager)
+  printf '%s\n' "$out" | grep -i -E 'adapter state|state:|bonded|enabled' | head -n 80
+  i=$((i + 1))
+  [ "$i" -le 3 ] && sleep 5
+done
+logcat -d -t 200 | grep -i -E 'bluetooth.*(crash|died|fatal)|com.android.bluetooth.*died' | head -n 20
+```
+
+### GPU max semantics, one batch
+Read thermal_pwrlevel, cur/min/max clocks, devfreq governor, and
+ThermalStatus together in one batch, with gpu_available_frequencies
+for the hardware ladder. max_gpuclk and devfreq max_freq are the
+current ceiling under active votes, not the hardware maximum and
+not by themselves a governor cap. thermal_pwrlevel is inverse:
+higher level means a lower clock ceiling. Cur below max means the
+ceiling is not limiting that sample. Any missing field makes the
+cause UNPROVEN; name no cause from max or pwrlevel alone.
+
+```sh
+base=/sys/class/kgsl/kgsl-3d0
+for f in thermal_pwrlevel gpuclk min_gpuclk max_gpuclk num_pwrlevels gpu_available_frequencies gpu_busy_percentage devfreq/cur_freq devfreq/min_freq devfreq/max_freq devfreq/governor devfreq/available_governors; do
+  if [ -r "$base/$f" ]; then echo "$f=$(cat "$base/$f")"; else echo "$f=UNAVAILABLE"; fi
+done
+dumpsys thermalservice | grep -i -E 'thermal status|status:|skin|battery' | head -n 40
+dumpsys battery | grep -E 'level:|temperature:|status:' | head -n 10
+```

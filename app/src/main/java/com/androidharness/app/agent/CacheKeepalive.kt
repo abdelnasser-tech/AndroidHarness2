@@ -2497,6 +2497,20 @@ internal const val KEEPALIVE_PROMOTION_RECHECK_MS = 30L * 60L * 1_000L
 internal fun keepalivePromotionDelayMs(nextPingAt: Long, now: Long): Long =
     if (nextPingAt > now) nextPingAt - now else KEEPALIVE_PROMOTION_RECHECK_MS
 
+/**
+ * Sessions inside a manual compaction, for the no-double-send
+ * coordination in [CacheKeepaliveManager.withManualCompaction].
+ * Enter returns true only for the outermost entry, so a nested
+ * call runs under the outer coordination instead of cancelling
+ * and waiting again.
+ */
+internal class ManualCompactionGuard {
+    private val sessions = mutableSetOf<String>()
+    @Synchronized fun enter(sessionId: String): Boolean = sessions.add(sessionId)
+    @Synchronized fun exit(sessionId: String) { sessions.remove(sessionId) }
+    @Synchronized fun active(sessionId: String): Boolean = sessionId in sessions
+}
+
 class CacheKeepaliveManager(
     private val context: Context,
     private val container: AppContainer,
@@ -2524,6 +2538,11 @@ class CacheKeepaliveManager(
     // previous ping's actual spend; a queued ping re-checks every
     // cap when it runs, so lateness never becomes overspend.
     private val pingMutex = Mutex()
+    // Sessions inside a manual compaction. A ping for one of these
+    // must never start: it would re-send the pre-fold prefix beside
+    // the summary request (double-send) and re-warm bytes the fold
+    // is about to replace.
+    private val manualCompactionGuard = ManualCompactionGuard()
     // Foreground orphan sweep (see recoverOnForeground): session
     // existence is a suspend DB read, so it cannot run under
     // recordsLock or on the caller's thread.
@@ -2868,6 +2887,39 @@ class CacheKeepaliveManager(
             promoteQueued()
         }
         }
+
+    /**
+     * Runs a manual compaction with no keepalive double-send race.
+     * The session is marked first, so a ping worker that starts
+     * after this point returns without sending; the scheduled ping
+     * is then cancelled, and pingMutex is taken once to wait out a
+     * ping that was already in flight before the mark. Only then
+     * does [block] run, so the summary request and a ping of the
+     * same pre-fold prefix can never be on the wire together. The
+     * record stays stopped after the fold (the stored prefix is
+     * pre-fold bytes); the next main turn re-arms from its own
+     * capture. Re-entrant for the same session: a nested call runs
+     * its block under the outer coordination.
+     */
+    suspend fun <T> withManualCompaction(sessionId: String, block: suspend () -> T): T {
+        val outermost = manualCompactionGuard.enter(sessionId)
+        if (!outermost) return block()
+        try {
+            cancel("manual compaction", sessionId)
+            // Wait out an in-flight ping. A worker that acquires
+            // the mutex after the mark sees the guard in
+            // pingInternal and returns without sending, so this
+            // wait is bounded by one ping, never a queue of them.
+            pingMutex.withLock { }
+            return block()
+        } finally {
+            manualCompactionGuard.exit(sessionId)
+        }
+    }
+
+    /** True while [sessionId] is inside [withManualCompaction]. */
+    internal fun manualCompactionActive(sessionId: String): Boolean =
+        manualCompactionGuard.active(sessionId)
 
     /** Bounded identity-detail fields for one chat, no session id or prompt content. */
     fun diagnosticDetail(sessionId: String): String {
@@ -3349,6 +3401,10 @@ class CacheKeepaliveManager(
      * when the exact prefix identity survived.
      */
     suspend fun scheduleAfterMainTurn(sessionId: String, config: ProviderConfig, inputTokens: Int) {
+        // A main turn cannot legitimately finish inside a manual
+        // compaction of the same chat; if one somehow does, arming
+        // here would resurrect the pre-fold record mid-fold.
+        if (manualCompactionActive(sessionId)) return
         try {
             scheduleAfterMainTurnInternal(sessionId, config, inputTokens)
         } catch (e: CancellationException) {
@@ -3615,6 +3671,11 @@ class CacheKeepaliveManager(
         pingMutex.withLock { pingInternal(sessionId, generation) }
 
     private suspend fun pingInternal(sessionId: String, generation: String) {
+        // Manual compaction owns this session's prefix right now:
+        // sending the pre-fold ping beside the summary would
+        // double-send it. The record was cancelled by the
+        // coordination entry; returning bare leaves it stopped.
+        if (manualCompactionActive(sessionId)) return
         // This worker consumed one of the session's enqueued works
         // (primary, metered fallback, or promotion). Clear the
         // enqueue signatures so promoteQueued can re-arm whatever
@@ -4029,6 +4090,9 @@ class CacheKeepaliveManager(
                 headersHash = PromptCachePolicy.headersHash(current),
                 headersOrderHash = PromptCachePolicy.headersOrderHash(current),
                 safetyHash = PromptCachePolicy.safetyHash(current, options),
+                headersHashFull = PromptCachePolicy.headersHashFull(current),
+                headersOrderHashFull = PromptCachePolicy.headersOrderHashFull(current),
+                safetyHashFull = PromptCachePolicy.safetyHashFull(current, options),
                 metadataUserIdSent = false,
                 retentionSent = PromptCachePolicy.retentionSent(current, options),
                 stripLevel = PromptCachePolicy.effectiveCacheStrip(current, options),

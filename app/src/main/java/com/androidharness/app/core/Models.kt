@@ -53,6 +53,13 @@ data class ImageRef(
 data class ImageData(
     val mime: String,
     val base64: String,
+    /**
+     * Deterministic diagnostic when resolving re-encoded a damaged
+     * original and the repaired pixels differ in dimensions or format.
+     * Transient like the bytes: sanitize surfaces it once in the
+     * message text, providers never serialize it as an image field.
+     */
+    val repairNote: String? = null,
 )
 
 /**

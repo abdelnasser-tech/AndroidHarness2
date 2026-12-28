@@ -63,7 +63,15 @@ internal object HistoryCompactor {
         val messages: List<ChatMessage>,
         val options: RequestOptions,
         val retainedAnchor: String? = null,
-        /** True when system, tools, options, and history are the exact last sent prefix. */
+        /**
+         * Exact-gate verdict versus the last main baseline, set only
+         * by the caller that computed it from the actual summary
+         * request (full-hash equality, see
+         * CachePrefixLogger.exactGate). Constructors that merely
+         * captured or reconstructed a prefix leave this false:
+         * capture is not proof the sent request still matches the
+         * baseline identity.
+         */
         val exactReplay: Boolean = false,
         /** Exact changed components still present in this replay, for diagnostics. */
         val changedComponents: List<String> = emptyList(),
@@ -101,7 +109,9 @@ internal object HistoryCompactor {
         val delta = current.drop(common).filterNot { it.ephemeral }
         return captured.copy(
             messages = captured.messages + delta,
-            exactReplay = true,
+            // Not exact by construction: the exact gate runs on the
+            // actual summary request versus the last main baseline.
+            exactReplay = false,
             changedComponents = emptyList(),
         )
     }
@@ -131,13 +141,30 @@ internal object HistoryCompactor {
             }
         return captured.copy(
             messages = current,
-            exactReplay = changed.isEmpty(),
+            exactReplay = false,
             changedComponents = changed,
         )
     }
 
     /** Which request shape one summary attempt actually sent. */
     enum class Path { WARM, TRANSCRIPT }
+
+    /**
+     * One logical summary request exactly as it will be sent, for
+     * cache-identity diagnostics versus the last main baseline.
+     * Reported through summarize's onRequest before streaming, so a
+     * usage row identities the request that actually went out
+     * (warm replay, transcript chunk, merge, or compression),
+     * never a reconstructed approximation of it.
+     */
+    data class RequestInfo(
+        val systemPrompt: String,
+        val tools: List<ToolSchema>,
+        val messages: List<ChatMessage>,
+        val options: RequestOptions,
+        val warm: Boolean,
+        val coldReason: ColdReason? = null,
+    )
 
     /**
      * Why a summary request could not replay the main prefix. Bounded
@@ -361,6 +388,8 @@ internal object HistoryCompactor {
          * with WARM_FAILED; it is never silently relabeled.
          */
         path: suspend (Path, ColdReason?) -> Unit = { _, _ -> },
+        /** Actual request about to stream; see [RequestInfo]. */
+        onRequest: suspend (RequestInfo) -> Unit = {},
         /** Learned chars per token for the summary model; sizes transcript chunks. */
         charsPerToken: Double = 3.0,
     ): String = withContext(Dispatchers.IO) {
@@ -420,6 +449,8 @@ internal object HistoryCompactor {
             }
             val part = ++parts
             path(if (req.warm) Path.WARM else Path.TRANSCRIPT, req.coldReason)
+            onRequest(RequestInfo(req.systemPrompt, req.tools, req.messages,
+                req.options, req.warm, req.coldReason))
             progress(if (merging) "Combining summaries · part $part" else "Summarizing chat · part $part")
             val text = StringBuilder()
             var finishReason: String? = null

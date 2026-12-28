@@ -3,7 +3,9 @@ package com.androidharness.app.agent
 import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.core.Diff
 import com.androidharness.app.core.ImagePayloadValidator
+import com.androidharness.app.core.applyProviderImageEvictions
 import com.androidharness.app.core.dropImageSlot
+import com.androidharness.app.core.providerImageEviction
 import com.androidharness.app.core.selectInvalidImageSlot
 import com.androidharness.app.core.Role
 import com.androidharness.app.core.ToolCallData
@@ -109,6 +111,9 @@ class AgentEngine(
         headersHash = com.androidharness.app.llm.PromptCachePolicy.headersHash(config),
         headersOrderHash = com.androidharness.app.llm.PromptCachePolicy.headersOrderHash(config),
         safetyHash = com.androidharness.app.llm.PromptCachePolicy.safetyHash(config, options),
+        headersHashFull = com.androidharness.app.llm.PromptCachePolicy.headersHashFull(config),
+        headersOrderHashFull = com.androidharness.app.llm.PromptCachePolicy.headersOrderHashFull(config),
+        safetyHashFull = com.androidharness.app.llm.PromptCachePolicy.safetyHashFull(config, options),
         metadataUserIdSent = config.type ==
             com.androidharness.app.llm.ProviderType.ANTHROPIC &&
             com.androidharness.app.llm.PromptCachePolicy.sendsSafetyUserId(config.baseUrl),
@@ -194,6 +199,10 @@ class AgentEngine(
         frozenSystemCache.invalidate(sessionId)
         toolSchemaSnapshots.invalidate(sessionId)
         CachePrefixLogger.clearSession(sessionId)
+        runCatching {
+            com.androidharness.app.data.ProviderImageEvictionStore(imageStore.imagesDir)
+                .delete(sessionId)
+        }
         sessionSkillLoads.keys.removeIf { it.startsWith("$sessionId|") }
     }
 
@@ -201,7 +210,28 @@ class AgentEngine(
     suspend fun copyPrefixSnapshots(fromId: String, toId: String) {
         runCatching { frozenSystemCache.copySession(fromId, toId) }
         runCatching { toolSchemaSnapshots.copySession(fromId, toId) }
+        // Provider-rejected image slots are part of the sent bytes:
+        // the fork replays the same deterministic placeholders.
+        runCatching {
+            com.androidharness.app.data.ProviderImageEvictionStore(imageStore.imagesDir)
+                .copySession(fromId, toId)
+        }
     }
+
+    /**
+     * Replay this chat's persisted provider image evictions over a
+     * sanitized history. Placeholder bytes are stored verbatim and
+     * carry no timestamp, random id, or raw path, so turns and
+     * restarts derive the identical prefix. The original stored
+     * image is never deleted.
+     */
+    private fun replayProviderImageEvictions(
+        sessionId: String, messages: List<ChatMessage>,
+    ): List<ChatMessage> = runCatching {
+        val evictions = com.androidharness.app.data
+            .ProviderImageEvictionStore(imageStore.imagesDir).load(sessionId)
+        applyProviderImageEvictions(messages, evictions)
+    }.getOrDefault(messages)
 
     /** Exact prefix pieces reconstructed from disk snapshots and DB history. */
     data class PersistedPrefix(
@@ -249,13 +279,19 @@ class AgentEngine(
         val attached = if (chat && imageCapable) {
             ChatImageContext.attach(resolved, resolve = imageStore::resolve, load = imageStore::remoteImage)
         } else resolved
+        // Match the main turn exactly: sanitize, then replay the
+        // persisted provider evictions, so reconstruction after a
+        // restart sends the placeholder instead of the rejected
+        // bytes the retry already dropped.
+        val imagePrepared = replayProviderImageEvictions(sessionId,
+            ImagePayloadValidator.sanitize(attached).first)
         // Same replay the first round applies every turn, so
         // reconstruction derives the identical image boundary: the
         // last sent evicted set re-stamps, soft/heap caps stay off
         // after a restart, provider hard caps still enforce.
         val replayEvicted = CachePrefixLogger.restartEvictedImageKeys(sessionId)
         val messages = ContextHygiene.shrinkToolResults(
-            attached,
+            imagePrepared,
             deferImageEviction = false,
             contextTokens = contextTokens,
             deferToolTruncation = false,
@@ -318,7 +354,11 @@ class AgentEngine(
             tools = tools,
             messages = currentMessages,
             options = options,
-            exactReplay = changed.isEmpty(),
+            // Persisted reconstruction is not exact by construction:
+            // the exact gate on the actual summary request versus
+            // the last main baseline decides, and a restarted
+            // process has no per-message full hashes to prove it.
+            exactReplay = false,
             changedComponents = changed,
         )
     }
@@ -594,8 +634,15 @@ class AgentEngine(
             // with, so appends never move the insertion point.
             val (sanitizedWorking, corruptImages) =
                 ImagePayloadValidator.sanitize(working)
+            // Persisted provider evictions replay after sanitize, the
+            // same order the 400 retry recorded them in, so the
+            // placeholder lands identically every turn and restart.
+            val imagePreparedWorking =
+                replayProviderImageEvictions(sessionId, sanitizedWorking)
+            if (imagePreparedWorking != working) {
+                working.clear(); working.addAll(imagePreparedWorking)
+            }
             if (corruptImages.isNotEmpty()) {
-                working.clear(); working.addAll(sanitizedWorking)
                 emit(AgentEvent.Notice(
                     "Corrupt image omitted before send: " +
                         corruptImages.joinToString("; ") { it.render() }))
@@ -978,21 +1025,37 @@ class AgentEngine(
                     .requestConfig(config, tools.isNotEmpty())
                 val slot = if (routed.type ==
                     com.androidharness.app.llm.ProviderType.OPENAI_RESPONSES) {
-                    val slots = com.androidharness.app.llm.OpenAiResponsesProvider(
-                        okhttp3.OkHttpClient(),
-                        kotlinx.serialization.json.Json { ignoreUnknownKeys = true })
+                    // Static slot mapping: no provider or OkHttpClient
+                    // allocation just to name the rejected slot.
+                    val slots = com.androidharness.app.llm.OpenAiResponsesProvider
                         .serializeImageSlots(workingForProvider, routed)
                     selectInvalidImageSlot(slots, failure)
                 } else null
-                slot?.let { dropImageSlot(working, it) }?.let { (dropped, diag) ->
+                slot?.let { selected ->
+                    dropImageSlot(working, selected)?.let { it to selected }
+                }?.let { (droppedAndDiag, selected) ->
+                    val (dropped, diag) = droppedAndDiag
                     invalidImageRetryUsed = true
                     working.clear(); working.addAll(dropped)
                     workingForProvider = providerMessages()
                     pendingPrefix = RunLoopHelpers.pendingPrefix(sessionId, requestSystemPrompt, tools,
                         providerMessages(), config, requestOptions, "imageEvicted") {
                         requestIdentity(sessionId, config, requestOptions) }
+                    // Persist the evicted slot per chat by payload
+                    // hash before the retry, so future turns and
+                    // restarts replay the identical placeholder
+                    // instead of resending the rejected bytes. The
+                    // original stored image is not deleted.
+                    val evictionPersisted = runCatching {
+                        com.androidharness.app.data.ProviderImageEvictionStore(
+                            imageStore.imagesDir)
+                            .record(sessionId, providerImageEviction(selected))
+                    }.getOrDefault(false)
                     emit(AgentEvent.Notice(
-                        "Corrupt image omitted after provider rejection: " + diag.render()))
+                        "Corrupt image omitted after provider rejection: " + diag.render() +
+                            if (evictionPersisted) ""
+                            else " (eviction could not be persisted; " +
+                                "this image may be rejected again next turn)"))
                     failure = requestRound(allowRetries = !managedFallback)
                 }
             }
@@ -2717,6 +2780,9 @@ class AgentEngine(
         learnContextLimit = learnContextLimit,
         stallSettingMs = { stallSettingMs() },
         imageEstimateTokens = IMAGE_ESTIMATE_TOKENS,
+        keepaliveDiagnostic = { sessionId ->
+            runCatching { cacheKeepaliveDiagnostic?.invoke(sessionId) }.getOrNull()
+        },
     )
 
     private suspend fun markSilentWrite(key: String, text: CharSequence, thinking: CharSequence, failure: String?, tools: List<com.androidharness.app.llm.ToolSchema>) =

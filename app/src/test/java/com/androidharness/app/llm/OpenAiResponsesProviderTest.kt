@@ -231,5 +231,36 @@ class OpenAiResponsesProviderTest {
         assertEquals("https://gateway.example.com/v1/chat/completions", chat.url.toString())
     }
 
+    @Test
+    fun `serializeImageSlots is static and maps exact input content slots`() {
+        val userImage = com.androidharness.app.core.ImageData("image/png", "user-bytes")
+        val toolImage = com.androidharness.app.core.ImageData("image/jpeg", "tool-bytes")
+        val messages = listOf(
+            ChatMessage(role = Role.USER, text = "look", imageData = listOf(userImage)),
+            ChatMessage(role = Role.ASSISTANT, toolCalls = listOf(
+                ToolCallData("call_1", "shot", "{}"))),
+            ChatMessage(role = Role.TOOL, text = "img", toolCallId = "call_1",
+                toolName = "shot", imageData = listOf(toolImage)),
+        )
+        // Companion call: no provider instance, no OkHttpClient.
+        val slots = OpenAiResponsesProvider.serializeImageSlots(messages, config)
+        assertEquals(2, slots.size)
+        assertEquals(0, slots[0].inputIndex)
+        assertEquals(1, slots[0].contentIndex)
+        assertEquals(
+            com.androidharness.app.core.ImagePayloadValidator.payloadHash(userImage),
+            slots[0].imageHash)
+        // Tool images defer to a user item after the function output:
+        // input 3, content 1 (after the attachment-order label).
+        assertEquals(3, slots[1].inputIndex)
+        assertEquals(1, slots[1].contentIndex)
+        assertEquals(
+            com.androidharness.app.core.ImagePayloadValidator.payloadHash(toolImage),
+            slots[1].imageHash)
+        // Static and instance serialization agree.
+        assertEquals(provider.serializeMessages(messages, config),
+            OpenAiResponsesProvider.serializeMessages(messages, config))
+    }
+
     private fun String.toRequestBodyForTest() = toRequestBody("application/json".toMediaType())
 }

@@ -93,12 +93,60 @@ internal object ImagePayloadValidator {
         return validateBytes(bytes, image.mime)
     }
 
+    /**
+     * Diagnostic for a repair that re-encoded successfully but did
+     * not reproduce the original: dimensions or format changed, so
+     * the model must not treat the pixels as the original capture.
+     * Null when the re-encode is dimension- and format-identical.
+     * Pure and deterministic, so every turn derives the same note.
+     */
+    fun partialRepairNote(
+        originalMime: String?, originalWidth: Int, originalHeight: Int,
+        repairedMime: String, repairedWidth: Int, repairedHeight: Int,
+    ): String? {
+        val original = originalMime?.lowercase()?.takeIf { it.isNotBlank() } ?: "unknown"
+        if (original == repairedMime.lowercase() &&
+            originalWidth == repairedWidth && originalHeight == repairedHeight) return null
+        return "[Partial image repair: the stored image was damaged and was re-encoded before send; " +
+            "original=${originalWidth}x$originalHeight $original, " +
+            "repaired=${repairedWidth}x$repairedHeight ${repairedMime.lowercase()}. " +
+            "Dimensions or format changed, so fine detail may differ from the original.]"
+    }
+
+    /**
+     * Ref index matching data index [dataIndex]. Aligned messages map
+     * 1:1; a message whose oldest bytes were evicted carries those
+     * refs as a stamped prefix, so present data starts after them.
+     */
+    internal fun refIndexForData(message: ChatMessage, dataIndex: Int): Int? {
+        if (message.images.isEmpty()) return null
+        val offset = (message.images.size - message.imageData.size).coerceAtLeast(0)
+        return (offset + dataIndex).takeIf { it in message.images.indices }
+    }
+
+    /**
+     * Filter [ChatMessage.images] by the same kept indices applied to
+     * [ChatMessage.imageData], so a dropped middle image cannot shift
+     * later data onto the wrong ref (path, caption, eviction stamp).
+     * Evicted-prefix refs have no data and are always kept.
+     */
+    internal fun imagesForKeptData(
+        message: ChatMessage, keptDataIndices: Set<Int>,
+    ): List<ImageRef> {
+        if (message.images.isEmpty()) return message.images
+        val offset = (message.images.size - message.imageData.size).coerceAtLeast(0)
+        return message.images.filterIndexed { refIndex, _ ->
+            refIndex < offset || (refIndex - offset) in keptDataIndices
+        }
+    }
+
     /** Correct mime, omit corrupt images with a text placeholder, return diagnostics. */
     fun sanitize(messages: List<ChatMessage>): Pair<List<ChatMessage>, List<Diagnostic>> {
         val diagnostics = mutableListOf<Diagnostic>()
         val out = messages.mapIndexed { messageIndex, message ->
             if (message.imageData.isEmpty()) return@mapIndexed message
             val kept = mutableListOf<ImageData>()
+            val keptIndices = mutableSetOf<Int>()
             val notes = mutableListOf<String>()
             message.imageData.forEachIndexed { imageIndex, image ->
                 val result = validate(image)
@@ -110,8 +158,17 @@ internal object ImagePayloadValidator {
                     // canonicalize only wrapped encodings, bytes unchanged.
                     kept += if (result.mime == image.mime && image.base64 == canonical) image
                         else image.copy(mime = result.mime, base64 = canonical)
+                    keptIndices += imageIndex
+                    // Partial-repair diagnostic rides once in the text;
+                    // the contains check keeps re-sanitizing a working
+                    // copy from stacking it, and re-deriving it from the
+                    // DB row each turn yields identical bytes.
+                    image.repairNote?.takeIf {
+                        it.isNotBlank() && it !in message.text && it !in notes
+                    }?.let { notes += it }
                 } else {
-                    val ref = message.images.getOrNull(imageIndex)
+                    val ref = refIndexForData(message, imageIndex)
+                        ?.let { message.images[it] }
                     val path = ref?.workspacePath ?: ref?.name ?: "image-$imageIndex"
                     val diag = Diagnostic(messageIndex, imageIndex,
                         sha256(path.toByteArray()).take(16), result.reason,
@@ -120,9 +177,12 @@ internal object ImagePayloadValidator {
                     notes += "[Corrupt image omitted before send: ${diag.render()}]"
                 }
             }
-            if (notes.isEmpty() && kept == message.imageData) message else message.copy(
+            val keptImages = imagesForKeptData(message, keptIndices)
+            if (notes.isEmpty() && kept == message.imageData &&
+                keptImages == message.images) message else message.copy(
                 text = listOf(message.text, notes.joinToString("\n"))
                     .filter { it.isNotBlank() }.joinToString("\n"),
+                images = keptImages,
                 imageData = kept)
         }
         return out to diagnostics
@@ -223,6 +283,77 @@ fun selectInvalidImageSlot(
     }
 }
 
+/**
+ * One provider-rejected image slot, persisted per chat so future
+ * turns replay the exact eviction instead of resending the bytes
+ * and paying another HTTP 400. Identity is the payload hash plus
+ * its occurrence among identical payloads in history order; the
+ * placeholder is stored verbatim so replayed history bytes match
+ * the retry that first dropped the slot, even across app updates.
+ * The original stored image is never deleted by an eviction.
+ */
+data class ProviderImageEviction(
+    val payloadHash: String,
+    val occurrence: Int,
+    val placeholder: String,
+)
+
+/** Placeholder derived only from payload identity, never position. */
+fun providerEvictionPlaceholder(payloadHash: String, occurrence: Int): String =
+    "[Corrupt image omitted after provider rejection: " +
+        "payloadHash=${payloadHash.take(16)} occurrence=$occurrence]"
+
+fun providerImageEviction(slot: ResponsesImageSlot): ProviderImageEviction =
+    ProviderImageEviction(slot.imageHash, slot.occurrence,
+        providerEvictionPlaceholder(slot.imageHash, slot.occurrence))
+
+/**
+ * Replay persisted provider evictions over a freshly resolved
+ * history: drop each recorded payload occurrence, filter refs by
+ * the same kept indices, and insert the stored placeholder.
+ * Idempotent on an already-evicted working copy: a placeholder
+ * already present means that slot is gone, and re-counting
+ * occurrences over the shortened list must not drop the next
+ * identical payload.
+ */
+internal fun applyProviderImageEvictions(
+    messages: List<ChatMessage>, evictions: List<ProviderImageEviction>,
+): List<ChatMessage> {
+    if (evictions.isEmpty()) return messages
+    val presentText = messages.joinToString("\n") { it.text }
+    val pending = evictions
+        .distinctBy { it.payloadHash to it.occurrence }
+        .filter { it.placeholder !in presentText }
+    if (pending.isEmpty()) return messages
+    val bySlot = pending.associateBy { it.payloadHash to it.occurrence }
+    val occurrences = mutableMapOf<String, Int>()
+    var changed = false
+    val out = messages.map { message ->
+        if (message.imageData.isEmpty()) return@map message
+        val dropIndices = mutableSetOf<Int>()
+        val placeholders = mutableListOf<String>()
+        message.imageData.forEachIndexed { imageIndex, image ->
+            val hash = ImagePayloadValidator.payloadHash(image)
+            val occurrence = occurrences.getOrDefault(hash, 0)
+            occurrences[hash] = occurrence + 1
+            bySlot[hash to occurrence]?.let {
+                dropIndices += imageIndex
+                placeholders += it.placeholder
+            }
+        }
+        if (dropIndices.isEmpty()) message else {
+            changed = true
+            val keptIndices = message.imageData.indices.toSet() - dropIndices
+            message.copy(
+                text = listOf(message.text, placeholders.joinToString("\n"))
+                    .filter { it.isNotBlank() }.joinToString("\n"),
+                images = ImagePayloadValidator.imagesForKeptData(message, keptIndices),
+                imageData = message.imageData.filterIndexed { i, _ -> i !in dropIndices })
+        }
+    }
+    return if (changed) out else messages
+}
+
 /** Drop only the exact provider-named slot, matched by payload hash occurrence. */
 internal fun dropImageSlot(
     messages: List<ChatMessage>, slot: ResponsesImageSlot,
@@ -233,19 +364,24 @@ internal fun dropImageSlot(
             if (ImagePayloadValidator.payloadHash(image) != slot.imageHash) continue
             seen++
             if (seen != slot.occurrence) continue
-            val ref = message.images.getOrNull(imageIndex)
+            val ref = ImagePayloadValidator.refIndexForData(message, imageIndex)
+                ?.let { message.images[it] }
             val path = ref?.workspacePath ?: ref?.name ?: "image-$imageIndex"
             val diag = ImagePayloadValidator.Diagnostic(
                 messageIndex, imageIndex,
                 ImagePayloadValidator.sha256(path.toByteArray()).take(16),
                 "providerInvalidImage input=${slot.inputIndex} content=${slot.contentIndex}",
                 0, image.mime)
-            val placeholder =
-                "[Corrupt image omitted after provider rejection: ${diag.render()}]"
+            // Position-free placeholder: the persisted replay on a
+            // later turn inserts these exact bytes where the retry
+            // did, so history does not rewrite as indices shift.
+            val placeholder = providerEvictionPlaceholder(slot.imageHash, slot.occurrence)
             val out = messages.mapIndexed { index, item ->
                 if (index != messageIndex) item else item.copy(
                     text = listOf(item.text, placeholder)
                         .filter { it.isNotBlank() }.joinToString("\n"),
+                    images = ImagePayloadValidator.imagesForKeptData(
+                        item, item.imageData.indices.toSet() - imageIndex),
                     imageData = item.imageData.filterIndexed { i, _ -> i != imageIndex })
             }
             return out to diag

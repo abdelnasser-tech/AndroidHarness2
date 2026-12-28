@@ -231,172 +231,8 @@ class OpenAiResponsesProvider(
      * and returns a generic HTTP 400. The deferred item labels each image
      * with its tool_call_id in attachment order.
      */
-    private data class SerializedEntry(
-        val item: JsonObject,
-        val imageSlots: List<Pair<Int, ImageData>> = emptyList(),
-    )
-
     internal fun serializeMessages(messages: List<ChatMessage>, config: ProviderConfig): List<JsonObject> =
-        serializeEntries(messages, config).second.items
-
-    /** Exact Responses input/content slots for invalid-image 400 recovery. */
-    internal fun serializeImageSlots(
-        messages: List<ChatMessage>, config: ProviderConfig,
-    ): List<ResponsesImageSlot> {
-        val (entries, deduped) = serializeEntries(CompatHistory.normalize(messages), config)
-        val occurrences = mutableMapOf<String, Int>()
-        return deduped.keptIndexes.flatMapIndexed { inputIndex, entryIndex ->
-            entries[entryIndex].imageSlots.map { (contentIndex, image) ->
-                val hash = ImagePayloadValidator.payloadHash(image)
-                val occurrence = occurrences.getOrDefault(hash, 0)
-                occurrences[hash] = occurrence + 1
-                ResponsesImageSlot(inputIndex, contentIndex, hash, occurrence, image.mime)
-            }
-        }
-    }
-
-    private fun serializeEntries(
-        messages: List<ChatMessage>, config: ProviderConfig,
-    ): Pair<List<SerializedEntry>, ResponsesInputDedupe.Result> {
-        val out = mutableListOf<SerializedEntry>()
-        var i = 0
-        while (i < messages.size) {
-            if (messages[i].role != Role.TOOL) {
-                out += serializeMessage(messages[i], config).map { SerializedEntry(it) }
-                    .let { entries ->
-                        if (messages[i].role == Role.USER && messages[i].imageData.isNotEmpty()) {
-                            val offset = if (messages[i].text.isNotBlank()) 1 else 0
-                            entries.mapIndexed { index, entry ->
-                                if (index == 0) entry.copy(imageSlots =
-                                    messages[i].imageData.mapIndexed { imageIndex, image ->
-                                        offset + imageIndex to image
-                                    }) else entry
-                            }
-                        } else entries
-                    }
-                i++
-                continue
-            }
-            val results = mutableListOf<ChatMessage>()
-            while (i < messages.size && messages[i].role == Role.TOOL) results += messages[i++]
-            results.forEach { result ->
-                out += SerializedEntry(buildJsonObject {
-                    put("type", "function_call_output")
-                    put("call_id", result.toolCallId ?: "")
-                    put("output", result.text)
-                })
-            }
-            val images = results.flatMap { result ->
-                result.imageData.mapIndexed { index, image ->
-                    Triple(result, index, image)
-                }
-            }
-            if (images.isNotEmpty()) {
-                out += SerializedEntry(buildJsonObject {
-                    put("role", "user")
-                    putJsonArray("content") {
-                        add(buildJsonObject {
-                            put("type", "input_text")
-                            put("text", "Images actually attached by the preceding tools, in this exact attachment order. " +
-                                images.mapIndexed { position, (result, index, _) ->
-                                    "Image ${position + 1}: tool_call_id=${result.toolCallId}, tool=${result.toolName}, attachment_index=${index + 1}"
-                                }.joinToString("; "))
-                        })
-                        images.forEach { (_, _, image) ->
-                            add(buildJsonObject {
-                                put("type", "input_image")
-                                put("image_url", "data:${image.mime};base64,${image.base64}")
-                            })
-                        }
-                    }
-                }, images.mapIndexed { position, (_, _, image) -> position + 1 to image })
-            }
-        }
-        // Every Responses path funnels here: main, keepalive,
-        // compaction warm replay, and stall retry. Duplicate item ids
-        // are dropped after the first occurrence so an invalid stored
-        // prefix can never 400 the whole request again.
-        val deduped = ResponsesInputDedupe.dedupe(out.map { it.item })
-        if (deduped.duplicateCount > 0) runCatching {
-            android.util.Log.i("HarnessCache",
-                "responses dedupe count=${deduped.duplicateCount} " +
-                    "firstIndex=${deduped.firstDuplicateIndex} " +
-                    "types=${deduped.duplicateTypes.joinToString(",")} " +
-                    "differing=${deduped.differingCount}")
-        }
-        return out to deduped
-    }
-
-    /**
-     * One chat message to zero or more Responses input items. Tool calls and
-     * their results are standalone items (`function_call` / `function_call_output`),
-     * which is also the replay shape the API expects back.
-     */
-    private fun serializeMessage(m: ChatMessage, config: ProviderConfig): List<JsonObject> = when (m.role) {
-        Role.USER -> listOf(buildJsonObject {
-            put("role", "user")
-            putJsonArray("content") {
-                if (m.text.isNotBlank() || m.imageData.isEmpty()) {
-                    add(buildJsonObject {
-                        put("type", "input_text")
-                        put("text", m.text)
-                    })
-                }
-                m.imageData.forEach { image ->
-                    add(buildJsonObject {
-                        put("type", "input_image")
-                        put("image_url", "data:${image.mime};base64,${image.base64}")
-                    })
-                }
-            }
-        })
-
-        Role.ASSISTANT -> buildList {
-            // Replay reasoning items only. A legacy or corrupt state that
-            // also carries function_call items would duplicate the calls
-            // serialized below and break pairing.
-            m.generation.state?.takeIf { it.matches(config, "responses", m) }?.items
-                ?.filter { it["type"]?.jsonPrimitive?.contentOrNull == "reasoning" }
-                ?.let { addAll(it) }
-            if (m.text.isNotBlank()) {
-                add(buildJsonObject {
-                    put("role", "assistant")
-                    putJsonArray("content") {
-                        add(buildJsonObject {
-                            put("type", "output_text")
-                            put("text", m.text)
-                        })
-                    }
-                })
-            }
-            m.toolCalls.forEach { call ->
-                add(buildJsonObject {
-                    put("type", "function_call")
-                    put("call_id", call.id)
-                    put("name", call.name)
-                    put("arguments", call.argumentsJson)
-                })
-            }
-        }
-
-        Role.TOOL -> listOf(buildJsonObject {
-            put("type", "function_call_output")
-            put("call_id", m.toolCallId ?: "")
-            put("output", m.text)
-        })
-
-        // History system notes ride as labeled user items, never as a
-        // second instructions field and never as raw user instructions.
-        Role.SYSTEM -> listOf(buildJsonObject {
-            put("role", "user")
-            putJsonArray("content") {
-                add(buildJsonObject {
-                    put("type", "input_text")
-                    put("text", "[Note recorded by the app earlier in this conversation]\n" + m.text)
-                })
-            }
-        })
-    }
+        Companion.serializeMessages(messages, config)
 
     // ------------------------------------------------------------------
     // Stream parsing (pure given the accumulator, unit-tested)
@@ -715,6 +551,179 @@ class OpenAiResponsesProvider(
             calls.size == 1 -> StreamEvent.ToolCallReady(calls.first())
             calls.size > 1 -> StreamEvent.ToolCallBatch(calls)
             else -> null
+        }
+    }
+
+    companion object {
+        private data class SerializedEntry(
+            val item: JsonObject,
+            val imageSlots: List<Pair<Int, ImageData>> = emptyList(),
+        )
+
+        internal fun serializeMessages(messages: List<ChatMessage>, config: ProviderConfig): List<JsonObject> =
+            serializeEntries(messages, config).second.items
+
+        /**
+         * Exact Responses input/content slots for invalid-image 400
+         * recovery. Static and pure: callers must not allocate an
+         * OkHttpClient (or a provider) just to map slots.
+         */
+        internal fun serializeImageSlots(
+            messages: List<ChatMessage>, config: ProviderConfig,
+        ): List<ResponsesImageSlot> {
+            val (entries, deduped) = serializeEntries(CompatHistory.normalize(messages), config)
+            val occurrences = mutableMapOf<String, Int>()
+            return deduped.keptIndexes.flatMapIndexed { inputIndex, entryIndex ->
+                entries[entryIndex].imageSlots.map { (contentIndex, image) ->
+                    val hash = ImagePayloadValidator.payloadHash(image)
+                    val occurrence = occurrences.getOrDefault(hash, 0)
+                    occurrences[hash] = occurrence + 1
+                    ResponsesImageSlot(inputIndex, contentIndex, hash, occurrence, image.mime)
+                }
+            }
+        }
+
+        private fun serializeEntries(
+            messages: List<ChatMessage>, config: ProviderConfig,
+        ): Pair<List<SerializedEntry>, ResponsesInputDedupe.Result> {
+            val out = mutableListOf<SerializedEntry>()
+            var i = 0
+            while (i < messages.size) {
+                if (messages[i].role != Role.TOOL) {
+                    out += serializeMessage(messages[i], config).map { SerializedEntry(it) }
+                        .let { entries ->
+                            if (messages[i].role == Role.USER && messages[i].imageData.isNotEmpty()) {
+                                val offset = if (messages[i].text.isNotBlank()) 1 else 0
+                                entries.mapIndexed { index, entry ->
+                                    if (index == 0) entry.copy(imageSlots =
+                                        messages[i].imageData.mapIndexed { imageIndex, image ->
+                                            offset + imageIndex to image
+                                        }) else entry
+                                }
+                            } else entries
+                        }
+                    i++
+                    continue
+                }
+                val results = mutableListOf<ChatMessage>()
+                while (i < messages.size && messages[i].role == Role.TOOL) results += messages[i++]
+                results.forEach { result ->
+                    out += SerializedEntry(buildJsonObject {
+                        put("type", "function_call_output")
+                        put("call_id", result.toolCallId ?: "")
+                        put("output", result.text)
+                    })
+                }
+                val images = results.flatMap { result ->
+                    result.imageData.mapIndexed { index, image ->
+                        Triple(result, index, image)
+                    }
+                }
+                if (images.isNotEmpty()) {
+                    out += SerializedEntry(buildJsonObject {
+                        put("role", "user")
+                        putJsonArray("content") {
+                            add(buildJsonObject {
+                                put("type", "input_text")
+                                put("text", "Images actually attached by the preceding tools, in this exact attachment order. " +
+                                    images.mapIndexed { position, (result, index, _) ->
+                                        "Image ${position + 1}: tool_call_id=${result.toolCallId}, tool=${result.toolName}, attachment_index=${index + 1}"
+                                    }.joinToString("; "))
+                            })
+                            images.forEach { (_, _, image) ->
+                                add(buildJsonObject {
+                                    put("type", "input_image")
+                                    put("image_url", "data:${image.mime};base64,${image.base64}")
+                                })
+                            }
+                        }
+                    }, images.mapIndexed { position, (_, _, image) -> position + 1 to image })
+                }
+            }
+            // Every Responses path funnels here: main, keepalive,
+            // compaction warm replay, and stall retry. Duplicate item ids
+            // are dropped after the first occurrence so an invalid stored
+            // prefix can never 400 the whole request again.
+            val deduped = ResponsesInputDedupe.dedupe(out.map { it.item })
+            if (deduped.duplicateCount > 0) runCatching {
+                android.util.Log.i("HarnessCache",
+                    "responses dedupe count=${deduped.duplicateCount} " +
+                        "firstIndex=${deduped.firstDuplicateIndex} " +
+                        "types=${deduped.duplicateTypes.joinToString(",")} " +
+                        "differing=${deduped.differingCount}")
+            }
+            return out to deduped
+        }
+
+        /**
+         * One chat message to zero or more Responses input items. Tool calls and
+         * their results are standalone items (`function_call` / `function_call_output`),
+         * which is also the replay shape the API expects back.
+         */
+        private fun serializeMessage(m: ChatMessage, config: ProviderConfig): List<JsonObject> = when (m.role) {
+            Role.USER -> listOf(buildJsonObject {
+                put("role", "user")
+                putJsonArray("content") {
+                    if (m.text.isNotBlank() || m.imageData.isEmpty()) {
+                        add(buildJsonObject {
+                            put("type", "input_text")
+                            put("text", m.text)
+                        })
+                    }
+                    m.imageData.forEach { image ->
+                        add(buildJsonObject {
+                            put("type", "input_image")
+                            put("image_url", "data:${image.mime};base64,${image.base64}")
+                        })
+                    }
+                }
+            })
+
+            Role.ASSISTANT -> buildList {
+                // Replay reasoning items only. A legacy or corrupt state that
+                // also carries function_call items would duplicate the calls
+                // serialized below and break pairing.
+                m.generation.state?.takeIf { it.matches(config, "responses", m) }?.items
+                    ?.filter { it["type"]?.jsonPrimitive?.contentOrNull == "reasoning" }
+                    ?.let { addAll(it) }
+                if (m.text.isNotBlank()) {
+                    add(buildJsonObject {
+                        put("role", "assistant")
+                        putJsonArray("content") {
+                            add(buildJsonObject {
+                                put("type", "output_text")
+                                put("text", m.text)
+                            })
+                        }
+                    })
+                }
+                m.toolCalls.forEach { call ->
+                    add(buildJsonObject {
+                        put("type", "function_call")
+                        put("call_id", call.id)
+                        put("name", call.name)
+                        put("arguments", call.argumentsJson)
+                    })
+                }
+            }
+
+            Role.TOOL -> listOf(buildJsonObject {
+                put("type", "function_call_output")
+                put("call_id", m.toolCallId ?: "")
+                put("output", m.text)
+            })
+
+            // History system notes ride as labeled user items, never as a
+            // second instructions field and never as raw user instructions.
+            Role.SYSTEM -> listOf(buildJsonObject {
+                put("role", "user")
+                putJsonArray("content") {
+                    add(buildJsonObject {
+                        put("type", "input_text")
+                        put("text", "[Note recorded by the app earlier in this conversation]\n" + m.text)
+                    })
+                }
+            })
         }
     }
 }

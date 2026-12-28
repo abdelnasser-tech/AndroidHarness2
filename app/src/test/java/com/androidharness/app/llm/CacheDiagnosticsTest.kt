@@ -466,7 +466,7 @@ class CacheDiagnosticsTest {
             "projectConfigHash,worldBookSystemHash,bodiesHash," +
             "templateVersion"
         val overflow = CacheDiagnostics.sanitizeIdentityDetail(overflowRaw)!!
-        assertTrue(overflow.length <= 2400)
+        assertTrue(overflow.length <= 6400)
         val inputFields = overflowRaw.split(";").toSet()
         assertTrue(overflow, overflow.split(";").all { it in inputFields })
     }
@@ -547,5 +547,33 @@ class CacheDiagnosticsTest {
         val sanitized = CacheDiagnostics(
             identityDetail = fields.joinToString(";")).sanitized()
         assertEquals(fields.joinToString(";"), sanitized.identityDetail)
+    }
+    @Test
+    fun `full 64 hex hashes survive diagnostics and mismatched pairs drop`() {
+        val full = "a".repeat(64)
+        val detail = "systemHashFull=$full;aggregateHashFull=${"b".repeat(64)};" +
+            "compactionExact=0;compactionGateChanged=params,routing;" +
+            "compactionGateUnknown=history,headers"
+        assertEquals(detail, CacheDiagnostics.sanitizeIdentityDetail(detail))
+        // 63/65 hex and non-hex full values never survive.
+        assertNull(CacheDiagnostics.sanitizeIdentityDetail(
+            "systemHashFull=${"a".repeat(63)}"))
+        assertNull(CacheDiagnostics.sanitizeIdentityDetail(
+            "systemHashFull=${"a".repeat(65)}"))
+        // RequestHashes: full beside truncated, prefix-checked.
+        val hashes = CacheDiagnostics.RequestHashes(
+            paramsHash = "a".repeat(16), paramsHashFull = full,
+            keyHash = "c".repeat(16), keyHashFull = "d".repeat(64),
+            paramsNormalizedHash = "e".repeat(16),
+            paramsNormalizedHashFull = "e".repeat(64),
+        ).sanitized()
+        assertEquals(full, hashes.paramsHashFull)
+        // Mismatched pair drops the full value to unknown.
+        assertEquals("", hashes.keyHashFull)
+        assertEquals("e".repeat(64), hashes.paramsNormalizedHashFull)
+        // New warm identity label and gate components are allowlisted.
+        assertEquals("compactionWarmIdentityChanged+params+headers",
+            CacheDiagnostics.sanitizeFirstDiff(
+                "compactionWarmIdentityChanged+params+headers"))
     }
 }

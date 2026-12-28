@@ -61,6 +61,11 @@ object CachePrefixLogger {
         val headersHash: String = "",
         val headersOrderHash: String = "",
         val safetyHash: String = "",
+        /** Full 64-hex forms beside the truncated hashes above. */
+        val headersHashFull: String = "",
+        val headersOrderHashFull: String = "",
+        val safetyHashFull: String = "",
+        val keyIdentityHashFull: String = "",
         /** True only on the Anthropic wire to an origin that receives metadata.user_id. */
         val metadataUserIdSent: Boolean? = null,
         val retentionSent: Boolean? = null,
@@ -158,6 +163,42 @@ object CachePrefixLogger {
         val legacyMessageHashes: List<String> = emptyList(),
         /** 1 metadata.user_id sent, 0 not sent, -1 legacy unknown. */
         val metadataUserIdSent: Int = -1,
+        /**
+         * Full 64-hex component and aggregate hashes beside the
+         * truncated fields above (each truncated value is a prefix
+         * of its full form). Exact gating compares these only.
+         * Per-message and per-tool full lists live in memory;
+         * persisted rows carry the component/aggregate fulls in
+         * column 14 but not the per-message list, so a restarted
+         * process cannot prove history exact and must not claim it.
+         * Empty on legacy snapshots: unknown, never exact.
+         */
+        val systemHashFull: String = "",
+        val toolsHashFull: String = "",
+        val toolHashesFull: List<String> = emptyList(),
+        val messageHashesFull: List<String> = emptyList(),
+        val wireMessageHashesFull: List<String> = emptyList(),
+        /** Aggregate over the stable message full hashes, in order. */
+        val historyHashFull: String = "",
+        /** Aggregate over the wire message full hashes, in order. */
+        val wireHistoryHashFull: String = "",
+        val identityHashFull: String = "",
+        val tailHashFull: String = "",
+        val headersHashFull: String = "",
+        val headersOrderHashFull: String = "",
+        val keyIdentityHashFull: String = "",
+        val wireHashFull: String = "",
+        val endpointHashFull: String = "",
+        val modelHashFull: String = "",
+        /**
+         * Aggregate over every gated component full hash plus the
+         * whole stable history. Two snapshots with equal aggregate
+         * full hashes are the same request identity; a compaction
+         * replay appends its instruction, so its gate compares the
+         * prefix aggregate over the baseline history instead (see
+         * [exactGate]).
+         */
+        val aggregateHashFull: String = "",
     ) {
         // Single source of truth: requestHashes. A separate
         // constructor field let copy(requestHashes = ...) rotate
@@ -168,6 +209,15 @@ object CachePrefixLogger {
         val stripHash: String get() = requestHashes.stripHash
         val fieldOrderHash: String get() = requestHashes.fieldOrderHash
         val metadataUserIdHash: String get() = requestHashes.metadataUserIdHash
+        val paramsHashFull: String get() = requestHashes.paramsHashFull
+        val paramsNormalizedHashFull: String get() =
+            requestHashes.paramsNormalizedHashFull
+        val keyHashFull: String get() = requestHashes.keyHashFull
+        val stripHashFull: String get() = requestHashes.stripHashFull
+        val safetyHashFull: String get() = requestHashes.safetyHashFull
+        val fieldOrderHashFull: String get() = requestHashes.fieldOrderHashFull
+        val metadataUserIdHashFull: String get() =
+            requestHashes.metadataUserIdHashFull
     }
 
     /**
@@ -292,11 +342,26 @@ object CachePrefixLogger {
                 snap.legacyWireMessageHashes.take(2000).joinToString("."),
                 snap.legacyMessageHashes.take(2000).joinToString("."),
             ).joinToString(","),
+            // Column 14: full 64-hex component/aggregate hashes
+            // beside the truncated columns. Per-message full lists
+            // deliberately do not persist (size, and a restart must
+            // not claim history exact from aggregates alone).
+            listOf(
+                snap.systemHashFull, snap.toolsHashFull, snap.historyHashFull,
+                snap.wireHistoryHashFull, snap.identityHashFull, snap.tailHashFull,
+                snap.headersHashFull, snap.headersOrderHashFull,
+                snap.keyIdentityHashFull, snap.wireHashFull, snap.endpointHashFull,
+                snap.modelHashFull, snap.aggregateHashFull,
+                snap.paramsHashFull, snap.keyHashFull, snap.stripHashFull,
+                snap.safetyHashFull, snap.fieldOrderHashFull,
+                snap.metadataUserIdHashFull, snap.paramsNormalizedHashFull,
+                snap.requestHashes.paramsNormalizedHash,
+            ).joinToString(","),
         ).joinToString("\t")
 
     /**
      * Parses a persisted row, or null for anything unrecognized. The
-     * current 13-column format and legacy 7 to 12 column formats load:
+     * current 14-column format and legacy 7 to 13 column formats load:
      * a legacy row's system, tool, and message hashes are still exact,
      * and its missing request hashes read as unknown, which suppresses
      * params/key/strip diff components instead of inventing changes
@@ -307,7 +372,7 @@ object CachePrefixLogger {
      */
     internal fun decodePersisted(line: String): Pair<String, Snapshot>? {
         val parts = line.split("\t")
-        if (parts.size !in 7..13) return null
+        if (parts.size !in 7..14) return null
         val sessionHash = parts[0].takeIf { it.matches(Regex("[0-9a-f]{16}")) } ?: return null
         val hashes = if (parts.size >= 8) {
             val fields = parts[7].split(",")
@@ -322,6 +387,9 @@ object CachePrefixLogger {
         } else {
             CacheDiagnostics.RequestHashes()
         }
+        val fulls = if (parts.size >= 14) parts[13].split(",") else emptyList()
+        fun fullHash(index: Int): String =
+            fulls.getOrNull(index)?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }.orEmpty()
         val meta = if (parts.size >= 9) parts[8].split(",") else emptyList()
         fun metaLong(index: Int): Long = meta.getOrNull(index)?.toLongOrNull() ?: 0L
         fun metaInt(index: Int, fallback: Int = 0): Int =
@@ -339,11 +407,19 @@ object CachePrefixLogger {
             // written before it (or with it blank) fall back to the
             // request-hashes safety hash in column 8, which is the
             // same value from diagnosticHashes.
-            requestHashes = if (hashes.safetyHash.isNotEmpty()) hashes else hashes.copy(
+            requestHashes = (if (hashes.safetyHash.isNotEmpty()) hashes else hashes.copy(
                 safetyHash = if (parts.size >= 13) {
                     parts[12].split(",").getOrNull(1)
                         ?.takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty()
-                } else ""),
+                } else "")).copy(
+                paramsHashFull = fullHash(13), keyHashFull = fullHash(14),
+                stripHashFull = fullHash(15), safetyHashFull = fullHash(16),
+                fieldOrderHashFull = fullHash(17),
+                metadataUserIdHashFull = fullHash(18),
+                paramsNormalizedHashFull = fullHash(19),
+                paramsNormalizedHash = fulls.getOrNull(20)
+                    ?.takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty(),
+            ).sanitized(),
             sentAt = metaLong(0),
             appVersionCode = metaInt(1),
             tailHash = metaHash(2),
@@ -390,6 +466,13 @@ object CachePrefixLogger {
                 parts[12].split(",").getOrNull(6).orEmpty().split(".")
                     .filter { it.matches(Regex("[0-9a-f]{16,64}")) }.take(2000)
             } else emptyList(),
+            systemHashFull = fullHash(0), toolsHashFull = fullHash(1),
+            historyHashFull = fullHash(2), wireHistoryHashFull = fullHash(3),
+            identityHashFull = fullHash(4), tailHashFull = fullHash(5),
+            headersHashFull = fullHash(6), headersOrderHashFull = fullHash(7),
+            keyIdentityHashFull = fullHash(8), wireHashFull = fullHash(9),
+            endpointHashFull = fullHash(10), modelHashFull = fullHash(11),
+            aggregateHashFull = fullHash(12),
         )
     }
 
@@ -545,6 +628,11 @@ object CachePrefixLogger {
         val requestHashes: CacheDiagnostics.RequestHashes,
         val messageHashes: List<String>,
         val toolHashes: List<String>,
+        /** Full 64-hex forms beside the truncated hashes above. */
+        val systemHashFull: String = "",
+        val toolsHashFull: String = "",
+        val historyHashFull: String = "",
+        val aggregateHashFull: String = "",
     )
 
     /**
@@ -564,6 +652,10 @@ object CachePrefixLogger {
             requestHashes = snapshot.requestHashes,
             messageHashes = snapshot.messageHashes,
             toolHashes = snapshot.toolHashes,
+            systemHashFull = snapshot.systemHashFull,
+            toolsHashFull = snapshot.toolsHashFull,
+            historyHashFull = snapshot.historyHashFull,
+            aggregateHashFull = snapshot.aggregateHashFull,
         )
     }
 
@@ -653,13 +745,19 @@ object CachePrefixLogger {
         internal val logLine: (Int) -> String?,
         /** Same/changed/unknown proof versus the baseline snapshot. */
         val identityDetail: String? = null,
+        /**
+         * Full-hash exact gate versus the baseline (last main for
+         * keepalive/compaction kinds). Exact only when every gated
+         * component proved 64-hex equality; see [exactGate].
+         */
+        val exactGate: ExactGate = ExactGate(false, emptyList(), listOf("baseline"), false),
         internal val previousKeyIdentityHash: String = "",
         internal val previousKeySlot: Int = -1,
     ) {
         /** Identity detail with the key that actually served the request. */
         fun identityDetailWithKey(keyId: String?, keySlot: Int?): String? {
             if (keyId.isNullOrBlank() && keySlot == null) return identityDetail
-            val currentHash = keyId?.takeIf { it.isNotBlank() }?.let { hash("key-id\u0000$it") }
+            val currentHash = keyId?.takeIf { it.isNotBlank() }?.let { keyIdentityHash(it) }
             val state = when {
                 previousKeyIdentityHash.isBlank() || currentHash == null -> "unknown"
                 previousKeyIdentityHash == currentHash -> "same"
@@ -716,6 +814,7 @@ object CachePrefixLogger {
             ?.takeIf { it.isNotEmpty() }
         val key = slotKey(sessionId, kind)
         val isKeepalive = key.endsWith("\u0000keepalive")
+        val isCompaction = key.endsWith("\u0000compaction")
         val current = snapshot(systemPrompt, tools, messages, identity, hashes, identityInputs)
         val sessionHash = hash(sessionId)
         // Load this session's persisted snapshot on demand, outside the
@@ -735,10 +834,16 @@ object CachePrefixLogger {
         val firstBaseline: Snapshot?
         val previous: Snapshot?
         when {
-            isKeepalive -> {
+            isKeepalive || isCompaction -> {
                 // Diff against the main prefix the ping is meant to keep
                 // warm, committed main only: an uncommitted main Pending
                 // is not a baseline, and the ping never becomes one.
+                // A compaction summary likewise identities against the
+                // last main baseline, never against a previous summary:
+                // warm means replaying the main prefix, so that is the
+                // only comparison that can prove it. Callers prepare
+                // compaction identity read-only and never commit it, so
+                // the summary cannot become the next baseline either.
                 baseline = mainSlot?.current ?: persistedSnapshot
                 firstBaseline = persistedSnapshot
                 previous = slot?.current
@@ -855,11 +960,12 @@ object CachePrefixLogger {
             current = current,
             previous = previous,
             firstBaseline = firstBaseline,
-            supersede = supersede && slot != null && !isKeepalive,
+            supersede = supersede && slot != null && !isKeepalive && !isCompaction,
             isMain = key == slotKey(sessionId, "main"),
             firstLabel = pendingFirstLabel,
             logLine = logLine,
             identityDetail = identityDetail,
+            exactGate = exactGate(baseline ?: firstBaseline, current),
             previousKeyIdentityHash = (baseline ?: firstBaseline)?.keyIdentityHash.orEmpty(),
             previousKeySlot = (baseline ?: firstBaseline)?.keySlot ?: -1,
         )
@@ -937,7 +1043,9 @@ object CachePrefixLogger {
             val base = slot?.current ?: loadPersisted(sessionHash) ?: return
             updated = base.copy(
                 keyIdentityHash = keyId?.takeIf { it.isNotBlank() }
-                    ?.let { hash("key-id\u0000$it") } ?: base.keyIdentityHash,
+                    ?.let { keyIdentityHash(it) } ?: base.keyIdentityHash,
+                keyIdentityHashFull = keyId?.takeIf { it.isNotBlank() }
+                    ?.let { keyIdentityHashFull(it) } ?: base.keyIdentityHashFull,
                 keySlot = keySlot ?: base.keySlot,
                 sentAt = if (base.sentAt > 0) base.sentAt else System.currentTimeMillis(),
             )
@@ -1044,8 +1152,11 @@ object CachePrefixLogger {
         appVersionCode: Int = currentVersionCode,
     ): Snapshot {
         // Wire order, names included: diagnostic hash, see class doc.
-        val toolHashes = tools.map { tool ->
-            hash(buildString {
+        // Full 64-hex digests are computed once; every truncated
+        // hash below is the prefix of its full form, so existing
+        // truncated comparisons keep their exact values.
+        val toolHashesFull = tools.map { tool ->
+            hashFull(buildString {
                 field(tool.name); field(tool.description)
                 // The wire deep-sorts schema keys (CanonicalRequestOrder),
                 // so hash the sorted form: a reload that only permutes
@@ -1057,6 +1168,7 @@ object CachePrefixLogger {
                 )
             })
         }
+        val toolHashes = toolHashesFull.map { it.take(16) }
         // Same tools hashed the pre-4.1-74 way (stored key order), so
         // a legacy snapshot/record proves same across the boundary.
         val legacyToolHashes = tools.map { tool ->
@@ -1069,56 +1181,100 @@ object CachePrefixLogger {
         val identityParts = canonicalIdentity(identity).split("|", limit = 3)
         val responsesWire = identityParts.getOrNull(0) == "OPENAI_RESPONSES"
         val stableMessages = messages.filterNot { it.ephemeral }
+        val messageHashesFull = stableMessages.map {
+            if (responsesWire && it.role == Role.TOOL) responsesToolHashFull(it)
+            else messageHashFull(it)
+        }
+        val wireMessageHashesFull = stableMessages.map {
+            if (responsesWire && it.role == Role.TOOL) responsesToolHashFull(it)
+            else wireMessageHashFull(it)
+        }
+        fun bounded(value: String): String =
+            value.takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty()
+        fun boundedFull(value: String, truncated: String): String =
+            value.takeIf {
+                it.matches(Regex("[0-9a-f]{64}")) &&
+                    (truncated.isEmpty() || it.startsWith(truncated))
+            }.orEmpty()
+        val headersHash = bounded(identityInputs.headersHash)
+        val headersOrderHash = bounded(identityInputs.headersOrderHash)
+        val keyIdentityHash = bounded(identityInputs.keyIdentityHash)
+        // Bounded hex only: a caller that handed over a raw key or
+        // session id by mistake stores unknown, never the raw value.
+        // Identity-input safety hash wins; diagnosticHashes
+        // carries the same value, so a caller that supplied
+        // only hashes still proves safety same/changed.
+        val requestHashes = hashes.sanitized().let { sanitized ->
+            val identitySafety = bounded(identityInputs.safetyHash)
+            val identitySafetyFull = boundedFull(
+                identityInputs.safetyHashFull, identitySafety)
+            if (identitySafety.isNotEmpty()) sanitized.copy(
+                safetyHash = identitySafety,
+                safetyHashFull = identitySafetyFull.ifEmpty {
+                    sanitized.safetyHashFull.takeIf {
+                        it.startsWith(identitySafety)
+                    }.orEmpty()
+                },
+            ) else sanitized
+        }
+        val systemHashFull = hashFull(systemPrompt)
+        val toolsHashFull = hashFull(toolHashes.joinToString(","))
+        val historyHashFull = hashFull(messageHashesFull.joinToString(","))
+        val wireHistoryHashFull = hashFull(wireMessageHashesFull.joinToString(","))
+        val identityHashFull =
+            if (identity.isBlank()) "" else hashFull(canonicalIdentity(identity))
+        // Offset from the end captures tail placement without making
+        // every append look moved: a tail that stays after the stable
+        // history keeps the same offsets as history grows.
+        val tailHashFull = if (tail.isEmpty()) hashFull("") else hashFull(
+            tail.joinToString("\u0000") { (index, message) ->
+                "${messages.size - 1 - index}:${message.role.name}:${message.text}"
+            })
+        val headersHashFull = boundedFull(identityInputs.headersHashFull, headersHash)
+        val headersOrderHashFull =
+            boundedFull(identityInputs.headersOrderHashFull, headersOrderHash)
+        val keyIdentityHashFull =
+            boundedFull(identityInputs.keyIdentityHashFull, keyIdentityHash)
+        val wireHashFull = identityParts.getOrNull(0)?.takeIf { it.isNotBlank() }
+            ?.let(::hashFull).orEmpty()
+        val endpointHashFull = identityParts.getOrNull(1)?.takeIf { it.isNotBlank() }
+            ?.let(::hashFull).orEmpty()
+        val modelHashFull = identityParts.getOrNull(2)?.takeIf { it.isNotBlank() }
+            ?.let(::hashFull).orEmpty()
+        val aggregateHashFull = aggregateFull(
+            systemHashFull, toolsHashFull, messageHashesFull,
+            wireMessageHashesFull, identityHashFull, wireHashFull,
+            endpointHashFull, modelHashFull, headersHashFull,
+            headersOrderHashFull, keyIdentityHashFull, requestHashes,
+        )
         return Snapshot(
             sections = splitSections(systemPrompt).map { (h, body) -> h to hash(body) },
-            toolsHash = hash(toolHashes.joinToString(",")),
-            messageHashes = stableMessages.map {
-                if (responsesWire && it.role == Role.TOOL) responsesToolHash(it) else messageHash(it)
-            },
-            identityHash = if (identity.isBlank()) "" else hash(canonicalIdentity(identity)),
-            systemHash = hash(systemPrompt),
+            toolsHash = toolsHashFull.take(16),
+            messageHashes = messageHashesFull.map { it.take(16) },
+            identityHash = identityHashFull.take(16),
+            systemHash = systemHashFull.take(16),
             toolHashes = toolHashes,
-            // Bounded hex only: a caller that handed over a raw key or
-            // session id by mistake stores unknown, never the raw value.
-            // Identity-input safety hash wins; diagnosticHashes
-            // carries the same value, so a caller that supplied
-            // only hashes still proves safety same/changed.
-            requestHashes = hashes.sanitized().let { sanitized ->
-                val identitySafety = identityInputs.safetyHash
-                    .takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }
-                if (identitySafety != null) sanitized.copy(safetyHash = identitySafety)
-                else sanitized
-            },
+            requestHashes = requestHashes,
             evictedImageKeys = ContextHygiene.evictedImageKeys(messages).toList(),
             truncatedToolKeys = ContextHygiene.truncatedToolKeys(messages).toList(),
             sentAt = sentAt,
             appVersionCode = appVersionCode,
-            // Offset from the end captures tail placement without making
-            // every append look moved: a tail that stays after the stable
-            // history keeps the same offsets as history grows.
-            tailHash = if (tail.isEmpty()) hash("") else hash(
-                tail.joinToString("\u0000") { (index, message) ->
-                    "${messages.size - 1 - index}:${message.role.name}:${message.text}"
-                }),
+            tailHash = tailHashFull.take(16),
             tailCount = tail.size,
             tailChars = tail.sumOf { it.value.text.length },
-            headersHash = identityInputs.headersHash
-                .takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty(),
+            headersHash = headersHash,
             retentionSent = when (identityInputs.retentionSent) {
                 true -> 1
                 false -> 0
                 null -> -1
             },
             stripLevel = identityInputs.stripLevel.coerceIn(-1, 3),
-            keyIdentityHash = identityInputs.keyIdentityHash
-                .takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty(),
+            keyIdentityHash = keyIdentityHash,
             keySlot = identityInputs.keySlot,
-            wireHash = identityParts.getOrNull(0)?.takeIf { it.isNotBlank() }?.let(::hash).orEmpty(),
-            endpointHash = identityParts.getOrNull(1)?.takeIf { it.isNotBlank() }?.let(::hash).orEmpty(),
-            modelHash = identityParts.getOrNull(2)?.takeIf { it.isNotBlank() }?.let(::hash).orEmpty(),
-            wireMessageHashes = stableMessages.map {
-                if (responsesWire && it.role == Role.TOOL) responsesToolHash(it) else wireMessageHash(it)
-            },
+            wireHash = wireHashFull.take(16),
+            endpointHash = endpointHashFull.take(16),
+            modelHash = modelHashFull.take(16),
+            wireMessageHashes = wireMessageHashesFull.map { it.take(16) },
             legacyToolHashes = legacyToolHashes,
             legacyToolsHash = hash(legacyToolHashes.joinToString(",")),
             legacyWireMessageHashes = stableMessages
@@ -1127,15 +1283,191 @@ object CachePrefixLogger {
             messageMeta = stableMessages.map { messageMeta(it) },
             prefixFloorChars = systemPrompt.length +
                 tools.sumOf { it.name.length + it.description.length + it.parametersJson.toString().length },
-            headersOrderHash = identityInputs.headersOrderHash
-                .takeIf { it.matches(Regex("[0-9a-f]{16,64}")) }.orEmpty(),
+            headersOrderHash = headersOrderHash,
             metadataUserIdSent = when (identityInputs.metadataUserIdSent) {
                 true -> 1
                 false -> 0
                 null -> -1
             },
+            systemHashFull = systemHashFull,
+            toolsHashFull = toolsHashFull,
+            toolHashesFull = toolHashesFull,
+            messageHashesFull = messageHashesFull,
+            wireMessageHashesFull = wireMessageHashesFull,
+            historyHashFull = historyHashFull,
+            wireHistoryHashFull = wireHistoryHashFull,
+            identityHashFull = identityHashFull,
+            tailHashFull = tailHashFull,
+            headersHashFull = headersHashFull,
+            headersOrderHashFull = headersOrderHashFull,
+            keyIdentityHashFull = keyIdentityHashFull,
+            wireHashFull = wireHashFull,
+            endpointHashFull = endpointHashFull,
+            modelHashFull = modelHashFull,
+            aggregateHashFull = aggregateHashFull,
         )
     }
+
+    /**
+     * Aggregate full hash over every gated component plus the given
+     * stable-history prefix. Length-prefixed fields, so no component
+     * boundary can alias another. Blank components hash as blank:
+     * the aggregate is only compared when every component is present
+     * on both sides (see [exactGate]).
+     */
+    internal fun aggregateFull(
+        systemHashFull: String,
+        toolsHashFull: String,
+        messageHashesFull: List<String>,
+        wireMessageHashesFull: List<String>,
+        identityHashFull: String,
+        wireHashFull: String,
+        endpointHashFull: String,
+        modelHashFull: String,
+        headersHashFull: String,
+        headersOrderHashFull: String,
+        keyIdentityHashFull: String,
+        requestHashes: CacheDiagnostics.RequestHashes,
+    ): String = hashFull(buildString {
+        field("ah2-request-aggregate-v1")
+        field(systemHashFull); field(toolsHashFull)
+        field(messageHashesFull.size.toString())
+        messageHashesFull.forEach { field(it) }
+        field(wireMessageHashesFull.size.toString())
+        wireMessageHashesFull.forEach { field(it) }
+        field(identityHashFull); field(wireHashFull)
+        field(endpointHashFull); field(modelHashFull)
+        field(headersHashFull); field(headersOrderHashFull)
+        field(keyIdentityHashFull)
+        field(requestHashes.paramsNormalizedHashFull)
+        field(requestHashes.keyHashFull); field(requestHashes.stripHashFull)
+        field(requestHashes.safetyHashFull)
+        field(requestHashes.fieldOrderHashFull)
+        field(requestHashes.metadataUserIdHashFull)
+    })
+
+    /** Prefix aggregate of [snapshot] over its first [historyCount] stable messages. */
+    internal fun prefixAggregateFull(snapshot: Snapshot, historyCount: Int): String =
+        aggregateFull(
+            snapshot.systemHashFull, snapshot.toolsHashFull,
+            snapshot.messageHashesFull.take(historyCount),
+            snapshot.wireMessageHashesFull.take(historyCount),
+            snapshot.identityHashFull, snapshot.wireHashFull,
+            snapshot.endpointHashFull, snapshot.modelHashFull,
+            snapshot.headersHashFull, snapshot.headersOrderHashFull,
+            snapshot.keyIdentityHashFull, snapshot.requestHashes,
+        )
+
+    /** Exact-gate verdict versus a baseline snapshot. */
+    data class ExactGate(
+        /** True only when every gated component proved full-hash equality. */
+        val exact: Boolean,
+        /** Gate component names proven changed (firstDiff vocabulary). */
+        val changed: List<String>,
+        /** Gate component names that could not be proven either way. */
+        val unknown: List<String>,
+        val baselinePresent: Boolean,
+    )
+
+    /**
+     * Exact identity gate versus the last main baseline. Exact
+     * requires full 64-hex equality of system, tools, the stable
+     * history prefix (per-message and wire forms; appends after the
+     * baseline, like a compaction instruction, do not break it),
+     * routing/cache key, wire, endpoint, model, headers and their
+     * order, strip, safety, field order, metadata user id, and
+     * normalized params, plus the prefix aggregate over all of
+     * them. The account key identity gates whenever either side
+     * recorded it; when neither side did (single-key providers
+     * never emit a key selection) it is named unknown in identity
+     * detail but does not by itself block exact, because the
+     * cache-key hash above is the key proof available. A missing
+     * baseline or any missing full hash is unknown, never exact:
+     * truncated-hash equality is not proof.
+     */
+    internal fun exactGate(previous: Snapshot?, current: Snapshot): ExactGate {
+        if (previous == null) {
+            return ExactGate(false, emptyList(), listOf("baseline"), false)
+        }
+        val changed = mutableListOf<String>()
+        val unknown = mutableListOf<String>()
+        fun component(name: String, label: String, before: String, after: String) {
+            when {
+                before.isBlank() || after.isBlank() -> unknown += name
+                before != after -> changed += label
+            }
+        }
+        component("system", "system", previous.systemHashFull, current.systemHashFull)
+        // Tools: per-tool full list when both sides have it (binds
+        // every schema byte), else the aggregate full hash.
+        if (previous.toolHashesFull.isNotEmpty() && current.toolHashesFull.isNotEmpty()) {
+            if (previous.toolHashesFull != current.toolHashesFull) changed += "tools"
+        } else {
+            component("tools", "tools", previous.toolsHashFull, current.toolsHashFull)
+        }
+        fun history(name: String, before: List<String>, after: List<String>) {
+            when {
+                before.isEmpty() || after.isEmpty() -> unknown += name
+                after.size < before.size -> changed += "history"
+                else -> {
+                    val index = before.indices.firstOrNull { before[it] != after[it] }
+                    if (index != null) changed += "msg[$index]"
+                }
+            }
+        }
+        history("history", previous.messageHashesFull, current.messageHashesFull)
+        history("wireHistory", previous.wireMessageHashesFull, current.wireMessageHashesFull)
+        component("routing", "key", previous.keyHashFull, current.keyHashFull)
+        component("wire", "wire", previous.wireHashFull, current.wireHashFull)
+        component("endpoint", "endpoint", previous.endpointHashFull, current.endpointHashFull)
+        component("model", "model", previous.modelHashFull, current.modelHashFull)
+        component("headers", "headers", previous.headersHashFull, current.headersHashFull)
+        component("headersOrder", "headersOrder",
+            previous.headersOrderHashFull, current.headersOrderHashFull)
+        component("strip", "strip", previous.stripHashFull, current.stripHashFull)
+        if (previous.stripLevel >= 0 && current.stripLevel >= 0 &&
+            previous.stripLevel != current.stripLevel && "strip" !in changed) {
+            changed += "strip"
+        }
+        component("safety", "safety", previous.safetyHashFull, current.safetyHashFull)
+        component("fieldOrder", "fieldOrder",
+            previous.fieldOrderHashFull, current.fieldOrderHashFull)
+        component("metadataUserId", "metadataUserId",
+            previous.metadataUserIdHashFull, current.metadataUserIdHashFull)
+        component("params", "params",
+            previous.paramsNormalizedHashFull, current.paramsNormalizedHashFull)
+        when {
+            previous.keyIdentityHashFull.isBlank() &&
+                current.keyIdentityHashFull.isBlank() -> Unit
+            previous.keyIdentityHashFull.isBlank() ||
+                current.keyIdentityHashFull.isBlank() -> unknown += "keyIdentity"
+            previous.keyIdentityHashFull != current.keyIdentityHashFull ->
+                changed += "keyIdentity"
+        }
+        // Aggregate over the baseline history prefix: the single
+        // equality that binds every component above together. Only
+        // compared when nothing is unknown, since a blank component
+        // hashes as blank and would invent an aggregate change.
+        if (changed.isEmpty() && unknown.isEmpty()) {
+            val before = prefixAggregateFull(previous, previous.messageHashesFull.size)
+            val after = prefixAggregateFull(current, previous.messageHashesFull.size)
+            if (before != after) changed += "aggregate"
+        }
+        return ExactGate(
+            exact = changed.isEmpty() && unknown.isEmpty(),
+            changed = changed.distinct(),
+            unknown = unknown.distinct(),
+            baselinePresent = true,
+        )
+    }
+
+    /** Hash of a saved-key id, matching snapshot storage. */
+    internal fun keyIdentityHash(keyId: String): String =
+        keyIdentityHashFull(keyId).take(16)
+
+    /** Full 64-hex [keyIdentityHash]. */
+    internal fun keyIdentityHashFull(keyId: String): String =
+        hashFull("key-id\u0000$keyId")
 
     /**
      * Exact Responses TOOL wire fields: function_call_output carries
@@ -1145,7 +1477,10 @@ object CachePrefixLogger {
      * metadata never reach this wire, so flipping them (the msg328
      * wireStateChanged case) must not read as a prefix mutation.
      */
-    private fun responsesToolHash(m: ChatMessage): String = hash(buildString {
+    private fun responsesToolHash(m: ChatMessage): String =
+        responsesToolHashFull(m).take(16)
+
+    private fun responsesToolHashFull(m: ChatMessage): String = hashFull(buildString {
         field(m.role.name)
         field(m.text)
         field(m.toolCallId.orEmpty())
@@ -1201,7 +1536,9 @@ object CachePrefixLogger {
      * contribute mime, base64 length, and a hash of the data, so an
      * evicted or swapped image diffs even when the text is unchanged.
      */
-    private fun messageHash(m: ChatMessage): String {
+    private fun messageHash(m: ChatMessage): String = messageHashFull(m).take(16)
+
+    private fun messageHashFull(m: ChatMessage): String {
         // Incremental digest over the same length-prefixed field bytes the
         // old buildString produced, without copying every message text,
         // tool argument, and image into a second giant string per request.
@@ -1235,7 +1572,7 @@ object CachePrefixLogger {
             field(data.base64.length.toString())
             field(hash(data.base64))
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }.take(16)
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     /**
@@ -1243,9 +1580,12 @@ object CachePrefixLogger {
      * provider message state and per-tool response reasoning. Hashes only;
      * the state itself never enters the snapshot.
      */
-    internal fun wireMessageHash(m: ChatMessage, legacy: Boolean = false): String {
+    internal fun wireMessageHash(m: ChatMessage, legacy: Boolean = false): String =
+        wireMessageHashFull(m, legacy).take(16)
+
+    internal fun wireMessageHashFull(m: ChatMessage, legacy: Boolean = false): String {
         val state = m.generation.state
-        return hash(buildString {
+        return hashFull(buildString {
             field(messageHash(m))
             field(hash(m.thinking))
             field(state?.providerId)
@@ -1556,6 +1896,34 @@ object CachePrefixLogger {
             else -> "legacyUnknown"
         }
         if (current.keySlot >= 0) fields += "keySlot=${current.keySlot}"
+        // Full 64-hex component and aggregate hashes of this
+        // request beside the same/changed states above, which are
+        // truncated-hash proof only. Blank fulls (legacy caller
+        // inputs) omit the field instead of inventing a value.
+        listOf(
+            "systemHashFull" to current.systemHashFull,
+            "toolsHashFull" to current.toolsHashFull,
+            "historyHashFull" to current.historyHashFull,
+            "wireHistoryHashFull" to current.wireHistoryHashFull,
+            "identityHashFull" to current.identityHashFull,
+            "aggregateHashFull" to current.aggregateHashFull,
+            "paramsHashFull" to current.paramsHashFull,
+            "paramsNormalizedHashFull" to current.paramsNormalizedHashFull,
+            "routingKeyHashFull" to current.keyHashFull,
+            "stripHashFull" to current.stripHashFull,
+            "safetyHashFull" to current.safetyHashFull,
+            "fieldOrderHashFull" to current.fieldOrderHashFull,
+            "metadataUserIdHashFull" to current.metadataUserIdHashFull,
+            "headersHashFull" to current.headersHashFull,
+            "headersOrderHashFull" to current.headersOrderHashFull,
+            "wireHashFull" to current.wireHashFull,
+            "endpointHashFull" to current.endpointHashFull,
+            "modelHashFull" to current.modelHashFull,
+            "keyIdentityHashFull" to current.keyIdentityHashFull,
+            "tailHashFull" to current.tailHashFull,
+        ).forEach { (name, value) ->
+            if (value.matches(Regex("[0-9a-f]{64}"))) fields += "$name=$value"
+        }
         mutation?.let { fields += it }
         extraDetail?.takeIf { it.isNotBlank() }?.let { fields += it }
         return CacheDiagnostics.sanitizeIdentityDetail(fields.joinToString(";"))
@@ -1765,10 +2133,13 @@ object CachePrefixLogger {
             com.androidharness.app.llm.canonicalEndpoint(parts[1]) + "|" + parts[2]
     }
 
-    private fun hash(text: String): String {
+    private fun hash(text: String): String = hashFull(text).take(16)
+
+    /** Full 64-hex SHA-256; every truncated hash here is its prefix. */
+    private fun hashFull(text: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
         digest.updateUtf8(text)
-        return digest.digest().joinToString("") { "%02x".format(it) }.take(16)
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     private fun splitSections(system: String): List<Pair<String, String>> {

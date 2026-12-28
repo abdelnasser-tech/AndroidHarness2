@@ -192,33 +192,187 @@ private val readOnlyVerbs = setOf(
     "ls", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg",
     "find", "stat", "file", "sha256sum", "md5sum", "readlink", "realpath",
     "basename", "dirname", "diff", "cmp", "test", "[", "[[", "pidof",
-    "pgrep", "getprop", "ps",
+    "pgrep", "getprop", "ps", "id", "df", "du", "uname", "whoami",
+    "hostname", "sort", "uniq", "cut", "tr", "uptime", "free", "sleep",
+    "lsblk", "mount", "env", "printenv", "which",
 )
 
-/** Conservative read-only/harmless stage classification (verdict layer). */
+/**
+ * Effective tokens of one pipeline segment: leading assignments and
+ * known wrappers (sudo/timeout/busybox/env/...) stripped, so subcommand
+ * checks see `content` in `timeout 5 content query ...`, not `5`.
+ * Returns the tokens from the command word on, quotes kept.
+ */
+private fun effectiveStageTokens(segment: String): List<String> {
+    val tokens = shellTokens(segment)
+    var i = 0
+    while (i < tokens.size) {
+        val token = tokens[i].trim('(', ')', '{', '}')
+        when {
+            token.isEmpty() || token in setOf("then", "do", "else", "!") -> i++
+            token.matches(Regex("[A-Za-z_][A-Za-z0-9_]*=.*")) -> i++
+            token.startsWith(">") || token.startsWith("<") ->
+                i += if (token in setOf(">", ">>", "<", "2>", "2>>", "&>")) 2 else 1
+            token.substringAfterLast('/') in setOf("sudo", "command", "builtin",
+                "exec", "time", "nice", "nohup", "busybox", "toybox", "env") -> {
+                i++
+                while (i < tokens.size &&
+                    (tokens[i].startsWith("-") ||
+                        tokens[i].matches(Regex("[A-Za-z_][A-Za-z0-9_]*=.*")))) i++
+            }
+            token.substringAfterLast('/') == "timeout" -> {
+                i++
+                while (i < tokens.size && tokens[i].startsWith("-")) {
+                    i += if (tokens[i] in setOf("-k", "-s", "--kill-after", "--signal")) 2 else 1
+                }
+                if (i < tokens.size) i++ // duration
+            }
+            token.substringAfterLast('/') == "stdbuf" -> {
+                i++
+                while (i < tokens.size && tokens[i].startsWith("-")) i++
+            }
+            else -> break
+        }
+    }
+    if (i >= tokens.size) return emptyList()
+    val head = tokens[i].trim('(', ')', '{', '}').substringAfterLast('/')
+    return listOf(head) + tokens.drop(i + 1)
+}
+
+/** True when a segment redirects output to a real file (not /dev/null
+ *  or an fd dup like 2>&1). Input redirects are reads. */
+private fun segmentHasWriteRedirect(segment: String): Boolean {
+    val tokens = shellTokens(segment)
+    for ((index, token) in tokens.withIndex()) {
+        if (token.startsWith("'") || token.startsWith("\"")) continue
+        val bare = token in setOf(">", ">>", "1>", "1>>", "2>", "2>>", "&>", "&>>")
+        if (bare) {
+            val target = tokens.getOrNull(index + 1)?.trim('\'', '"')
+            if (target != "/dev/null") return true
+            continue
+        }
+        val attached = Regex("""^(?:[0-9]*|&)>>?(.+)$""").matchEntire(token)
+            ?: continue
+        val target = attached.groupValues[1].trim('\'', '"')
+        if (target != "/dev/null" && !target.matches(Regex("&[0-9-]+"))) return true
+    }
+    return false
+}
+
+/**
+ * Inner command of a `su -c '...'` / `sh -c '...'` segment, or null.
+ * Audit sweeps run read-only probes through su; the wrapper must not
+ * hide a mutating inner command, nor brand a read-only one mutating.
+ */
+private fun wrappedInnerCommand(segment: String): String? {
+    val tokens = effectiveStageTokens(segment)
+    val head = tokens.firstOrNull() ?: return null
+    if (head !in setOf("su", "sh", "bash", "mksh", "dash", "ash")) return null
+    val cIndex = tokens.indexOfFirst { it == "-c" || it.matches(Regex("-[A-Za-z]*c[A-Za-z]*")) }
+    if (cIndex < 0) return null
+    val inner = tokens.getOrNull(cIndex + 1) ?: return null
+    return inner.trim().removeSurrounding("'").removeSurrounding("\"")
+        .takeIf { it.isNotBlank() }
+}
+
+/**
+ * Read-only command substitutions in a stage: `echo pid=$(pidof app)`,
+ * `echo $(cat /sys/.../store_mode)`. Every substitution must itself be
+ * read-only stages; an unknown/mutating substitution stays mutating.
+ * Returns the stage with substitutions blanked, or null if any
+ * substitution is not provably read-only.
+ */
+private fun blankReadOnlySubstitutions(stage: String): String? {
+    var result = stage
+    while (true) {
+        val dollar = result.indexOf("$(")
+        val backtick = result.indexOf('`')
+        if (dollar < 0 && backtick < 0) return result
+        if (dollar >= 0 && (backtick < 0 || dollar < backtick)) {
+            if (result.startsWith("$((", dollar)) {
+                // Arithmetic expansion reads variables, writes nothing.
+                val close = result.indexOf("))", dollar + 3)
+                if (close < 0) return null
+                result = result.replaceRange(dollar, close + 2, "0")
+                continue
+            }
+            var depth = 0
+            var end = -1
+            var i = dollar + 1
+            var singleQuote = false
+            var doubleQuote = false
+            while (i < result.length) {
+                val c = result[i]
+                when {
+                    singleQuote -> if (c == '\'') singleQuote = false
+                    c == '\\' -> i++
+                    c == '\'' && !doubleQuote -> singleQuote = true
+                    c == '"' -> doubleQuote = !doubleQuote
+                    !doubleQuote && c == '(' -> depth++
+                    !doubleQuote && c == ')' -> {
+                        depth--
+                        if (depth == 0) { end = i; break }
+                    }
+                }
+                i++
+            }
+            if (end < 0) return null
+            val inner = result.substring(dollar + 2, end)
+            if (!innerStagesReadOnly(inner)) return null
+            result = result.replaceRange(dollar, end + 1, "x")
+        } else {
+            val close = result.indexOf('`', backtick + 1)
+            if (close < 0) return null
+            val inner = result.substring(backtick + 1, close)
+            if (!innerStagesReadOnly(inner)) return null
+            result = result.replaceRange(backtick, close + 1, "x")
+        }
+    }
+}
+
+private fun innerStagesReadOnly(inner: String): Boolean {
+    val stages = splitShellTopLevel(inner, pipeline = false)
+        .filter { it.isNotBlank() }
+    return stages.isNotEmpty() && stages.all { shellStageReadOnlyOrHarmless(it) }
+}
+
+/** Conservative read-only/harmless stage classification (verdict layer).
+ *
+ *  Audit-sweep shapes count as read-only: semicolon stages of dumpsys,
+ *  `content query`, pidof, cat, grep, head (pipelines and labels
+ *  included), `cmd content query`, su/sh -c wrapping a read-only inner
+ *  command, read-only command substitutions, and harmless redirects
+ *  (2>/dev/null, 2>&1, >/dev/null). Mutating forms never count:
+ *  content insert/update/delete/call, dumpsys set/reset/unplug/...,
+ *  settings put, pm disable/enable, a redirect to a real file, or an
+ *  unknown verb. */
 internal fun shellStageReadOnlyOrHarmless(stage: String): Boolean {
-    if (stage.contains("$(") || stage.contains('`')) return false
-    val segments = splitShellTopLevel(stage, pipeline = true)
+    val blanked = blankReadOnlySubstitutions(stage) ?: return false
+    val segments = splitShellTopLevel(blanked, pipeline = true)
         .filter { it.isNotBlank() }
     if (segments.isEmpty()) return false
     return segments.all { segment ->
-        if (Regex(""">|(?<!<)<(?![<])""").containsMatchIn(segment) &&
-            !segment.contains("2>/dev/null")) {
-            return@all false
-        }
+        if (segmentHasWriteRedirect(segment)) return@all false
         val tokens = shellTokens(segment)
         if (tokens.isNotEmpty() && tokens.all {
                 it.matches(Regex("[A-Za-z_][A-Za-z0-9_]*=.*")) }) {
             return@all true
         }
+        wrappedInnerCommand(segment)?.let { inner ->
+            return@all innerStagesReadOnly(inner)
+        }
         val head = finalShellStage(segment) ?: return@all false
         if (head.negated) return@all false
+        val eff = effectiveStageTokens(segment)
+        val sub = eff.getOrNull(1)?.trim('\'', '"')?.lowercase()
         when {
             head.command in readOnlyVerbs -> {
                 !(head.command == "find" &&
                     Regex("-delete|-exec|-execdir|-ok|-okdir|-fprint|-fprintf|-fls").containsMatchIn(segment)) &&
                 !(head.command == "date" &&
                     Regex("""\s-[a-z]*s\b|--set""").containsMatchIn(segment)) &&
+                !(head.command == "mount" && eff.size > 1 &&
+                    eff.drop(1).any { !it.startsWith("-") }) &&
                     !(head.command in grepFamily &&
                         segment.contains("--pre"))
             }
@@ -226,15 +380,38 @@ internal fun shellStageReadOnlyOrHarmless(stage: String): Boolean {
                 "status", "diff", "log", "show", "rev-parse",
                 "ls-files", "describe", "grep") ||
                 (head.gitSubcommand == "branch" &&
-                    tokens.drop(2).all { it in setOf("-a", "-r", "--list") })
-            head.command == "settings" ->
-                tokens.getOrNull(1) in setOf("get", "list")
-            head.command == "pm" ->
-                tokens.getOrNull(1) in setOf("list", "path", "dump")
-            head.command == "service" ->
-                tokens.getOrNull(1) in setOf("check", "list")
-            head.command == "dumpsys" -> tokens.drop(1).none {
-                it.lowercase() in setOf("set", "reset", "--reset", "unplug",
+                    eff.drop(2).all { it in setOf("-a", "-r", "--list") })
+            head.command == "settings" -> sub in setOf("get", "list")
+            head.command == "pm" -> sub in setOf("list", "path", "dump")
+            head.command == "service" -> sub in setOf("check", "list")
+            head.command == "appops" -> sub == "get"
+            // content query/read only; insert/update/delete/call mutate
+            // the provider (content delete on MediaStore deletes files).
+            head.command == "content" -> sub in setOf("query", "read")
+            head.command == "cmd" -> {
+                val service = sub
+                val verb = eff.getOrNull(2)?.trim('\'', '"')?.lowercase()
+                when (service) {
+                    "content" -> verb in setOf("query", "read")
+                    "settings" -> verb in setOf("get", "list")
+                    "package" -> verb in setOf("list", "path", "dump")
+                    "appops" -> verb == "get"
+                    else -> false
+                }
+            }
+            head.command == "logcat" ->
+                eff.any { it == "-d" || it == "--dump" } &&
+                    eff.none { it in setOf("-c", "--clear", "-f", "--file") }
+            head.command == "dmesg" ->
+                eff.none { it in setOf("-c", "-C", "--clear", "--read-clear") }
+            head.command == "ip" -> {
+                val noun = eff.drop(1).firstOrNull { !it.startsWith("-") }
+                val verb = eff.drop(1).filter { !it.startsWith("-") }.getOrNull(1)
+                noun in setOf("addr", "address", "link", "route", "rule") &&
+                    (verb == null || verb in setOf("show", "list", "get"))
+            }
+            head.command == "dumpsys" -> eff.drop(1).none {
+                it.trim('\'', '"').lowercase() in setOf("set", "reset", "--reset", "unplug",
                     "force-idle", "unforce", "enable", "disable", "whitelist",
                     "tempwhitelist", "kill", "clear", "put", "delete", "add",
                     "remove", "step")
@@ -300,6 +477,55 @@ private val weakChainFailure = Regex(
     """\berror\b|\bfailed\b|\bfailure\b|not found|No such|invalid|denied""",
     RegexOption.IGNORE_CASE)
 
+/** Variable names a stage assigns (leading/export/read/for forms). */
+private fun stageAssignedVars(stage: String): Set<String> {
+    val vars = mutableSetOf<String>()
+    for (token in shellTokens(stage)) {
+        Regex("""^([A-Za-z_][A-Za-z0-9_]*)=""").find(token.trim('(', '{'))
+            ?.let { vars += it.groupValues[1] }
+    }
+    Regex("""\bread\s+(?:-[A-Za-z]+\s+)*([A-Za-z_][A-Za-z0-9_]*)""")
+        .findAll(stage).forEach { vars += it.groupValues[1] }
+    Regex("""\bfor\s+([A-Za-z_][A-Za-z0-9_]*)\s+in\b""")
+        .findAll(stage).forEach { vars += it.groupValues[1] }
+    return vars
+}
+
+/** Variable names a stage expands, single-quoted literals excluded. */
+private fun stageReferencedVars(stage: String): Set<String> {
+    val unquoted = stage.replace(Regex("""'[^']*'"""), "''")
+    val expanded = Regex("""\$(?:\{([A-Za-z_][A-Za-z0-9_]*)[^}]*\}|([A-Za-z_][A-Za-z0-9_]*))""")
+        .findAll(unquoted)
+        .map { it.groupValues[1].ifEmpty { it.groupValues[2] } }
+        .toSet()
+    // Bare names inside $((...)) are expansions too.
+    val arithmetic = Regex("""\$\(\((.*?)\)\)""").findAll(unquoted)
+        .flatMap { Regex("""[A-Za-z_][A-Za-z0-9_]*""").findAll(it.groupValues[1]) }
+        .map { it.value }.toSet()
+    return expanded + arithmetic
+}
+
+/**
+ * True when every stage is read-only and no stage depends on an
+ * earlier one: no variable assigned earlier is expanded later, and
+ * no stage changes shell state for the rest (cd/export/set/unset).
+ * Mutating or unknown stages (content delete, dumpsys set, a write
+ * redirect, a producer script) make the chain dependent by shape.
+ */
+internal fun independentReadOnlyStages(stages: List<String>): Boolean {
+    val assignedEarlier = mutableSetOf<String>()
+    for (stage in stages) {
+        if (stageReferencedVars(stage).any { it in assignedEarlier }) return false
+        val head = effectiveStageTokens(stage).firstOrNull()
+        if (head in setOf("cd", "export", "set", "unset", "alias", "source", ".")) {
+            return false
+        }
+        if (!shellStageReadOnlyOrHarmless(stage)) return false
+        assignedEarlier += stageAssignedVars(stage)
+    }
+    return stages.isNotEmpty()
+}
+
 /**
  * Annotation for unconditional multi-stage commands (`;`, newline,
  * heredoc + follow-ups) where a stage failed and later stages ran
@@ -352,17 +578,13 @@ internal fun shellChainFailureNote(
     if (stages.size < 2) return null
     // Independent read-only recount/probe stages are not dependent:
     // an expected absent-package probe must not turn a successful
-    // baseline into a chain-masking warning.
-    val independentReadOnly = stages.all { stage ->
-        val head = finalShellStage(stage)?.command
-        head !in setOf("cd", "export", "set") &&
-            !stage.contains("$(") && !stage.contains('`') &&
-            (shellStageReadOnlyOrHarmless(stage) ||
-                head in setOf("id", "df", "du", "uname", "whoami", "hostname",
-                    "sort", "uniq", "cut") &&
-                !Regex("(?<!<)>(?!>)").containsMatchIn(stage))
-    }
-    if (independentReadOnly) return null
+    // baseline into a chain-masking warning. Audit sweeps join
+    // dumpsys/content query/pidof/cat/grep/head stages with semicolons
+    // precisely so one absent probe does not hide the rest; those
+    // stages are exempt. A stage is dependent, and keeps the warning,
+    // when it reads a variable an earlier stage assigned, changes
+    // shell state (cd/export/set/unset), or is mutating/unknown.
+    if (independentReadOnlyStages(stages)) return null
     if (joinedBy.none { it == ";" || it == "\n" || it == "&" }) return null
     // Already fail-fast, or the caller captures the status itself.
     if (Regex("""\bset\s+-[A-Za-z]*e""").containsMatchIn(stages.first())) return null

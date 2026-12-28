@@ -48,9 +48,22 @@ internal data class CostDashboardSummary(
     val keepaliveInput: Long = 0,
     val keepaliveCached: Long = 0,
     val keepaliveKnownInputCost: Double = 0.0,
+    /**
+     * Compaction spend/hit split out of the totals above, like
+     * keepalive: counted in the period totals and shown
+     * separately, so fold economics never hide inside the main
+     * headline. Valid rows only, same rules as the totals.
+     */
+    val compactionRequests: Int = 0,
+    val compactionInput: Long = 0,
+    val compactionCached: Long = 0,
+    val compactionKnownInputCost: Double = 0.0,
+    val compactionUnknownCostRows: Int = 0,
 ) {
     val keepaliveHitRatePercent: Double? get() =
         if (keepaliveInput > 0) keepaliveCached * 100.0 / keepaliveInput else null
+    val compactionHitRatePercent: Double? get() =
+        if (compactionInput > 0) compactionCached * 100.0 / compactionInput else null
     val uncached: Long get() = (validInput - cached - cacheWrite).coerceAtLeast(0)
 
     /** Weighted hit rate in percent, or null when no valid input exists. */
@@ -92,6 +105,11 @@ internal fun costDashboardSummary(rows: List<UsageEventEntity>): CostDashboardSu
     var keepaliveInput = 0L
     var keepaliveCached = 0L
     var keepaliveKnownInputCost = 0.0
+    var compactionRequests = 0
+    var compactionInput = 0L
+    var compactionCached = 0L
+    var compactionKnownInputCost = 0.0
+    var compactionUnknownCostRows = 0
 
     for (row in rows) {
         if (!validCacheUsage(row)) {
@@ -129,6 +147,13 @@ internal fun costDashboardSummary(rows: List<UsageEventEntity>): CostDashboardSu
             keepaliveCached += row.cachedTokens
             if (cost != null) keepaliveKnownInputCost += cost
         }
+        if (row.cacheClass == "compaction") {
+            compactionRequests++
+            compactionInput += row.inputTokens
+            compactionCached += row.cachedTokens
+            if (cost == null) compactionUnknownCostRows++
+            else compactionKnownInputCost += cost
+        }
     }
 
     return CostDashboardSummary(
@@ -152,5 +177,10 @@ internal fun costDashboardSummary(rows: List<UsageEventEntity>): CostDashboardSu
         keepaliveInput = keepaliveInput,
         keepaliveCached = keepaliveCached,
         keepaliveKnownInputCost = keepaliveKnownInputCost,
+        compactionRequests = compactionRequests,
+        compactionInput = compactionInput,
+        compactionCached = compactionCached,
+        compactionKnownInputCost = compactionKnownInputCost,
+        compactionUnknownCostRows = compactionUnknownCostRows,
     )
 }

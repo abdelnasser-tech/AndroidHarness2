@@ -369,30 +369,173 @@ internal object ShellScriptSyntaxGuard {
     }
 
     /**
-     * Advisory warnings (never blocks): mksh/Android sh flock on an FD
-     * (`exec 9>lock; flock 9`) is unreliable, prefer file+command form
-     * (`flock /path/lock command...`); and `exec flock ...` under setsid
-     * or backgrounding lets children inherit the lock FD and hold the
-     * lock past the parent. Clean scoped `flock file command` is silent.
+     * Advisory: a command-substitution value used in arithmetic, a
+     * numeric test, or kill may be empty, multi-line, or non-numeric.
+     * A validated numeric case check silences the guard for that
+     * variable only: the reject branch must cover BOTH empty and
+     * non-digit input and must leave the path (exit/return/continue/
+     * break), e.g.
+     *   case "$pid" in ''|*[!0-9]*) echo bad pid >&2; exit 1;; esac
+     *   case "$pid" in *[!0-9]*|"") return 1;; *) kill "$pid";; esac
+     * A pattern without the empty alternative (`*[!0-9]*` alone) still
+     * warns: empty input matches no non-digit and slips through.
+     * Validation after the use, for a different variable, with a
+     * non-leaving reject branch, or before a reassignment from another
+     * command substitution does not count.
      */
     internal fun arithmeticGuardNote(command: String): String? {
-        val riskyVars = Regex(
-            """(?m)(?:^|[;\n])\s*([A-Za-z_][A-Za-z0-9_]*)=(?:\$\(|`)""")
-            .findAll(command).map { it.groupValues[1] }.toSet()
-        val arithmetic = Regex("""\$\(\(([^)]*)\)\)|\[\s+"?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?"?\s+-(?:eq|ne|gt|ge|lt|le)\b""")
-        val hit = arithmetic.findAll(command).any { match ->
-            val body = match.groupValues[1]
-            val testVar = match.groupValues[2]
-            testVar in riskyVars || riskyVars.any { v ->
-                Regex("""\b$v\b|\$\{?$v\b""").containsMatchIn(body)
-            } || Regex("""\$[A-Za-z_]""").containsMatchIn(body)
+        data class Assign(val name: String, val pos: Int, val risky: Boolean,
+            val literalNumeric: Boolean)
+        data class ValidRange(val name: String, val caseStart: Int,
+            val from: Int, val until: Int)
+
+        // Assignments in order; risk propagates through $other copies.
+        val assignRegex = Regex(
+            """(?m)(?:^|[;\n]|&&|\|\||\bthen\s+|\bdo\s+|\{\s*)\s*(?:export\s+|local\s+|readonly\s+)?([A-Za-z_][A-Za-z0-9_]*)=([^\s;|&]*)""")
+        val assigns = mutableListOf<Assign>()
+        for (match in assignRegex.findAll(command)) {
+            val name = match.groupValues[1]
+            val rhs = match.groupValues[2]
+            val copiedVar = Regex("""^"?\$\{?([A-Za-z_][A-Za-z0-9_]*)""")
+                .find(rhs)?.groupValues?.get(1)
+            val copiedRisky = copiedVar != null && assigns.lastOrNull {
+                it.name == copiedVar && it.pos < match.range.first
+            }?.risky == true
+            assigns += Assign(
+                name = name,
+                pos = match.range.first,
+                // $((...)) arithmetic assignment is numeric by
+                // construction; $(...) command substitution is not.
+                risky = (rhs.startsWith("$(") && !rhs.startsWith("$((")) ||
+                    rhs.startsWith("`") ||
+                    (rhs.startsWith("\"$(") && !rhs.startsWith("\"$((")) ||
+                    rhs.startsWith("\"`") || copiedRisky,
+                literalNumeric = rhs.trim('"', '\'').matches(Regex("[0-9]+")) ||
+                    rhs.startsWith("$(("),
+            )
         }
-        val pidRisk = Regex("""\b(?:kill|killall)\b[^;\n]*\$\{?([A-Za-z_][A-Za-z0-9_]*)""")
-            .findAll(command).any { it.groupValues[1] in riskyVars }
-        if (!hit && !pidRisk) return null
+
+        // Validated numeric case ranges.
+        val validRanges = mutableListOf<ValidRange>()
+        val caseRegex = Regex(
+            """\bcase\s+"?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?"?\s+in\b""")
+        for (caseMatch in caseRegex.findAll(command)) {
+            val name = caseMatch.groupValues[1]
+            val bodyStart = caseMatch.range.last + 1
+            val esac = Regex("""\besac\b""").find(command, bodyStart) ?: continue
+            val body = command.substring(bodyStart, esac.range.first)
+            // Branches split on ;; with offsets kept for range checks.
+            var branchStart = 0
+            var rejectTerminates = false
+            var rejectSeen = false
+            var rejectReturnsFalse = false
+            val positiveRanges = mutableListOf<IntRange>()
+            val branches = mutableListOf<Pair<Int, String>>()
+            while (true) {
+                val sep = body.indexOf(";;", branchStart)
+                if (sep < 0) {
+                    branches += branchStart to body.substring(branchStart)
+                    break
+                }
+                branches += branchStart to body.substring(branchStart, sep)
+                branchStart = sep + 2
+            }
+            for ((offset, branch) in branches) {
+                val paren = branch.indexOf(')')
+                if (paren < 0) continue
+                val pattern = branch.substring(0, paren)
+                val action = branch.substring(paren + 1)
+                val alternatives = pattern.split('|').map { it.trim() }
+                val coversEmpty = alternatives.any {
+                    it.isEmpty() || it == "''" || it == "\"\""
+                }
+                val coversNonDigit = alternatives.any {
+                    it.replace(" ", "") in setOf(
+                        "*[!0-9]*", "*[!0123456789]*", "*[![:digit:]]*")
+                }
+                val terminates = Regex("""\b(exit|return|continue|break)\b""")
+                    .containsMatchIn(action)
+                when {
+                    coversEmpty && coversNonDigit -> {
+                        rejectSeen = true
+                        if (terminates) rejectTerminates = true
+                        if (Regex("""\bfalse\b""").containsMatchIn(action)) {
+                            rejectReturnsFalse = true
+                        }
+                    }
+                    // Catch-all branch reached only by values the
+                    // reject branch did not take; it must come after
+                    // the reject branch, or it catches everything.
+                    alternatives.any { it == "*" } && rejectSeen ->
+                        positiveRanges += (bodyStart + offset + paren + 1)..
+                            (bodyStart + offset + branch.length)
+                }
+            }
+            if (!rejectSeen) continue
+            // `esac || exit 1` with a false reject branch also leaves.
+            val afterEsac = command.substring(
+                esac.range.last + 1, minOf(command.length, esac.range.last + 40))
+            val esacOrExit = Regex("""^\s*\|\|\s*(exit|return)\b""")
+                .containsMatchIn(afterEsac)
+            if (rejectTerminates || (esacOrExit && rejectReturnsFalse)) {
+                validRanges += ValidRange(name, caseMatch.range.first,
+                    esac.range.last + 1, Int.MAX_VALUE)
+            }
+            for (range in positiveRanges) {
+                validRanges += ValidRange(name, caseMatch.range.first,
+                    range.first, range.last)
+            }
+        }
+
+        fun useIsRisky(name: String, pos: Int, unknownCounts: Boolean): Boolean {
+            val last = assigns.lastOrNull { it.name == name && it.pos < pos }
+            if (last?.literalNumeric == true) return false
+            if (last == null) return unknownCounts
+            if (!last.risky) return false
+            val validated = validRanges.any {
+                it.name == name && it.caseStart > last.pos &&
+                    pos in it.from..it.until
+            }
+            return !validated
+        }
+
+        var risky = false
+        // Arithmetic expansions: $var form is risky even when the
+        // variable was never assigned here; bare names only when a
+        // command substitution assigned them.
+        for (match in Regex("""\$\(\((.*?)\)\)""", RegexOption.DOT_MATCHES_ALL)
+            .findAll(command)) {
+            val body = match.groupValues[1]
+            if (body.contains("$(") || body.contains('`')) risky = true
+            for (ref in Regex("""\$+\{?([A-Za-z_][A-Za-z0-9_]*)""").findAll(body)) {
+                if (useIsRisky(ref.groupValues[1], match.range.first, true)) risky = true
+            }
+            for (bare in Regex("""(?<![A-Za-z0-9_$])([A-Za-z_][A-Za-z0-9_]*)""")
+                .findAll(body)) {
+                if (useIsRisky(bare.groupValues[1], match.range.first, false)) risky = true
+            }
+        }
+        // Numeric tests: [ "$x" -gt 0 ], [[ $x -eq 1 ]], test "$x" -lt 2.
+        for (match in Regex(
+            """(?:\[\[?|\btest\b)[^\]\n]*?"?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?"?\s+-(?:eq|ne|gt|ge|lt|le)\b""")
+            .findAll(command)) {
+            if (useIsRisky(match.groupValues[1], match.range.first, false)) risky = true
+        }
+        // kill/killall of a substitution-derived PID, or directly of a
+        // substitution result that may be empty.
+        for (match in Regex("""\b(?:kill|killall)\b([^;\n|&]*)""").findAll(command)) {
+            val args = match.groupValues[1]
+            if (args.contains("$(") || args.contains('`')) risky = true
+            for (ref in Regex("""\$\{?([A-Za-z_][A-Za-z0-9_]*)""").findAll(args)) {
+                if (useIsRisky(ref.groupValues[1], match.range.first, false)) risky = true
+            }
+        }
+        if (!risky) return null
         return "[note: arithmetic/PID guard: a command-substitution value may be empty, " +
             "multi-line, or non-numeric. Take the first line, default empty to 0, and " +
-            "reject non-digits before arithmetic or kill; validate PID with a numeric case check.]"
+            "reject non-digits before arithmetic or kill; validate PID with a numeric " +
+            "case check covering empty and non-digits, e.g. " +
+            "case \"\$pid\" in ''|*[!0-9]*) exit 1;; esac.]"
     }
 
     private fun arithmeticGuardWarning(
@@ -403,6 +546,13 @@ internal object ShellScriptSyntaxGuard {
         return at to "echo '${note.replace("'", "'\\''")}' >&2; "
     }
 
+    /**
+     * Advisory warnings (never blocks): mksh/Android sh flock on an FD
+     * (`exec 9>lock; flock 9`) is unreliable, prefer file+command form
+     * (`flock /path/lock command...`); and `exec flock ...` under setsid
+     * or backgrounding lets children inherit the lock FD and hold the
+     * lock past the parent. Clean scoped `flock file command` is silent.
+     */
     private fun flockWarning(segment: Segment, tokens: List<Token>, nextOp: String?): Pair<Int, String>? {
         val words = tokens.filter { !it.redirect }
         val flockIndex = words.indexOfFirst { basename(it.value) == "flock" }

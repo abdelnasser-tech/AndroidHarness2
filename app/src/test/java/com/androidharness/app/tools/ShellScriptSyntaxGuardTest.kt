@@ -504,4 +504,44 @@ class ShellScriptSyntaxGuardTest {
         org.junit.Assert.assertNull(ShellScriptSyntaxGuard.arithmeticGuardNote(
             "x=3; echo \$((x + 1))"))
     }
+
+    @Test fun arithmeticPidGuardValidatedNumericCasePatterns() {
+        // Validated: reject branch covers empty AND non-digits and
+        // leaves the path. No false fire for kill, arithmetic, test.
+        for (command in listOf(
+            "pid=\$(pidof app); case \"\$pid\" in ''|*[!0-9]*) echo bad pid >&2; exit 1;; esac; kill \"\$pid\"",
+            "pid=\$(pidof app); case \"\$pid\" in *[!0-9]*|\"\") return 1;; esac; echo \$((pid + 1))",
+            "x=\$(grep -c a file); case \$x in ''|*[!0-9]*) exit 1;; esac; [ \"\$x\" -gt 0 ] && echo \$((x + 1))",
+            "pid=\$(pidof app); case \"\$pid\" in ''|*[!0-9]*) exit 1;; *) kill \"\$pid\";; esac",
+            "pid=\$(pidof app); case \"\$pid\" in ''|*[!0-9]*) echo bad;; *) kill \"\$pid\";; esac",
+            "i=1; i=\$((i + 1)); echo \$((i + 1))",
+        )) {
+            org.junit.Assert.assertNull(command,
+                ShellScriptSyntaxGuard.arithmeticGuardNote(command))
+        }
+        // Prepare inserts no warning for the validated shape.
+        val validated =
+            "pid=\$(pidof app); case \"\$pid\" in ''|*[!0-9]*) exit 1;; esac; kill \"\$pid\""
+        assertEquals(validated, prepare(validated))
+        // Still warn: empty-risk and other unvalidated shapes.
+        for (command in listOf(
+            // No empty alternative: empty matches no non-digit.
+            "pid=\$(pidof app); case \"\$pid\" in *[!0-9]*) exit 1;; esac; kill \"\$pid\"",
+            // Reject branch does not leave the path.
+            "pid=\$(pidof app); case \"\$pid\" in ''|*[!0-9]*) echo bad;; esac; kill \"\$pid\"",
+            // Validation after the use.
+            "pid=\$(pidof app); kill \"\$pid\"; case \"\$pid\" in ''|*[!0-9]*) exit 1;; esac",
+            // Validation for a different variable.
+            "pid=\$(pidof app); other=\$(pidof other); case \"\$other\" in ''|*[!0-9]*) exit 1;; esac; kill \"\$pid\"",
+            // Reassigned from a substitution after validation.
+            "pid=\$(pidof app); case \"\$pid\" in ''|*[!0-9]*) exit 1;; esac; pid=\$(pidof app); kill \"\$pid\"",
+            // No validation at all, and direct substitution kill.
+            "pid=\$(pidof app); kill \$pid",
+            "kill \$(pidof app)",
+            "x=\$(grep -c a file); echo \$((x + 1))",
+        )) {
+            org.junit.Assert.assertNotNull(command,
+                ShellScriptSyntaxGuard.arithmeticGuardNote(command))
+        }
+    }
 }

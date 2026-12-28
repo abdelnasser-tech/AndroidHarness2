@@ -30,6 +30,8 @@ internal object CompactionRunner {
         val learnContextLimit: suspend (String, Int) -> Unit,
         val stallSettingMs: suspend () -> Long,
         val imageEstimateTokens: Int,
+        /** Bounded keepalive timing detail for the compaction row. */
+        val keepaliveDiagnostic: (String) -> String? = { null },
     )
 
     /** Summarize old history into one message when the context is nearly full. */
@@ -129,6 +131,10 @@ internal object CompactionRunner {
                     else HistoryCompactor.Path.TRANSCRIPT
                 var summaryColdReason: HistoryCompactor.ColdReason? =
                     if (warm != null) null else coldReason
+                // Actual summary request + serving key, for identity
+                // versus the last main baseline on the usage row.
+                var requestInfo: HistoryCompactor.RequestInfo? = null
+                var summaryKeyId: String? = null
                 val summary = HistoryCompactor.summarize(memoryProvider, memoryConfig, memoryKey, older, summaryContextTokens, sessionId,
                     metaReasoningSummary = settings.metaReasoningSummary,
                     thinkingOverride = thinkingOverride,
@@ -142,17 +148,29 @@ internal object CompactionRunner {
                         summaryPath = path
                         summaryColdReason = reason
                     },
+                    onRequest = { info -> requestInfo = info },
                     charsPerToken = if (sameWire) charsPerToken else 3.0,
                     progress = { emit(AgentEvent.Compacting(it)) },
                     event = { event, cfg -> when (event) {
                         is StreamEvent.ProviderChanged -> emit(AgentEvent.ProviderChanged(event.config, event.reason, event.persistSelection))
                         is StreamEvent.Retrying -> emit(AgentEvent.Retrying(event.attempt, event.delayMs, event.reason))
-                        is StreamEvent.Usage -> emit(AgentEvent.Usage(event.inputTokens, event.outputTokens, event.cachedInputTokens,
+                        is StreamEvent.KeySelected -> summaryKeyId = event.keyId
+                        is StreamEvent.Usage -> {
+                            // Identity of the actual summary request
+                            // versus the last main baseline; the exact
+                            // gate, not the capture, decides warm-exact.
+                            val identity = requestInfo?.let {
+                                compactionIdentity(sessionId, cfg, it, summaryKeyId,
+                                    keepaliveDetail = runCatching {
+                                        host.keepaliveDiagnostic(sessionId)
+                                    }.getOrNull())
+                            }
+                            emit(AgentEvent.Usage(event.inputTokens, event.outputTokens, event.cachedInputTokens,
                             event.cacheWriteTokens, cfg.model, cfg.name, event.cacheReported, com.androidharness.app.llm.ModelsDev.exactCachePrices(cfg.baseUrl, cfg.model),
                             providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(cfg.baseUrl),
                             providerId = cfg.id,
                             diagnostics = cacheDiagnosticsFor(cfg,
-                                RequestOptions(cacheClass = "compaction",
+                                requestInfo?.options ?: RequestOptions(cacheClass = "compaction",
                                     cacheRoutingClass = if (summaryPath == HistoryCompactor.Path.WARM)
                                         warm?.options?.let { it.cacheRoutingClass ?: it.cacheClass } else null,
                                     cacheStrip = warm?.options?.cacheStrip ?: 0,
@@ -160,8 +178,13 @@ internal object CompactionRunner {
                                 event.inputTokens,
                                 firstDiff = compactionCacheLabel(
                                     summaryPath, summaryColdReason, prefixDiff,
-                                    exactReplay = warm?.exactReplay == true,
-                                    changedComponents = warm?.changedComponents.orEmpty()))))
+                                    exactReplay = identity?.gate?.exact == true,
+                                    changedComponents = warm?.changedComponents.orEmpty() +
+                                        identity?.gate?.changed.orEmpty(),
+                                    unknownComponents = identity?.gate?.unknown
+                                        ?: listOf("baseline")),
+                                identityDetail = identity?.detail)))
+                        }
                         else -> Unit
                     } })
                 emit(AgentEvent.Compacted(summary, keepCount,

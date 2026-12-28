@@ -1956,4 +1956,36 @@ class CacheUsageTest {
         assertTrue(cacheProblemKinds(exact).isEmpty())
         assertNull(problemCacheCopyText(listOf(exact)))
     }
+    @Test fun `compaction cost and hit separate from main headline`() {
+        val price = ModelsDev.CachePrices(input = 10.0, read = 2.0, write = 12.5)
+        val rows = listOf(
+            row(1000000, 900000).copy(cacheClass = "main", firstDiff = "none"),
+            row(1000000, 0).copy(cacheClass = "compaction",
+                firstDiff = "compactionColdNoPrefix"),
+            row(100000, 50000).copy(cacheClass = "compaction",
+                firstDiff = "compactionWarmIdentityChanged+params"),
+        )
+        // Headline hit and cost cover main only.
+        val summary = cacheUsageSummary(rows)
+        assertEquals(90.0, summary.rate!!, 0.00001)
+        val totals = turnCostTotals(rows, listOf(price, price, price))
+        // Main: 100k uncached at $10 + 900k read at $2 per 1M.
+        assertEquals(2.8, totals.knownInputCost!!, 0.00001)
+        assertEquals(0, totals.unknownCostRows)
+        // Compaction: 1M cold at $10 + 50k uncached/read mix.
+        assertEquals(10.0 + 0.5 + 0.1, totals.compactionKnownInputCost!!, 0.00001)
+        assertEquals(2, totals.compactionRows)
+        assertEquals(0, totals.compactionUnknownCostRows)
+        val compaction = compactionCacheSummary(rows)!!
+        assertEquals(1100000, compaction.input)
+        assertEquals(50000, compaction.cached)
+        assertEquals(1, compaction.misses)
+        assertEquals(1, compaction.partials)
+        // No compaction rows: no separate summary, totals unchanged.
+        assertNull(compactionCacheSummary(rows.take(1)))
+        assertEquals(0, turnCostTotals(rows.take(1), listOf(price)).compactionRows)
+        // Identity-changed warm row explains itself, not as exact.
+        val reason = cacheMissReason(rows[2], force = true)!!
+        assertTrue(reason, reason.contains("without being proven exact"))
+    }
 }

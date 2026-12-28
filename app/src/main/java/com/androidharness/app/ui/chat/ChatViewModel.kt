@@ -3186,6 +3186,12 @@ class ChatViewModel(
             }
             c.runManager.acquireKeepalive()
             keepalive = true
+            // No keepalive double-send: cancel this chat's ping and
+            // wait out an in-flight one before the summary request,
+            // and block new pings until the fold commits. Without
+            // this a due ping re-sent the whole pre-fold prefix
+            // beside the summary and billed it twice.
+            c.cacheKeepalive.withManualCompaction(sid) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val key = if (memoryProvider.id == com.androidharness.app.llm.HarnessProvider.ID) c.providers.harnessApiKey()
                     else memoryProvider.effectiveApiKey(c.providers.apiKey(memoryProvider.id))
@@ -3281,10 +3287,12 @@ class ChatViewModel(
                     val lastCaptured = modelHistory.indexOfLast { it.id != null && it.id in capturedIds }
                     val delta = if (lastCaptured < 0) emptyList() else modelHistory.drop(lastCaptured + 1)
                         .filterNot { it.role == Role.SYSTEM }
+                    // Capture is not exact proof: the exact gate on
+                    // the actual summary request versus the last
+                    // main baseline decides the warm-exact label.
                     com.androidharness.app.agent.HistoryCompactor.WarmPrefix(
                         side.systemPrompt, side.tools, side.messages + delta, side.options,
-                        retainedAnchor = retainedAnchor,
-                        exactReplay = true)
+                        retainedAnchor = retainedAnchor)
                 }
                 val warm = capturedWarm ?: if (!sameWire) null else {
                     val modelHistory = com.androidharness.app.agent.RunRecovery
@@ -3325,6 +3333,8 @@ class ChatViewModel(
                 }
                 var summaryColdReason: com.androidharness.app.agent.HistoryCompactor.ColdReason? =
                     if (warm != null) null else coldReason
+                var requestInfo: com.androidharness.app.agent.HistoryCompactor.RequestInfo? = null
+                var summaryKeyId: String? = null
                 val summary = kotlinx.coroutines.withContext(routing) { com.androidharness.app.agent.HistoryCompactor.summarize(
                     c.routedProvider(), memoryProvider, key,
                     older,
@@ -3340,16 +3350,32 @@ class ChatViewModel(
                         summaryPath = path
                         summaryColdReason = reason
                     },
+                    onRequest = { info -> requestInfo = info },
                     progress = { note -> if (sessionId == sid) _state.update { it.copy(compactionNote = note) } },
                     event = { event, cfg -> when (event) {
+                        is com.androidharness.app.llm.StreamEvent.KeySelected ->
+                            summaryKeyId = event.keyId
                         is com.androidharness.app.llm.StreamEvent.Usage -> {
+                            // Identity of the actual summary request
+                            // versus the last main baseline. Persisted
+                            // reconstruction has no per-message full
+                            // hashes after a restart, so its gate
+                            // reads unknown and the label stays
+                            // unproven instead of warm-exact.
+                            val identity = requestInfo?.let {
+                                com.androidharness.app.agent.compactionIdentity(
+                                    sid, cfg, it, summaryKeyId,
+                                    keepaliveDetail = runCatching {
+                                        c.cacheKeepalive.diagnosticDetail(sid)
+                                    }.getOrNull())
+                            }
                             c.sessions.addUsage(sid, event.inputTokens.toLong(), event.outputTokens.toLong(),
                                 event.cachedInputTokens.toLong(), event.cacheWriteTokens.toLong())
                             c.sessions.recordUsage(sid, cfg.name, cfg.model, event.inputTokens.toLong(), event.outputTokens.toLong(),
                                 event.cachedInputTokens.toLong(), event.cacheWriteTokens.toLong(),
                                 cacheReported = event.cacheReported, cachePrices = com.androidharness.app.llm.ModelsDev.exactCachePrices(cfg.baseUrl, cfg.model),
                                 diagnostics = com.androidharness.app.agent.cacheDiagnosticsFor(cfg,
-                                    com.androidharness.app.llm.RequestOptions(
+                                    requestInfo?.options ?: com.androidharness.app.llm.RequestOptions(
                                         cacheClass = "compaction",
                                         cacheRoutingClass = if (summaryPath ==
                                             com.androidharness.app.agent.HistoryCompactor.Path.WARM) {
@@ -3360,8 +3386,12 @@ class ChatViewModel(
                                     event.inputTokens,
                                     firstDiff = com.androidharness.app.agent.compactionCacheLabel(
                                         summaryPath, summaryColdReason, null,
-                                        exactReplay = warm?.exactReplay == true,
-                                        changedComponents = warm?.changedComponents.orEmpty())),
+                                        exactReplay = identity?.gate?.exact == true,
+                                        changedComponents = warm?.changedComponents.orEmpty() +
+                                            identity?.gate?.changed.orEmpty(),
+                                        unknownComponents = identity?.gate?.unknown
+                                            ?: listOf("baseline")),
+                                    identityDetail = identity?.detail),
                                 providerId = cfg.id,
                                 providerKey = com.androidharness.app.llm.ModelsDev.providerKeyFor(cfg.baseUrl))
                         }
@@ -3403,6 +3433,7 @@ class ChatViewModel(
                     sessionId = sid, searchDepth = current.searchDepth,
                     chatInstructions = c.settings.settings.first().chatInstructions)
                 if (sessionId == sid) _state.update { it.copy(estimate = fresh) }
+            }
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             if (!committed) saveCompactionNotice(sid, ChatMessage(role = Role.SYSTEM,

@@ -268,4 +268,63 @@ class ExitCodeExplanationTest {
         }
         assertTrue(shellStageReadOnlyOrHarmless("find /tmp/x -name '*.jpg' -print"))
     }
+
+    @Test fun auditSemicolonReadOnlyStagesNeedNoChainWarning() {
+        // Audit sweep shape: independent dumpsys/content/pidof/cat/
+        // grep/head stages joined by semicolons. One stage reporting
+        // a missing file must not turn the sweep into a chain warning.
+        val stderr = "cat: /sys/missing: No such file or directory"
+        for (command in listOf(
+            "dumpsys battery; content query --uri content://media/external/file --projection _id; pidof com.example; cat /proc/uptime; grep needle file.txt; head -n 5 file.txt",
+            "echo ==battery==; dumpsys battery 2>/dev/null | grep -E 'level|status'; dumpsys power | grep -i wake; pidof com.example",
+            "dumpsys bluetooth_manager | head -n 40; content query --uri content://media/external/images/media | grep -c Row; cat /sys/class/power_supply/battery/store_mode 2>&1 | head",
+            "cmd content query --uri content://media/external/file; dumpsys thermalservice | head -n 20; pidof com.android.bluetooth; cat /proc/uptime",
+            "su -c 'dumpsys battery'; content query --uri content://media/external/file; pidof com.example; grep needle file.txt",
+            "echo pid=\$(pidof com.example); dumpsys battery; cat /proc/uptime; head -n 5 file.txt",
+            "timeout 5 dumpsys battery; content query --uri content://media/external/file; cat /proc/uptime",
+            "dumpsys batterystats --charged | grep -i bluetooth; settings get global bluetooth_on; pm list packages | grep example; cat /proc/uptime",
+        )) {
+            assertNull(command, shellChainFailureNote(command, 0, stderr))
+            assertNull(command, shellChainFailureNote(command, 1, stderr))
+        }
+        // Direct classification, mutating forms excluded.
+        assertTrue(shellStageReadOnlyOrHarmless(
+            "content query --uri content://media/external/file --projection _id"))
+        assertTrue(shellStageReadOnlyOrHarmless("cmd content query --uri content://x"))
+        assertTrue(shellStageReadOnlyOrHarmless("dumpsys battery | grep level"))
+        assertTrue(shellStageReadOnlyOrHarmless("cat /proc/uptime 2>&1"))
+        assertTrue(shellStageReadOnlyOrHarmless("cat /proc/uptime 2>/dev/null"))
+        assertFalse(shellStageReadOnlyOrHarmless(
+            "content delete --uri content://media/external/file/1"))
+        assertFalse(shellStageReadOnlyOrHarmless("content insert --uri content://x"))
+        assertFalse(shellStageReadOnlyOrHarmless("cmd content delete --uri content://x"))
+        assertFalse(shellStageReadOnlyOrHarmless("dumpsys battery set level 1"))
+        assertFalse(shellStageReadOnlyOrHarmless("dumpsys batterystats --reset"))
+        assertFalse(shellStageReadOnlyOrHarmless("settings put global bluetooth_on 0"))
+        assertFalse(shellStageReadOnlyOrHarmless("pm disable com.example"))
+        assertFalse(shellStageReadOnlyOrHarmless("cat /proc/uptime > /tmp/out"))
+        assertFalse(shellStageReadOnlyOrHarmless("su -c 'content delete --uri content://x'"))
+        assertFalse(shellStageReadOnlyOrHarmless("echo \$(rm /tmp/x)"))
+    }
+
+    @Test fun mutatingAndDependentChainsStillWarn() {
+        val stderr = "cat: /missing: No such file or directory"
+        for (command in listOf(
+            // Mutating stage in an otherwise read-only sweep.
+            "content delete --uri content://media/external/file/1; cat /missing; head file.txt",
+            "dumpsys battery set level 1; cat /missing; head file.txt",
+            "settings put global bluetooth_on 0; dumpsys battery; cat /missing",
+            // Dependent stage expands a variable assigned earlier.
+            "OUT=/missing; cat \$OUT; head file.txt",
+            "pid=\$(pidof com.example); cat /proc/\$pid/status; head file.txt",
+            // Shell-state stage makes later stages dependent.
+            "cd /missing; cat file.txt; head file.txt",
+            "export OUT=/missing; cat file.txt; head file.txt",
+            // Producer stage is unknown/mutating by shape.
+            "python3 gen.py; head out.txt; cat /missing",
+        )) {
+            org.junit.Assert.assertNotNull(command,
+                shellChainFailureNote(command, 0, stderr))
+        }
+    }
 }

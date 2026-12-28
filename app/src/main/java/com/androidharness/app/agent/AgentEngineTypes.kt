@@ -47,9 +47,12 @@ internal fun cacheDiagnosticsFor(
 
 /**
  * Persisted firstDiff label for one compaction summary request. Warm
- * labels distinguish a proven-stable prefix from one that changed while
- * away or could not be proven because no snapshot survived. Cold labels
- * state the exact reason warm replay was impossible.
+ * labels distinguish a proven-exact replay (full-hash gate versus
+ * the last main baseline) from a prefix that changed, an identity
+ * that changed around an unchanged prefix, and a replay that could
+ * not be proven because no baseline full hashes survived. A warm
+ * replay with no proof is never labeled exact. Cold labels state
+ * the exact reason warm replay was impossible.
  */
 internal fun compactionCacheLabel(
     path: HistoryCompactor.Path,
@@ -57,6 +60,7 @@ internal fun compactionCacheLabel(
     prefixDiff: String?,
     exactReplay: Boolean = false,
     changedComponents: List<String> = emptyList(),
+    unknownComponents: List<String> = emptyList(),
 ): String = when (path) {
     HistoryCompactor.Path.WARM -> {
         val parts = com.androidharness.app.llm.CacheDiagnostics.firstDiffComponents(prefixDiff)
@@ -69,34 +73,47 @@ internal fun compactionCacheLabel(
                 component == "toolsAppend" || component.startsWith("toolsAppend(") ||
                 component == "shrink" || component == "imageEvicted" ||
                     component.startsWith("imageEvict(") ||
-                    component.startsWith("imageEvict(") ||
-                component == "compaction" ||
+                component == "compaction" || component == "history" ||
                 component == "msgCount" || component.startsWith("msgCount(") ||
                 (component.startsWith("msg[") && !component.contains("(tail)"))
+        fun isIdentityChange(component: String): Boolean = component in setOf(
+            "params", "key", "strip", "routing", "wire", "endpoint",
+            "model", "headers", "headersOrder", "safety", "fieldOrder",
+            "keyIdentity", "metadataUserId", "aggregate",
+        )
         val exactChanged = changedComponents
             .flatMap { com.androidharness.app.llm.CacheDiagnostics.firstDiffComponents(it) }
             .distinct()
+        val unknown = unknownComponents.distinct()
         val base = when {
-            exactReplay && exactChanged.isEmpty() -> "compactionWarm"
+            exactReplay && exactChanged.isEmpty() && unknown.isEmpty() ->
+                "compactionWarm"
             exactChanged.any(::isMutation) -> "compactionWarmPrefixChanged"
+            exactChanged.any(::isIdentityChange) ->
+                "compactionWarmIdentityChanged"
             parts.any { it == "firstRequestNoSnapshot" || it == "firstRequest" } ->
                 "compactionWarmNoSnapshot"
+            unknown.isNotEmpty() -> "compactionWarmNoSnapshot"
             parts.any(::isMutation) -> "compactionWarmPrefixChanged"
-            else -> "compactionWarm"
+            parts.any(::isIdentityChange) -> "compactionWarmIdentityChanged"
+            // Warm without an exact-gate proof (manual persisted
+            // reconstruction, legacy baseline, caller supplied no
+            // identity) is unproven, not exact.
+            else -> "compactionWarmNoSnapshot"
         }
         // Name the exact changed class instead of dropping it. When
-        // selection proved exact replay, current-prefix system or key
+        // the gate proved exact replay, current-prefix system or key
         // changes are not in exactChanged, so the row cannot claim
         // the replayed prefix changed.
         val detail = (exactChanged + if (exactChanged.isNotEmpty() || exactReplay) {
             emptyList()
         } else {
             parts.filter { component ->
-                component in setOf("params", "key", "strip") || isMutation(component)
+                isIdentityChange(component) || isMutation(component)
             }
         }).distinct()
             .filterNot { it == "compaction" && base.startsWith("compactionWarm") }
-            .take(4)
+            .take(5)
         if (detail.isEmpty()) base else (listOf(base) + detail).joinToString("+")
     }
     HistoryCompactor.Path.TRANSCRIPT -> when (coldReason) {
@@ -106,6 +123,94 @@ internal fun compactionCacheLabel(
         HistoryCompactor.ColdReason.COMPRESSION -> "compactionColdCompression"
         HistoryCompactor.ColdReason.NO_PREFIX, null -> "compactionColdNoPrefix"
     }
+}
+
+/** Cache identity of one compaction request versus the last main baseline. */
+internal data class CompactionIdentity(
+    /** Sanitized identityDetail for the usage row, full hashes included. */
+    val detail: String?,
+    /** Exact-gate verdict; see CachePrefixLogger.exactGate. */
+    val gate: CachePrefixLogger.ExactGate,
+)
+
+/**
+ * Identities one actual compaction summary request against the last
+ * main baseline (committed main slot, else the persisted snapshot),
+ * read-only: preparing never commits, so the summary cannot become
+ * the baseline the next main request diffs against. The gate fields
+ * ride in the detail beside the component states and full hashes,
+ * so the row itself proves whether warm meant exact.
+ */
+internal fun compactionIdentity(
+    sessionId: String,
+    config: ProviderConfig,
+    info: HistoryCompactor.RequestInfo,
+    keyId: String? = null,
+    /**
+     * Bounded keepalive timing detail (last ping age/hit/cost,
+     * state, stop reason) from CacheKeepaliveManager, so the
+     * compaction row carries idle and last-ping evidence beside
+     * the identity proof like a main row does.
+     */
+    keepaliveDetail: String? = null,
+): CompactionIdentity {
+    val options = info.options
+    val pending = CachePrefixLogger.prepare(
+        sessionId, info.systemPrompt, info.tools, info.messages,
+        identity = config.type.name + "|" + config.baseUrl + "|" + config.model,
+        kind = "compaction",
+        hashes = com.androidharness.app.llm.PromptCachePolicy
+            .diagnosticHashes(config, options, info.systemPrompt, info.tools),
+        identityInputs = CachePrefixLogger.RequestIdentity(
+            headersHash = com.androidharness.app.llm.PromptCachePolicy.headersHash(config),
+            headersOrderHash = com.androidharness.app.llm.PromptCachePolicy
+                .headersOrderHash(config),
+            safetyHash = com.androidharness.app.llm.PromptCachePolicy
+                .safetyHash(config, options),
+            headersHashFull = com.androidharness.app.llm.PromptCachePolicy
+                .headersHashFull(config),
+            headersOrderHashFull = com.androidharness.app.llm.PromptCachePolicy
+                .headersOrderHashFull(config),
+            safetyHashFull = com.androidharness.app.llm.PromptCachePolicy
+                .safetyHashFull(config, options),
+            keyIdentityHashFull = keyId?.takeIf { it.isNotBlank() }
+                ?.let { CachePrefixLogger.keyIdentityHashFull(it) }.orEmpty(),
+            metadataUserIdSent = config.type ==
+                com.androidharness.app.llm.ProviderType.ANTHROPIC &&
+                com.androidharness.app.llm.PromptCachePolicy
+                    .sendsSafetyUserId(config.baseUrl),
+            retentionSent = com.androidharness.app.llm.PromptCachePolicy
+                .retentionSent(config, options),
+            stripLevel = com.androidharness.app.llm.PromptCachePolicy
+                .effectiveCacheStrip(config, options),
+            keyIdentityHash = keyId?.takeIf { it.isNotBlank() }
+                ?.let { CachePrefixLogger.keyIdentityHash(it) }.orEmpty(),
+            extraDetail = keepaliveDetail,
+        ),
+    )
+    val gate = pending.exactGate
+    val gateDetail = listOfNotNull(
+        "compactionExact=" + if (gate.exact) "1" else "0",
+        gate.changed.takeIf { it.isNotEmpty() }?.let {
+            // Gate changed labels are firstDiff vocabulary; the
+            // detail field carries component names only.
+            "compactionGateChanged=" + it.map { component ->
+                when {
+                    component.startsWith("msg[") -> "history"
+                    component == "key" -> "routing"
+                    else -> component
+                }
+            }.distinct().joinToString(",")
+        },
+        gate.unknown.takeIf { it.isNotEmpty() }?.let {
+            "compactionGateUnknown=" + it.joinToString(",")
+        },
+    ).joinToString(";")
+    val detail = com.androidharness.app.llm.CacheDiagnostics
+        .sanitizeIdentityDetail(
+            listOfNotNull(pending.identityDetail, gateDetail)
+                .joinToString(";"))
+    return CompactionIdentity(detail, gate)
 }
 /** ACT executes tools; PLAN only allows inspection and must end with a plan. */
 enum class AgentMode { ACT, PLAN }

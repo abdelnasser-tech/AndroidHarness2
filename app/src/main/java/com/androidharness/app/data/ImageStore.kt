@@ -219,10 +219,28 @@ class ImageStore(private val context: Context) {
             val out = java.io.ByteArrayOutputStream()
             if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)) null else {
                 val repaired = out.toByteArray()
-                if (com.androidharness.app.core.ImagePayloadValidator
-                        .validateBytes(repaired, "image/jpeg").valid) {
+                val repairedValidation = com.androidharness.app.core.ImagePayloadValidator
+                    .validateBytes(repaired, "image/jpeg")
+                if (repairedValidation.valid) {
+                    // Partial repair: pixels decoded and re-encode
+                    // succeeded, but sampling/format conversion may
+                    // have changed dimensions or format versus the
+                    // stored original. Surface that deterministically
+                    // instead of silently presenting altered pixels.
+                    val note = com.androidharness.app.core.ImagePayloadValidator
+                        .partialRepairNote(
+                            originalMime = bounds.outMimeType ?: validation.mime,
+                            originalWidth = bounds.outWidth,
+                            originalHeight = bounds.outHeight,
+                            repairedMime = repairedValidation.mime,
+                            repairedWidth = repairedValidation.width,
+                            repairedHeight = repairedValidation.height)
+                    if (note != null) runCatching {
+                        android.util.Log.w("HarnessImage", note)
+                    }
                     com.androidharness.app.core.ImageData("image/jpeg",
-                        android.util.Base64.encodeToString(repaired, android.util.Base64.NO_WRAP))
+                        android.util.Base64.encodeToString(repaired, android.util.Base64.NO_WRAP),
+                        repairNote = note)
                 } else null
             }
         } finally { bitmap.recycle() }

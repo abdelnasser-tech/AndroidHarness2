@@ -756,4 +756,214 @@ class CachePrefixLoggerTest {
         assertTrue(detail24.contains("fieldOrder=changed"))
         assertTrue(detail24.contains("divergenceClass=paramsChanged"))
     }
+
+    @Test fun `full hashes beside truncated and exact gate versus main baseline`() {
+        val config = com.androidharness.app.llm.ProviderConfig(
+            "test", "Fixture", com.androidharness.app.llm.ProviderType.OPENAI_COMPAT,
+            "https://api.example.com/v1", "model")
+        val mainOptions = com.androidharness.app.llm.RequestOptions(
+            cacheKey = "sid", cacheClass = "main", temperature = 0.2)
+        fun snap(
+            messages: List<ChatMessage>,
+            options: com.androidharness.app.llm.RequestOptions = mainOptions,
+            cfg: com.androidharness.app.llm.ProviderConfig = config,
+            system: String = "system",
+        ) = CachePrefixLogger.snapshot(
+            system, emptyList(), messages,
+            identity = cfg.type.name + "|" + cfg.baseUrl + "|" + cfg.model,
+            hashes = com.androidharness.app.llm.PromptCachePolicy
+                .diagnosticHashes(cfg, options, system, emptyList()),
+            identityInputs = CachePrefixLogger.RequestIdentity(
+                headersHash = com.androidharness.app.llm.PromptCachePolicy.headersHash(cfg),
+                headersOrderHash = com.androidharness.app.llm.PromptCachePolicy
+                    .headersOrderHash(cfg),
+                safetyHash = com.androidharness.app.llm.PromptCachePolicy
+                    .safetyHash(cfg, options),
+                headersHashFull = com.androidharness.app.llm.PromptCachePolicy
+                    .headersHashFull(cfg),
+                headersOrderHashFull = com.androidharness.app.llm.PromptCachePolicy
+                    .headersOrderHashFull(cfg),
+                safetyHashFull = com.androidharness.app.llm.PromptCachePolicy
+                    .safetyHashFull(cfg, options),
+                stripLevel = com.androidharness.app.llm.PromptCachePolicy
+                    .effectiveCacheStrip(cfg, options),
+            ),
+            sentAt = 1_000L)
+        val baseline = snap(history())
+        // Full 64-hex beside truncated, truncated is the prefix.
+        for ((truncated, full) in listOf(
+            baseline.systemHash to baseline.systemHashFull,
+            baseline.toolsHash to baseline.toolsHashFull,
+            baseline.identityHash to baseline.identityHashFull,
+            baseline.paramsHash to baseline.paramsHashFull,
+            baseline.keyHash to baseline.keyHashFull,
+            baseline.stripHash to baseline.stripHashFull,
+            baseline.safetyHash to baseline.safetyHashFull,
+            baseline.headersHash to baseline.headersHashFull,
+            baseline.wireHash to baseline.wireHashFull,
+            baseline.endpointHash to baseline.endpointHashFull,
+            baseline.modelHash to baseline.modelHashFull,
+        )) {
+            assertEquals(64, full.length)
+            assertTrue(full, full.startsWith(truncated))
+        }
+        assertEquals(64, baseline.aggregateHashFull.length)
+        assertEquals(64, baseline.historyHashFull.length)
+        assertTrue(baseline.messageHashesFull.all { it.length == 64 })
+        // Identity detail carries the full hashes and sanitizer keeps them.
+        val detail = CachePrefixLogger.identityDetail(baseline, baseline, now = 2_000L)!!
+        assertTrue(detail, detail.contains("systemHashFull=${baseline.systemHashFull}"))
+        assertTrue(detail, detail.contains("aggregateHashFull=${baseline.aggregateHashFull}"))
+        assertEquals(detail, CacheDiagnostics.sanitizeIdentityDetail(detail))
+        // Warm compaction shape: same prefix plus appended
+        // instruction, thinking-off fitted output, routing pinned.
+        // Normalized params keep it exact; exact params differ.
+        val warmOptions = mainOptions.copy(
+            cacheClass = "compaction", cacheRoutingClass = "main",
+            thinking = ThinkingLevel.OFF, forceThinkingOff = true,
+            maxOutputTokens = 4_096)
+        val warm = snap(history() + ChatMessage(Role.USER, "summarize"), warmOptions)
+        assertTrue(baseline.paramsHashFull != warm.paramsHashFull)
+        assertEquals(baseline.paramsNormalizedHashFull, warm.paramsNormalizedHashFull)
+        val gate = CachePrefixLogger.exactGate(baseline, warm)
+        assertTrue(gate.toString(), gate.exact)
+        // Temperature change breaks exact through normalized params.
+        val hot = snap(history() + ChatMessage(Role.USER, "summarize"),
+            warmOptions.copy(temperature = 0.9))
+        val hotGate = CachePrefixLogger.exactGate(baseline, hot)
+        assertFalse(hotGate.exact)
+        assertTrue(hotGate.toString(), "params" in hotGate.changed)
+        // Endpoint/model/header changes each break exact by name.
+        val moved = snap(history(), warmOptions,
+            config.copy(baseUrl = "https://other.example.com/v1"))
+        assertTrue(CachePrefixLogger.exactGate(baseline, moved).changed
+            .contains("endpoint"))
+        val remodeled = snap(history(), warmOptions, config.copy(model = "other"))
+        assertTrue(CachePrefixLogger.exactGate(baseline, remodeled).changed
+            .contains("model"))
+        // History rewrite breaks exact at the message index.
+        val rewritten = snap(listOf(ChatMessage(Role.USER, "changed"),
+            history()[1]), warmOptions)
+        assertTrue(CachePrefixLogger.exactGate(baseline, rewritten).changed
+            .contains("msg[0]"))
+        // Persisted baseline: component fulls survive column 14,
+        // per-message fulls do not, so history reads unknown and
+        // exact is never claimed after a restart.
+        val decoded = CachePrefixLogger.decodePersisted(
+            CachePrefixLogger.encodePersisted("0123456789abcdef", baseline))!!.second
+        assertEquals(baseline.systemHashFull, decoded.systemHashFull)
+        assertEquals(baseline.aggregateHashFull, decoded.aggregateHashFull)
+        assertEquals(baseline.paramsNormalizedHashFull,
+            decoded.paramsNormalizedHashFull)
+        assertTrue(decoded.messageHashesFull.isEmpty())
+        val restartedGate = CachePrefixLogger.exactGate(decoded, warm)
+        assertFalse(restartedGate.exact)
+        assertTrue(restartedGate.toString(), "history" in restartedGate.unknown)
+        // No baseline at all: unknown, never exact.
+        val noBaseline = CachePrefixLogger.exactGate(null, warm)
+        assertFalse(noBaseline.exact)
+        assertEquals(listOf("baseline"), noBaseline.unknown)
+    }
+
+    @Test fun `compaction prepare identities against last main baseline`() {
+        CachePrefixLogger.resetMemoryForTest()
+        try {
+            CachePrefixLogger.record("sid-compact", "system", emptyList(), history(),
+                identity = "OPENAI_COMPAT|https://api.example.com/v1|model")
+            val pending = CachePrefixLogger.prepare(
+                "sid-compact", "system", emptyList(),
+                history() + ChatMessage(Role.USER, "summarize"),
+                identity = "OPENAI_COMPAT|https://api.example.com/v1|model",
+                kind = "compaction")
+            // Diff is versus main (append), not versus a prior summary.
+            assertEquals("append(+1)", pending.label)
+            assertTrue(pending.identityDetail!!,
+                pending.identityDetail!!.contains("requestClass=compaction"))
+            // Preparing compaction never moves the main baseline.
+            val mainPending = CachePrefixLogger.prepare(
+                "sid-compact", "system", emptyList(), history(),
+                identity = "OPENAI_COMPAT|https://api.example.com/v1|model")
+            assertEquals("none", mainPending.label)
+        } finally {
+            CachePrefixLogger.resetMemoryForTest()
+        }
+    }
+    @Test fun `compaction identity row carries idle last ping full hash and gate`() {
+        CachePrefixLogger.resetMemoryForTest()
+        try {
+            val config = com.androidharness.app.llm.ProviderConfig(
+                "test", "Fixture",
+                com.androidharness.app.llm.ProviderType.OPENAI_COMPAT,
+                "https://api.example.com/v1", "model")
+            val mainOptions = com.androidharness.app.llm.RequestOptions(
+                cacheKey = "sid-row", cacheClass = "main", temperature = 0.2)
+            // Last main baseline, committed exactly as the run loop does.
+            CachePrefixLogger.commit(CachePrefixLogger.prepare(
+                "sid-row", "system", emptyList(), history(),
+                identity = "OPENAI_COMPAT|https://api.example.com/v1|model",
+                hashes = com.androidharness.app.llm.PromptCachePolicy
+                    .diagnosticHashes(config, mainOptions, "system", emptyList()),
+                identityInputs = CachePrefixLogger.RequestIdentity(
+                    headersHash = com.androidharness.app.llm.PromptCachePolicy
+                        .headersHash(config),
+                    headersOrderHash = com.androidharness.app.llm.PromptCachePolicy
+                        .headersOrderHash(config),
+                    safetyHash = com.androidharness.app.llm.PromptCachePolicy
+                        .safetyHash(config, mainOptions),
+                    headersHashFull = com.androidharness.app.llm.PromptCachePolicy
+                        .headersHashFull(config),
+                    headersOrderHashFull = com.androidharness.app.llm.PromptCachePolicy
+                        .headersOrderHashFull(config),
+                    safetyHashFull = com.androidharness.app.llm.PromptCachePolicy
+                        .safetyHashFull(config, mainOptions),
+                    stripLevel = com.androidharness.app.llm.PromptCachePolicy
+                        .effectiveCacheStrip(config, mainOptions),
+                )))
+            val info = HistoryCompactor.RequestInfo(
+                systemPrompt = "system", tools = emptyList(),
+                messages = history() + ChatMessage(Role.USER, "summarize"),
+                options = mainOptions.copy(
+                    cacheClass = "compaction", cacheRoutingClass = "main",
+                    thinking = ThinkingLevel.OFF, forceThinkingOff = true,
+                    maxOutputTokens = 4_096),
+                warm = true)
+            val identity = compactionIdentity(
+                "sid-row", config, info,
+                keepaliveDetail = "keepaliveState=stopped;" +
+                    "keepaliveLastAgeMin=17;keepaliveLastHit=98.5;" +
+                    "keepaliveLastCost=0.0123;keepalivePings=3")
+            val detail = identity.detail!!
+            // Full identity: component states, idle/last-main age,
+            // last-ping evidence, full hashes, gate verdict.
+            for (field in listOf(
+                "system=same", "tools=same", "history=append(+1)",
+                "routingKey=same", "wire=same", "endpoint=same",
+                "model=same", "headers=same", "strip=same",
+                "safety=same", "fieldOrder=same", "params=changed",
+                "idleMin=", "lastMainAgeMin=", "keepaliveLastAgeMin=17",
+                "keepaliveLastHit=98.5", "keepalivePings=3",
+                "compactionExact=1", "requestClass=compaction",
+            )) assertTrue("$field in $detail", detail.contains(field))
+            assertTrue(detail, Regex("systemHashFull=[0-9a-f]{64}")
+                .containsMatchIn(detail))
+            assertTrue(detail, Regex("aggregateHashFull=[0-9a-f]{64}")
+                .containsMatchIn(detail))
+            assertTrue(identity.gate.exact)
+            // Mismatch names the changed component in gate + label.
+            val moved = compactionIdentity("sid-row",
+                config.copy(baseUrl = "https://other.example.com/v1"), info)
+            assertFalse(moved.gate.exact)
+            assertTrue(moved.gate.changed.contains("endpoint"))
+            assertTrue(moved.detail!!,
+                moved.detail!!.contains("compactionGateChanged=endpoint") ||
+                    moved.detail!!.contains("endpoint"))
+            assertEquals("compactionWarmIdentityChanged+endpoint",
+                compactionCacheLabel(HistoryCompactor.Path.WARM, null, null,
+                    exactReplay = moved.gate.exact,
+                    changedComponents = moved.gate.changed,
+                    unknownComponents = moved.gate.unknown))
+        } finally {
+            CachePrefixLogger.resetMemoryForTest()
+        }
+    }
 }

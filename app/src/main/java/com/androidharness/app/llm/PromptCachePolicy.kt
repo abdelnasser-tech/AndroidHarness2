@@ -503,7 +503,11 @@ internal object PromptCachePolicy {
      * keyIdentity component, and the per-request x-opencode-request
      * UUID is deliberately excluded: it is fresh by design.
      */
-    fun headersHash(config: ProviderConfig): String {
+    fun headersHash(config: ProviderConfig): String =
+        headersHashFull(config).take(16)
+
+    /** Full 64-hex [headersHash]; exact gating compares this. */
+    fun headersHashFull(config: ProviderConfig): String {
         val builtIn = buildList {
             if (config.type == ProviderType.ANTHROPIC) add("anthropic-version=2023-06-01")
             if (isOpenRouter(config.baseUrl)) {
@@ -516,7 +520,7 @@ internal object PromptCachePolicy {
                 add("user-agent=" + HarnessProvider.USER_AGENT)
             }
         }
-        return diagnosticHash(
+        return diagnosticHashFull(
             "headers",
             (builtIn + config.headers.filter { it.enabled }.sortedBy { it.name.lowercase() }
                 .map { it.name.lowercase() + "=" + sha256Hex(it.value) })
@@ -532,7 +536,11 @@ internal object PromptCachePolicy {
      * headersOrder=unknown against a legacy snapshot instead of a false
      * headers change.
      */
-    fun headersOrderHash(config: ProviderConfig): String = diagnosticHash(
+    fun headersOrderHash(config: ProviderConfig): String =
+        headersOrderHashFull(config).take(16)
+
+    /** Full 64-hex [headersOrderHash]; exact gating compares this. */
+    fun headersOrderHashFull(config: ProviderConfig): String = diagnosticHashFull(
         "headersOrder",
         config.headers.filter { it.enabled }
             .joinToString("\u0000") { it.name.lowercase() },
@@ -548,6 +556,11 @@ internal object PromptCachePolicy {
      * read all-same. Hash only; the identifier itself never persists.
      */
     fun safetyHash(config: ProviderConfig, options: RequestOptions,
+        allowReprobe: Boolean = false): String =
+        safetyHashFull(config, options, allowReprobe).take(16)
+
+    /** Full 64-hex [safetyHash]; exact gating compares this. */
+    fun safetyHashFull(config: ProviderConfig, options: RequestOptions,
         allowReprobe: Boolean = false): String {
         val sent = when {
             supportsMetaCacheFields(config.type, config.baseUrl) ->
@@ -556,7 +569,7 @@ internal object PromptCachePolicy {
                 sendsSafetyUserId(config.baseUrl) && options.cacheStrip < 2
             else -> false
         }
-        return diagnosticHash(
+        return diagnosticHashFull(
             "safety", if (sent) safetyIdentifier else "ah2-safety-absent-v1",
         )
     }
@@ -570,10 +583,14 @@ internal object PromptCachePolicy {
      * same/changed/notSent instead of leaving the Anthropic-wire
      * identity unnamed. Hash only; the identifier never persists.
      */
-    fun metadataUserIdHash(config: ProviderConfig, options: RequestOptions): String {
+    fun metadataUserIdHash(config: ProviderConfig, options: RequestOptions): String =
+        metadataUserIdHashFull(config, options).take(16)
+
+    /** Full 64-hex [metadataUserIdHash]; exact gating compares this. */
+    fun metadataUserIdHashFull(config: ProviderConfig, options: RequestOptions): String {
         val sent = config.type == ProviderType.ANTHROPIC &&
             sendsSafetyUserId(config.baseUrl) && options.cacheStrip < 2
-        return diagnosticHash(
+        return diagnosticHashFull(
             "metadataUserId",
             if (sent) safetyIdentifier else "ah2-metadata-user-id-absent-v1",
         )
@@ -625,12 +642,20 @@ internal object PromptCachePolicy {
         options: RequestOptions,
         systemPrompt: String,
         tools: List<ToolSchema> = emptyList(),
+    ): String = fieldOrderHashFull(config, options, systemPrompt, tools)
+        .take(FIELD_ORDER_HASH_HEX_CHARS)
+
+    /** Full 64-hex [fieldOrderHash]; exact gating compares this. */
+    fun fieldOrderHashFull(
+        config: ProviderConfig,
+        options: RequestOptions,
+        systemPrompt: String,
+        tools: List<ToolSchema> = emptyList(),
     ): String {
         val wire = effectiveWireType(config, tools.isNotEmpty())
-        return diagnosticHash(
+        return diagnosticHashFull(
             "fieldOrder2", wire.name,
             CanonicalRequestOrder.orderSignature(fieldOrderTemplate(wire)),
-            hexChars = FIELD_ORDER_HASH_HEX_CHARS,
         )
     }
 
@@ -906,7 +931,7 @@ internal object PromptCachePolicy {
             sessionKeyEndpoint -> effectiveSessionKey(options, systemPrompt, config.model)
             else -> null
         }
-        val keyHash = diagnosticHash(
+        val keyHashFull = diagnosticHashFull(
             "key", effectiveKey ?: "ah2-cache-key-absent-v1",
         )
         val stripped = when {
@@ -917,7 +942,7 @@ internal object PromptCachePolicy {
                 listOf("prompt_cache_key", "session_id", "user")
             else -> emptyList()
         }
-        val stripHash = diagnosticHash(
+        val stripHashFull = diagnosticHashFull(
             "strip", strip.toString(), stripped.joinToString(","),
         )
         val thinking = options.resolveThinking(config)
@@ -947,7 +972,7 @@ internal object PromptCachePolicy {
         } else {
             "off"
         }
-        val paramsHash = diagnosticHash(
+        val paramsHashFull = diagnosticHashFull(
             "params",
             thinking.spec.style.name,
             thinking.level.name,
@@ -979,20 +1004,47 @@ internal object PromptCachePolicy {
         val safetySent = (meta && strip < 2) ||
             (config.type == ProviderType.ANTHROPIC &&
                 sendsSafetyUserId(config.baseUrl) && options.cacheStrip < 2)
-        val safetyHash = diagnosticHash(
+        val safetyHashFull = diagnosticHashFull(
             "safety",
             if (safetySent) safetyIdentifier else "ah2-safety-absent-v1",
         )
+        val fieldOrderHashFull =
+            fieldOrderHashFull(config, options, systemPrompt, tools)
+        val metadataUserIdHashFull = metadataUserIdHashFull(config, options)
+        // Normalized params for exact gating: temperature, routing
+        // class, and retention only. Thinking, output cap, summary,
+        // and force-thinking-off are deliberate generation deltas on
+        // a warm compaction summary (thinking-off, fitted output),
+        // so they are excluded here and covered by the exact params
+        // hash above; a temperature, routing, or retention change
+        // still breaks exact.
+        val paramsNormalizedHashFull = diagnosticHashFull(
+            "paramsNormalized",
+            options.temperature?.toRawBits()?.toString().orEmpty(),
+            routingClass(options),
+            retention,
+        )
         return CacheDiagnostics.RequestHashes(
-            paramsHash = paramsHash, keyHash = keyHash, stripHash = stripHash,
-            safetyHash = safetyHash,
-            fieldOrderHash = fieldOrderHash(config, options, systemPrompt, tools),
-            metadataUserIdHash = metadataUserIdHash(config, options),
+            paramsHash = paramsHashFull.take(16), keyHash = keyHashFull.take(16),
+            stripHash = stripHashFull.take(16),
+            safetyHash = safetyHashFull.take(16),
+            fieldOrderHash = fieldOrderHashFull.take(FIELD_ORDER_HASH_HEX_CHARS),
+            metadataUserIdHash = metadataUserIdHashFull.take(16),
+            paramsHashFull = paramsHashFull, keyHashFull = keyHashFull,
+            stripHashFull = stripHashFull, safetyHashFull = safetyHashFull,
+            fieldOrderHashFull = fieldOrderHashFull,
+            metadataUserIdHashFull = metadataUserIdHashFull,
+            paramsNormalizedHash = paramsNormalizedHashFull.take(16),
+            paramsNormalizedHashFull = paramsNormalizedHashFull,
         )
     }
 
     /** Length-prefixed domain-separated diagnostic hash, 16 hex chars unless [hexChars] says otherwise. */
-    private fun diagnosticHash(domain: String, vararg fields: String, hexChars: Int = 16): String {
+    private fun diagnosticHash(domain: String, vararg fields: String, hexChars: Int = 16): String =
+        diagnosticHashFull(domain, *fields).take(hexChars)
+
+    /** Full 64-hex form of [diagnosticHash]; truncated values are its prefixes. */
+    private fun diagnosticHashFull(domain: String, vararg fields: String): String {
         val digest = java.security.MessageDigest.getInstance("SHA-256")
         digest.update("ah2-diagnostic-$domain-v1".toByteArray(Charsets.UTF_8))
         for (field in fields) {
@@ -1001,7 +1053,7 @@ internal object PromptCachePolicy {
             digest.update(0)
             digest.update(field.toByteArray(Charsets.UTF_8))
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }.take(hexChars)
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     /**
