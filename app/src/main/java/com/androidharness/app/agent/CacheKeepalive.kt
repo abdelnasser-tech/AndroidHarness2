@@ -856,9 +856,9 @@ internal data class KeepaliveAfterPingDecision(
     val protectionEndsAt: Long,
     val protectionPingsRemaining: Int,
     val protectionIntervalMinutes: Int,
-    val protectionGraduated: Boolean = false,
     val globalRetryAt: Long?,
     val capFraction: Double,
+    val protectionGraduated: Boolean = false,
 )
 
 /** Post-ping decision seam: first eviction protects, second stops. */
@@ -882,9 +882,9 @@ internal fun keepaliveAfterPingDecision(
     priorProtectionEndsAt: Long,
     priorProtectionPingsRemaining: Int,
     globalEntries: List<Pair<Long, Double>>,
-    priorProtectionGraduated: Boolean = false,
     pingDetail: String,
     noRetention: Boolean = false,
+    priorProtectionGraduated: Boolean = false,
 ): KeepaliveAfterPingDecision {
     val idleElapsed = ((now - startedAt).coerceAtLeast(0L) / 60_000L).toInt()
     val capFraction = CacheKeepalivePolicy.budgetFraction(
