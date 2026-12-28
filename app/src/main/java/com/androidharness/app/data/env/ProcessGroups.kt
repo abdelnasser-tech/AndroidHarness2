@@ -170,9 +170,12 @@ internal fun signalProcessGroup(pid: Int, signal: Int) {
             // pipe and stall Stop; waits stay short and bounded.
             Thread { runCatching { proc.inputStream.readBytes() } }.apply { isDaemon = true; start() }
             Thread { runCatching { proc.errorStream.readBytes() } }.apply { isDaemon = true; start() }
-            if (!proc.waitFor(100, TimeUnit.MILLISECONDS)) proc.destroyForcibly()
+            if (!proc.waitFor(500, TimeUnit.MILLISECONDS)) proc.destroyForcibly()
         }
     }
+    // procps kill needs -- before a negative pgid; toybox accepts the
+    // plain form. Try both, bounded either way.
+    boundedExec(arrayOf(killBin, sig, "--", "-$pid"))
     boundedExec(arrayOf(killBin, sig, "-$pid"))
     val pkillBin = if (File("/system/bin/pkill").exists()) "/system/bin/pkill" else "pkill"
     boundedExec(arrayOf(pkillBin, sig, "-s", pid.toString()))
