@@ -227,9 +227,8 @@ private fun AnimatedLineCount(count: Int, sign: Char, color: Color) {
 private fun Modifier.liveCodeGlow(active: Boolean, radius: androidx.compose.ui.unit.Dp): Modifier {
     if (!active) return this
     val scheme = MaterialTheme.colorScheme
-    val sweep by androidx.compose.animation.core.rememberInfiniteTransition(label = "Live code glow").animateFloat(
-        0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1800,
-            easing = androidx.compose.animation.core.LinearEasing)), label = "Live code sweep")
+    val sweep by com.androidharness.app.ui.common.rememberSteppedFloat(
+        initialValue = 0f, targetValue = 1f, periodMs = 1800)
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(radius)
     return this.drawWithCache {
         val w = size.width
@@ -252,11 +251,14 @@ private fun LiveCodeTail(file: LiveCodeFile) {
     val scheme = MaterialTheme.colorScheme
     val tail = file.lines.takeLast(4)
     val firstIndex = file.lines.size - tail.size
-    val caret by androidx.compose.animation.core.rememberInfiniteTransition(label = "Live code caret").animateFloat(
-        1f, 0f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.keyframes {
-            durationMillis = 1000
-            1f at 0; 1f at 499; 0f at 500; 0f at 999
-        }), label = "Live code caret blink")
+    var caretOn by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(true) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(500)
+            caretOn = !caretOn
+        }
+    }
+    val caret = if (caretOn) 1f else 0f
     Surface(color = scheme.surfaceContainerLowest, shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
         modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 10.dp, bottom = 10.dp)) {
         com.androidharness.app.ui.common.LeftToRightContent {

@@ -11,7 +11,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -450,10 +449,9 @@ private fun CaptureToggle(title: String, note: String, checked: Boolean, onChang
 @Composable
 private fun RecordingDot(active: Boolean) {
     val scheme = MaterialTheme.colorScheme
-    val alpha = if (active) {
-        val transition = rememberInfiniteTransition(label = "recording")
-        transition.animateFloat(1f, 0.35f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "recording-alpha").value
-    } else 1f
+    val alpha by com.androidharness.app.ui.common.rememberSteppedFloat(
+        active = active, initialValue = 1f, targetValue = 0.35f,
+        periodMs = 900, reverse = true)
     Box(Modifier.size(10.dp).alpha(alpha).background(if (active) scheme.error else scheme.outline, CircleShape))
 }
 

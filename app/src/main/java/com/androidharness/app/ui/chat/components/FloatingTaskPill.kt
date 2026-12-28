@@ -54,7 +54,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -286,7 +286,7 @@ internal fun FloatingTaskDock(sessionKey: String?, todos: List<TodoItem>) {
     }
     val panelHeight = with(density) { (placement?.maxPanelHeight ?: 0).toDp() }.coerceAtLeast(0.dp)
 
-    Box(Modifier.fillMaxWidth().height(0.dp).onGloballyPositioned { val next = it.positionInWindow().y.toInt(); if (next != anchorTop) anchorTop = next }) {
+    Box(Modifier.fillMaxWidth().height(0.dp).onPlaced { val next = it.positionInWindow().y.toInt(); if (next != anchorTop) anchorTop = next }) {
         if (anchorTop >= with(density) { 64.dp.roundToPx() } &&
             (popupVisibility.currentState || popupVisibility.targetState || !popupVisibility.isIdle)) {
             // The pill's window keeps one size. The open list lives in a window of its own,

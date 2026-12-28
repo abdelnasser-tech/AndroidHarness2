@@ -21,7 +21,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
@@ -1679,16 +1678,8 @@ private fun WebPageView(
 /** Small pulsing dot used on the "Agent is controlling" strip. */
 @Composable
 private fun AgentPulsingDot(tint: Color) {
-    val transition = rememberInfiniteTransition(label = "agent pulse")
-    val alpha by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(700),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "agent pulse alpha",
-    )
+    val alpha by com.androidharness.app.ui.common.rememberSteppedFloat(
+        initialValue = 0.35f, targetValue = 1f, periodMs = 700, reverse = true)
     Box(
         modifier = Modifier
             .size(8.dp)

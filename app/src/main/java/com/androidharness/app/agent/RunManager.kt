@@ -127,12 +127,7 @@ class RunManager(
         val lastCacheHitPercent: Double? = null,
     )
 
-    /** Pending streamed deltas, published to the UI at frame cadence by the flusher. */
-    private class DeltaBuffers {
-        val text = StringBuilder()
-        val thinking = StringBuilder()
-        var dirty = false
-    }
+    private val deltaBuffers = mutableMapOf<String, StreamDeltaCoalescer>()
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lock = Any()
@@ -295,7 +290,6 @@ class RunManager(
     internal fun revokeGrant(grant: RememberedGrants.Grant) = grantStore.revoke(grant)
     internal fun revokeAllGrants(workspacePath: String) = grantStore.revokeAll(workspacePath)
     private val lingerJobs = mutableMapOf<String, Job>()
-    private val deltaBuffers = mutableMapOf<String, DeltaBuffers>()
 
     private val keepalive = KeepaliveTracker(
         onAcquire = { runCatching { AgentService.acquireKeepalive(context) } },
@@ -396,7 +390,7 @@ class RunManager(
             states.getOrPut(sessionId) { MutableStateFlow(LiveRunState(sessionId)) }
         }
 
-    private fun buffer(sessionId: String): DeltaBuffers? =
+    private fun buffer(sessionId: String): StreamDeltaCoalescer? =
         synchronized(lock) { deltaBuffers[sessionId] }
 
     private val deviceStateCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, RunActivity>>()
@@ -501,12 +495,7 @@ class RunManager(
         // Drain and apply under the same per-session buffer lock. Draining
         // first and applying after releasing the lock let a later flush
         // overtake an earlier one and reorder streamed text.
-        synchronized(buf) {
-            if (!buf.dirty) return
-            val text = if (buf.text.isNotEmpty()) buf.text.toString().also { buf.text.setLength(0) } else null
-            val thinking = if (buf.thinking.isNotEmpty()) buf.thinking.toString().also { buf.thinking.setLength(0) } else null
-            buf.dirty = false
-            if (text == null && thinking == null) return
+        buf.flush { text, thinking ->
             stateOf(sessionId).update { st ->
                 st.copy(
                     activity = st.activity?.let { activity ->
@@ -771,7 +760,7 @@ class RunManager(
             turnIds[sid] = turnId
             // Confirm everything means every action asks, so saved approvals stay out of those runs.
             allowedTools[sid] = grantStore.start(sid, runWorkspace.grantScopeKey, useSaved = permissionMode != PermissionMode.CONFIRM_ALL)
-            deltaBuffers[sid] = DeltaBuffers()
+            deltaBuffers[sid] = StreamDeltaCoalescer()
         }
 
         val live = stateOf(sid)
@@ -1201,10 +1190,7 @@ class RunManager(
             is AgentEvent.RequestFailed -> handleActivityEvent(sessionId, event)
             is AgentEvent.Text -> {
                 val buf = buffer(sessionId) ?: return
-                synchronized(buf) {
-                    buf.text.append(event.delta)
-                    buf.dirty = true
-                }
+                buf.appendText(event.delta)
                 live.update {
                     // Answer text closes the latest received reasoning span.
                     if (event.delta.isNotEmpty() && it.thinkingTiming.startedAt != null) {
@@ -1220,10 +1206,7 @@ class RunManager(
 
             is AgentEvent.Thinking -> {
                 val buf = buffer(sessionId) ?: return
-                synchronized(buf) {
-                    buf.thinking.append(event.delta)
-                    buf.dirty = true
-                }
+                buf.appendThinking(event.delta)
                 live.update {
                     if ((event.delta.isEmpty() || it.thinkingTiming.startedAt != null) && it.retryStatus == null) it
                     else it.copy(
@@ -1268,7 +1251,7 @@ class RunManager(
                 }
             }
             AgentEvent.DraftDiscarded -> {
-                buffer(sessionId)?.let { buf -> synchronized(buf) { buf.text.setLength(0) } }
+                buffer(sessionId)?.discardText()
                 live.update { it.copy(streamingText = null) }
             }
             is AgentEvent.CodeDraftRemoved -> live.update { st -> st.copy(codeDrafts = st.codeDrafts - event.id) }

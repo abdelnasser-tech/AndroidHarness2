@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.1-148 (versionCode 188)
+- Streaming text is split out of ChatScreen root state: a 64 ms flush now recomposes the live bubble and narrow derived readers instead of the whole screen. Visual detection gates by 256-char bucket with a sticky result and no takeLast key, web-preview links snapshot on sheet open, and the away badge scans only while visible through snapshotFlow.
+- Scheduled Messages sheet items key by schedule id with schedule content type. Automation AI turns carry stable unique ids, never hashCode keys, so duplicate turn text cannot crash the LazyColumn.
+- Stream delta coalescing is extracted into a testable StreamDeltaCoalescer with behavioral tests for multi-delta coalescing, cancel/finally zero dropped chars, and concurrent flush A-then-B ordering.
+- Remaining infinite transitions in PromptImprovementSheet, ProviderDebugSection, WebPreviewSheet, SideQuestionSheet, SubagentPagerCard, RemoteContentCards, LiveCodeCard, LiveModeOverlay, and CodingCardKit are stepped or static when inactive; StatusBars and MessageComposer only had unused imports, now removed. Live mode orb votes preferredFrameRate(30f). Four guarded onGloballyPositioned writes move to onPlaced.
+- Frozen prompt, tool schemas, ordering, descriptions, and routing untouched.
+
 ## 4.1-147 (versionCode 187)
 - Stream flush ordering: drain and apply now happen under the same per-session buffer lock, and the run finally block flushes the coalesced tail under NonCancellable before cancelling the flush job or removing the buffer, including stop and cancel.
 - Markdown tracker exact prefix validation restored, so mid-string mutations beyond 512 chars cannot reuse stale stable blocks. Chat new-lines remember is unconditional, glyph orbit matches the 2200 ms period, logo idle step count is coerced, URL extraction and visual detection are bucketed and tail-scoped instead of full-text per chunk.

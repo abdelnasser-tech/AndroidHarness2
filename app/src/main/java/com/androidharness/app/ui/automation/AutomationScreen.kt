@@ -1314,7 +1314,7 @@ private fun AskAiAutomationEditor(
                     }
                 }
             } else {
-                items(turns, key = { it.hashCode() }, contentType = { "turn" }) { turn -> AutomationAiBubble(turn) }
+                items(turns, key = { it.id }, contentType = { "turn" }) { turn -> AutomationAiBubble(turn) }
             }
 
             if (busy) {

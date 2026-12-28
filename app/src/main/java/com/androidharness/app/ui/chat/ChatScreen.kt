@@ -72,6 +72,7 @@ import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -241,8 +242,19 @@ private fun ChatScreenContent(
     onNavigateToMessage: (String, String?) -> Unit = { sid, _ -> onNavigateToSession(sid) },
 ) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
-    // Lazy list content and its derived lookup maps must use the same snapshot.
-    val state = viewModel.state.collectAsStateWithLifecycle().value
+    // Keep streaming text out of the root state snapshot. A 64 ms flush
+    // changes only this narrow State, so ChatScreenContent does not
+    // recompose end to end; the live bubble and small derived readers below
+    // subscribe to it directly. Lazy list content and its derived lookup
+    // maps still use one snapshot for everything else.
+    val state = remember(viewModel) {
+        viewModel.state.map { it.copy(streamingText = null) }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = viewModel.state.value.copy(streamingText = null)).value
+    val streamingTextState = remember(viewModel) {
+        viewModel.state.map { it.streamingText }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = viewModel.state.value.streamingText)
+    val hasStreamingText by remember { derivedStateOf { streamingTextState.value != null } }
+    val streamingTextBlank by remember { derivedStateOf { streamingTextState.value.isNullOrBlank() } }
     val subagentResults by remember(state.sessionId) {
         state.sessionId?.let { sid -> viewModel.container.runManager.subagents.forSession(sid)
             .map { list -> list.associate { it.id to (it.status to it.output) } }.distinctUntilChanged() }
@@ -259,7 +271,7 @@ private fun ChatScreenContent(
         state.sessionId?.let { viewModel.container.sessions.savedAnswerIds(it) } ?: kotlinx.coroutines.flow.flowOf(emptySet())
     }.collectAsStateWithLifecycle(initialValue = emptySet())
     val conversationStart = state.conversationReady && !state.isLoadingMessages &&
-        state.messages.isEmpty() && !state.busy && state.streamingText == null
+        state.messages.isEmpty() && !state.busy && !hasStreamingText
     val showChatStartControls = state.conversation.isChat && conversationStart
     var addingStartWorkspace by remember { mutableStateOf(false) }
     // The system folder picker for the add sheet's "System picker" choice.
@@ -431,8 +443,7 @@ private fun ChatScreenContent(
         Text(uiContext.getString(R.string.ui_scheduled_messages), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
         androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().heightIn(max = 420.dp),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
-            items(chatSchedules.size) { index ->
-                val task = chatSchedules[index]
+            items(chatSchedules, key = { it.id }, contentType = { "schedule" }) { task ->
                 com.androidharness.app.ui.automation.ScheduledMessageRow(listOf(task), scheduleConnection, scheduleNow) {
                     showScheduledList = false; scheduleDraft = task
                 }
@@ -648,21 +659,26 @@ private fun ChatScreenContent(
     // reply vanished mid-read and the turn looked cut off.
     var withdrawnDraft by remember(state.sessionId, state.currentTurnId) { mutableStateOf<String?>(null) }
     val lastLiveText = remember(state.sessionId, state.currentTurnId) { arrayOf("") }
-    val liveChatText = if (state.conversation.isChat && state.busy) state.streamingText.orEmpty() else ""
     val turnHasFinalAnswer = remember(state.messages, state.currentTurnId, state.conversation.isChat) {
         state.conversation.isChat && state.currentTurnId != null && state.messages.any {
             it.turnId == state.currentTurnId && it.role == Role.ASSISTANT && it.toolCalls.isEmpty() && it.text.isNotBlank()
         }
     }
-    SideEffect {
-        if (liveChatText.isNotBlank()) {
-            lastLiveText[0] = liveChatText
-            if (withdrawnDraft != null) withdrawnDraft = null
-        } else if (lastLiveText[0].isNotBlank()) {
-            if (state.busy && !turnHasFinalAnswer && lastLiveText[0].length >= KEEP_DRAFT_MIN_CHARS) withdrawnDraft = lastLiveText[0]
-            lastLiveText[0] = ""
+    val draftBusy by androidx.compose.runtime.rememberUpdatedState(state.busy)
+    val draftHasFinal by androidx.compose.runtime.rememberUpdatedState(turnHasFinalAnswer)
+    val draftIsChat by androidx.compose.runtime.rememberUpdatedState(state.conversation.isChat)
+    LaunchedEffect(state.sessionId, state.currentTurnId) {
+        snapshotFlow { streamingTextState.value }.collect { streamed ->
+            val liveChatText = if (draftIsChat && draftBusy) streamed.orEmpty() else ""
+            if (liveChatText.isNotBlank()) {
+                lastLiveText[0] = liveChatText
+                if (withdrawnDraft != null) withdrawnDraft = null
+            } else if (lastLiveText[0].isNotBlank()) {
+                if (draftBusy && !draftHasFinal && lastLiveText[0].length >= KEEP_DRAFT_MIN_CHARS) withdrawnDraft = lastLiveText[0]
+                lastLiveText[0] = ""
+            }
+            if (withdrawnDraft != null && (!draftBusy || draftHasFinal)) withdrawnDraft = null
         }
-        if (withdrawnDraft != null && (!state.busy || turnHasFinalAnswer)) withdrawnDraft = null
     }
     // A real drag pauses following until the reader returns to the bottom.
     var pinnedToBottom by remember(state.sessionId) { mutableStateOf(false) }
@@ -985,8 +1001,12 @@ private fun ChatScreenContent(
             startAtSources = webPreviewUrl == null,
             workspace = fs,
             messages = state.messages,
-            additionalLinks = remember(state.streamingText?.length?.div(512)) {
-                com.androidharness.app.core.WebResourceExtractor.extractUrls(state.streamingText.orEmpty())
+            // Sheet-open snapshot only. Scanning the whole growing answer
+            // every 512 chars kept root work alive while streaming; links
+            // from committed messages arrive through messages, and reopening
+            // the sheet refreshes this snapshot.
+            additionalLinks = remember(showWebPreview) {
+                com.androidharness.app.core.WebResourceExtractor.extractUrls(streamingTextState.value.orEmpty())
             },
             browserController = viewModel.container.browser,
             agentActivity = latestBrowserActivity,
@@ -1643,8 +1663,13 @@ private fun ChatScreenContent(
     }
 
     // New content landing while the question is off-screen pulses the button.
-    LaunchedEffect(state.messages.lastOrNull()?.id, state.streamingText?.length, state.streamingThinking?.length) {
+    LaunchedEffect(state.messages.lastOrNull()?.id, state.streamingThinking?.length) {
         if (showJumpToLatest) unreadWhileAway = true
+    }
+    LaunchedEffect(state.sessionId) {
+        snapshotFlow { streamingTextState.value?.length }.distinctUntilChanged().collect {
+            if (showJumpToLatest) unreadWhileAway = true
+        }
     }
 
     // After a run that changed files finishes, offer a one-tap undo.
@@ -2090,10 +2115,21 @@ private fun ChatScreenContent(
                 val rumble = remember(rumblePlayer) { { cue: RumbleCue -> if (rumbleInScope) rumblePlayer(cue) } }
                 val rumbleBreath = rememberRumbleFlow(appSettings.rumbleStyle)
                 // Chat only: prose streaming in breathes one way, a rich visual being written another.
-                val flowing = state.conversation.isChat && state.busy && !state.streamingCommitted && !state.streamingText.isNullOrBlank()
-                val streamingVisual = flowing && remember(state.streamingText?.length?.div(256), state.streamingText?.takeLast(64)) {
-                    val tail = state.streamingText.orEmpty().takeLast(8192)
-                    RichResponse.isBuildingVisual(ChatRichResponse.normalize(tail, true))
+                val flowing = state.conversation.isChat && state.busy && !state.streamingCommitted && !streamingTextBlank
+                var streamingVisual by remember(state.sessionId, state.currentTurnId) { mutableStateOf(false) }
+                LaunchedEffect(state.sessionId, state.currentTurnId, flowing) {
+                    if (!flowing) return@LaunchedEffect
+                    var lastBucket = -1
+                    snapshotFlow { streamingTextState.value }.collect { streamed ->
+                        val bucket = (streamed?.length ?: 0) / 256
+                        if (bucket != lastBucket) {
+                            lastBucket = bucket
+                            if (!streamingVisual) {
+                                val tail = streamed.orEmpty().takeLast(8192)
+                                streamingVisual = RichResponse.isBuildingVisual(ChatRichResponse.normalize(tail, true))
+                            }
+                        }
+                    }
                 }
                 val rumbleFlowPhase = when {
                     !flowing || !appSettings.rumbleFlow || !appSettings.rumbleInChat -> null
@@ -2172,7 +2208,7 @@ private fun ChatScreenContent(
                             // answer grows below; short chats no longer sit at the bottom.
                             verticalArrangement = Arrangement.spacedBy(12.dp * chatLayout.density.scale),
                             // A new conversation has nothing to scroll; its empty state scrolls itself if it must.
-                            userScrollEnabled = !(state.messages.isEmpty() && state.streamingText == null && !state.isLoadingOlderMessages),
+                            userScrollEnabled = !(state.messages.isEmpty() && !hasStreamingText && !state.isLoadingOlderMessages),
                         ) {
                             // Indices are recorded while the item scope is built,
                             // so a brand-new question can be anchored before it
@@ -2215,7 +2251,7 @@ private fun ChatScreenContent(
                                         onStep = rumble,
                                         runningCalls = if (running) state.runningCalls else emptyList(),
                                         streamingThinking = if (running && !committed) state.streamingThinking.orEmpty() else "",
-                                        writing = running && !state.streamingText.isNullOrBlank(),
+                                        writing = running && !streamingTextState.value.isNullOrBlank(),
                                         streamId = state.streamingMessageId ?: "live",
                                         stateKey = "chat:${state.sessionId.orEmpty()}:turn:${activityKey.orEmpty()}",
                                         onOpenUrl = { url -> webPreviewUrl = url; showWebPreview = true })
@@ -2230,7 +2266,7 @@ private fun ChatScreenContent(
                                     }
                                 }
                             }
-                            if (state.messages.isEmpty() && state.streamingText == null) {
+                            if (state.messages.isEmpty() && !hasStreamingText) {
                                 indexedItem(key = "empty-state", contentType = ChatListContentType.Empty) {
                                     // Exactly the visible area between the list's top and bottom padding
                                     // (top bar, floating composer), so it centers there and never scrolls.
@@ -2936,17 +2972,19 @@ private fun ChatScreenContent(
                                 }
                             }
                         }
-                        state.streamingText?.let { streaming ->
+                        if (hasStreamingText) {
                             // In chat the live disclosure above already shows
                             // progress; a blank dots bubble under it is noise.
-                            if (streaming.isNotBlank() || (!state.conversation.isChat && state.compactionNote == null)) {
+                            // Text itself is read inside the item below, so a
+                            // flush recomposes only this bubble.
+                            if (!streamingTextBlank || (!state.conversation.isChat && state.compactionNote == null)) {
                                 // Preserve the item identity and scroll offset when the same response is saved.
                                 val answerKey = if (state.conversation.isChat) "chat-$streamKey-answer" else "message-$streamKey-text"
                                 indexedItem(key = answerKey, contentType = ChatListContentType.AssistantText) {
                                     // Pace bursty chunks in both modes: unpaced Code
                                     // streaming recomposed and reparsed the markdown
                                     // tail on every token chunk.
-                                    val shownText = rememberPacedText(streaming, live = !state.streamingCommitted)
+                                    val shownText = rememberPacedText(streamingTextState.value.orEmpty(), live = !state.streamingCommitted)
                                     Column(if (state.conversation.isChat) Modifier.keepLiveHeight(!state.streamingCommitted, shownText.length) else Modifier) {
                                     AssistantText(
                                         chatImages = responseImages,
@@ -2970,7 +3008,7 @@ private fun ChatScreenContent(
                         }
                     }
 
-                    withdrawnDraft?.takeIf { state.streamingText.isNullOrBlank() }?.let { draft ->
+                    withdrawnDraft?.takeIf { streamingTextBlank }?.let { draft ->
                         indexedItem(key = "chat-${state.currentTurnId}-draft", contentType = ChatListContentType.AssistantText) {
                             Box(Modifier.animateItem(fadeInSpec = fastEffectsSpec(), placementSpec = null, fadeOutSpec = fastEffectsSpec())) {
                                 com.androidharness.app.ui.chat.components.WithdrawnDraft(
@@ -3116,16 +3154,25 @@ private fun ChatScreenContent(
                     state.messages.lastOrNull { it.role == Role.ASSISTANT && it.toolCallId == null }
                 }
                 val latestReplyId = state.streamingMessageId ?: latestAssistant?.id
-                val latestReply = state.streamingText ?: latestAssistant?.text.orEmpty()
                 var awayFrom by remember { mutableStateOf<Pair<String?, Int>?>(null) }
-                LaunchedEffect(showJumpToLatest) { awayFrom = if (showJumpToLatest) latestReplyId to latestReply.length else null }
-                // Only scan for the away-from-bottom badge. Counting lines over
-                // the full reply on every streaming recomposition was O(N)
-                // work for a badge that is usually hidden.
-                val newLines = remember(showJumpToLatest, latestReplyId, latestReply.length, awayFrom) {
-                    if (!showJumpToLatest) 0 else awayFrom?.let { (id, length) ->
-                        (if (id == latestReplyId) latestReply.drop(length) else latestReply).lines().count { it.isNotBlank() }
-                    } ?: 0
+                var newLines by remember { mutableStateOf(0) }
+                // Only scan for the away-from-bottom badge, and only while it
+                // is visible. snapshotFlow keeps the full reply text out of
+                // root composition while streaming.
+                LaunchedEffect(showJumpToLatest, latestReplyId, latestAssistant?.id) {
+                    if (!showJumpToLatest) {
+                        awayFrom = null
+                        newLines = 0
+                        return@LaunchedEffect
+                    }
+                    val startText = streamingTextState.value ?: latestAssistant?.text.orEmpty()
+                    val start = latestReplyId to startText.length
+                    awayFrom = start
+                    snapshotFlow { streamingTextState.value }.collect { streamed ->
+                        val latestReply = streamed ?: latestAssistant?.text.orEmpty()
+                        newLines = (if (start.first == latestReplyId) latestReply.drop(start.second) else latestReply)
+                            .lines().count { it.isNotBlank() }
+                    }
                 }
                 ScrollToBottomFab(
                     visible = showJumpToLatest,
@@ -3229,8 +3276,8 @@ private fun ChatScreenContent(
                         runningCall = runningCall,
                         waiting = state.pendingApproval != null || state.pendingQuestion != null,
                         drafting = state.codeDrafts.values.any { it.stage == com.androidharness.app.agent.CodeDraftStage.GENERATING },
-                        thinking = state.streamingThinking != null && state.streamingText.isNullOrEmpty(),
-                        writing = state.streamingText != null,
+                        thinking = state.streamingThinking != null && streamingTextBlank,
+                        writing = hasStreamingText,
                         lastTool = lastToolShape.takeIf { state.currentToolAction != null },
                     )
                     AgentStatusBar(

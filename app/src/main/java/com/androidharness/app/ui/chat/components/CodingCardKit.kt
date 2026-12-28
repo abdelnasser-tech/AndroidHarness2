@@ -10,7 +10,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -107,15 +106,13 @@ private fun morphBetween(from: RoundedPolygon, to: RoundedPolygon): Morph =
 /** An endless animation while [active]; a still value otherwise, so idle screens stop drawing. */
 @Composable
 private fun rememberLoop(active: Boolean, from: Float, to: Float, periodMs: Int, reverse: Boolean): androidx.compose.runtime.State<Float> =
-    if (active) {
-        rememberInfiniteTransition(label = "loop").animateFloat(
-            from, to,
-            infiniteRepeatable(tween(periodMs, easing = LinearEasing), if (reverse) RepeatMode.Reverse else RepeatMode.Restart),
-            label = "loop value",
-        )
-    } else {
-        remember(from) { androidx.compose.runtime.mutableFloatStateOf(if (reverse) to else from) }
-    }
+    com.androidharness.app.ui.common.rememberSteppedFloat(
+        active = active,
+        initialValue = if (active) from else if (reverse) to else from,
+        targetValue = to,
+        periodMs = periodMs,
+        reverse = reverse,
+    )
 
 @Composable
 internal fun workContainer(state: WorkState): Color {

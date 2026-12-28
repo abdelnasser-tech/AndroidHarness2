@@ -5,10 +5,7 @@ import androidx.compose.animation.togetherWith
 import com.androidharness.app.ui.common.HarnessActivityLogo
 import com.androidharness.app.ui.common.LogoShape
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn

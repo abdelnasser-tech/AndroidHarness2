@@ -22,7 +22,6 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -262,9 +261,8 @@ private fun SideQuestionHeader(
 @Composable
 private fun SideQuestionBadge(running: Boolean) {
     val scheme = MaterialTheme.colorScheme
-    val spin = rememberInfiniteTransition(label = "btw badge")
-    val angle by spin.animateFloat(0f, 360f,
-        infiniteRepeatable(tween(6_000, easing = LinearEasing), RepeatMode.Restart), label = "btw badge angle")
+    val angle by com.androidharness.app.ui.common.rememberSteppedFloat(
+        active = running, initialValue = 0f, targetValue = 360f, periodMs = 6_000)
     val settle by animateFloatAsState(if (running) 1f else 0f, expressiveEffectsSpec(), label = "btw badge settle")
     val shape = MaterialShapes.Cookie9Sided.toShape()
     Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {

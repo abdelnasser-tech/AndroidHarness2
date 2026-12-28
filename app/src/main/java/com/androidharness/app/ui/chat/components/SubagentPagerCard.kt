@@ -5,7 +5,6 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -37,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -252,15 +252,8 @@ private fun AgentStatusDot(running: Boolean, ok: Boolean?) {
     val success = LocalStatusColors.current.success
     when {
         running -> {
-            val pulse = rememberInfiniteTransition(label = "agent dot").animateFloat(
-                initialValue = 0.35f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(700),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-                label = "agent dot alpha",
-            ).value
+            val pulse by com.androidharness.app.ui.common.rememberSteppedFloat(
+                initialValue = 0.35f, targetValue = 1f, periodMs = 700, reverse = true)
             Box(Modifier.size(7.dp).clip(CircleShape).background(scheme.primary.copy(alpha = pulse)))
         }
         ok == true -> Box(Modifier.size(7.dp).clip(CircleShape).background(success))

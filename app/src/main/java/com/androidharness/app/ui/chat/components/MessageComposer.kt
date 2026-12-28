@@ -33,14 +33,12 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateDp
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -144,7 +142,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layoutId
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -1459,7 +1457,7 @@ private fun HuliaMicButton(
                 .requiredSize(composerHitSizeDp(size.value.toInt()).dp)
                 // Track window coordinates because opening the recording panel
                 // changes the input height while this gesture is still in progress.
-                .onGloballyPositioned { val next = it.positionInWindow(); if (next != windowPosition) windowPosition = next }
+                .onPlaced { val next = it.positionInWindow(); if (next != windowPosition) windowPosition = next }
                 .pointerInput(available) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)

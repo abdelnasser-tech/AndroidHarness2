@@ -5,7 +5,6 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -46,6 +45,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
@@ -256,16 +256,18 @@ private fun LiveOrb(ui: LiveUi, listener: LiveListener, onTap: () -> Unit) {
         else -> scheme.outline
     }, label = "orbColor")
     val level by animateFloatAsState(if (ui.phase == LivePhase.LISTENING) listener.level else 0f, tween(90), label = "orbLevel")
-    val breathing = rememberInfiniteTransition(label = "orbBreath")
-    val breath by breathing.animateFloat(0.96f, 1.04f,
-        infiniteRepeatable(tween(if (ui.phase == LivePhase.THINKING) 520 else 1_400), RepeatMode.Reverse), label = "breath")
+    val breath by com.androidharness.app.ui.common.rememberSteppedFloat(
+        active = ui.phase == LivePhase.THINKING || ui.phase == LivePhase.SPEAKING,
+        initialValue = 0.96f, targetValue = 1.04f,
+        periodMs = if (ui.phase == LivePhase.THINKING) 520 else 1_400,
+        reverse = true, stepMs = 50L)
     val busy = ui.phase == LivePhase.THINKING || ui.phase == LivePhase.SPEAKING
     val description = stringResource(when (ui.phase) {
         LivePhase.LISTENING -> R.string.live_pause
         LivePhase.PAUSED -> R.string.live_resume
         else -> R.string.live_interrupt
     })
-    Box(Modifier.size(132.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(132.dp).preferredFrameRate(30f), contentAlignment = Alignment.Center) {
         Box(Modifier.size(132.dp).scale(0.72f + level * 0.28f).clip(CircleShape).background(color.copy(alpha = 0.18f)))
         Box(
             Modifier.size(92.dp).scale(if (busy) breath else 1f).clip(CircleShape)

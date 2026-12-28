@@ -8,7 +8,6 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -171,9 +170,8 @@ private enum class ImproveStage { WORKING, FAILED, DONE }
 private fun ImprovingDraft(original: String) {
     val scheme = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.large
-    val transition = rememberInfiniteTransition(label = "improving")
-    val phase by transition.animateFloat(0f, 1f,
-        infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "improvingLight")
+    val phase by com.androidharness.app.ui.common.rememberSteppedFloat(
+        initialValue = 0f, targetValue = 1f, periodMs = 1800)
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag("prompt-improve-busy")) {
         ChatShimmerText(stringResource(R.string.prompt_improve_busy), running = true)
         Surface(
@@ -204,11 +202,9 @@ private fun ImprovingDraft(original: String) {
 @Composable
 private fun TwinklingSparkle(twinkling: Boolean) {
     val tint = MaterialTheme.colorScheme.primary
-    val pulse = if (twinkling) {
-        val transition = rememberInfiniteTransition(label = "sparkle")
-        transition.animateFloat(0f, 1f,
-            infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "sparklePulse").value
-    } else 1f
+    val pulse by com.androidharness.app.ui.common.rememberSteppedFloat(
+        active = twinkling, initialValue = if (twinkling) 0f else 1f,
+        targetValue = 1f, periodMs = 900, reverse = true)
     Icon(
         Icons.Outlined.AutoAwesome, contentDescription = null, tint = tint,
         modifier = Modifier.size(20.dp).graphicsLayer {

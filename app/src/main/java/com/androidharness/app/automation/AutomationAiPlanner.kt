@@ -22,6 +22,7 @@ import java.time.ZonedDateTime
 data class AutomationAiTurn(
     val role: Role,
     val text: String,
+    val id: String = java.util.UUID.randomUUID().toString(),
 )
 
 data class AutomationAiDraft(

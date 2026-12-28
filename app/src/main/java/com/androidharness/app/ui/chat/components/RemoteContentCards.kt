@@ -10,7 +10,6 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -150,13 +149,8 @@ internal fun RemoteImageCard(url: String, alt: String, onOpen: ((String) -> Unit
 
 @Composable
 private fun shimmerBrush(): Brush {
-    val transition = rememberInfiniteTransition(label = "image skeleton")
-    val shift by transition.animateFloat(
-        initialValue = -500f,
-        targetValue = 1_400f,
-        animationSpec = infiniteRepeatable(tween(1_200, easing = LinearEasing), RepeatMode.Restart),
-        label = "image skeleton shift",
-    )
+    val shift by com.androidharness.app.ui.common.rememberSteppedFloat(
+        initialValue = -500f, targetValue = 1_400f, periodMs = 1_200)
     val low = MaterialTheme.colorScheme.surfaceContainerLow
     val high = MaterialTheme.colorScheme.surfaceContainerHigh
     return Brush.linearGradient(

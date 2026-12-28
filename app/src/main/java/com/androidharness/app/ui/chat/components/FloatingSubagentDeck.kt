@@ -56,7 +56,7 @@ import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.positionInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -158,7 +158,7 @@ internal fun FloatingSubagentDock(
         SubagentBubblePositionProvider(gap, edge, bubbleSize, topInset, { savedPosition }) { placement = it }
     }
     val panelHeight = with(density) { (placement?.maxPanelHeight ?: 0).toDp() }.coerceAtLeast(0.dp)
-    Box(Modifier.fillMaxWidth().height(0.dp).onGloballyPositioned { val next = it.positionInWindow().y.toInt(); if (next != anchorTop) anchorTop = next }) {
+    Box(Modifier.fillMaxWidth().height(0.dp).onPlaced { val next = it.positionInWindow().y.toInt(); if (next != anchorTop) anchorTop = next }) {
         // IME panning can move the text field independently of this popup window.
         // Restore the bubble after typing, rather than drawing over the input controls.
         if (!keyboardOpen && anchorTop >= with(density) { 64.dp.roundToPx() } &&
