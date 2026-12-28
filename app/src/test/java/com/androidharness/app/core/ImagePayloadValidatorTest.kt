@@ -45,4 +45,39 @@ class ImagePayloadValidatorTest {
         assertTrue(sanitized.single().text.contains("Corrupt image omitted"))
         assertEquals(1, diagnostics.size); assertFalse(diagnostics.single().render().contains("Pictures"))
     }
+
+    @Test fun `valid old image byte identical and placeholder deterministic`() {
+        val valid = data(png(), "image/png")
+        val message = ChatMessage(Role.USER, "look", imageData = listOf(valid))
+        val sanitized = ImagePayloadValidator.sanitize(listOf(message)).first.single()
+        assertEquals(valid, sanitized.imageData.single())
+        assertEquals(valid.base64, sanitized.imageData.single().base64)
+        val corrupt = ChatMessage(Role.USER, "look",
+            imageData = listOf(data(png(true), "image/png")))
+        val first = ImagePayloadValidator.sanitize(listOf(corrupt)).first.single().text
+        val second = ImagePayloadValidator.sanitize(listOf(corrupt)).first.single().text
+        assertEquals(first, second)
+        assertFalse(Regex("\\d{4}-\\d{2}-\\d{2}|\\d{10,}").containsMatchIn(first))
+    }
+    @Test fun `exact 400 slot drops only named occurrence`() {
+        val valid = data(png(), "image/png")
+        val other = data(jpeg(), "image/jpeg")
+        val messages = listOf(
+            ChatMessage(Role.USER, "one", imageData = listOf(valid, other)),
+            ChatMessage(Role.USER, "two", imageData = listOf(valid)),
+        )
+        val hash = ImagePayloadValidator.payloadHash(valid)
+        val slots = listOf(
+            ResponsesImageSlot(204, 1, hash, 0, "image/png"),
+            ResponsesImageSlot(204, 2, ImagePayloadValidator.payloadHash(other), 0, "image/jpeg"),
+            ResponsesImageSlot(205, 1, hash, 1, "image/png"),
+        )
+        val error = "HTTP 400 invalid image data at input[205].content[1].image"
+        val slot = selectInvalidImageSlot(slots, error)!!
+        val (dropped, diag) = dropImageSlot(messages, slot)!!
+        assertEquals(2, dropped[0].imageData.size)
+        assertTrue(dropped[1].imageData.isEmpty())
+        assertTrue(dropped[1].text.contains("input=205 content=1"))
+        assertEquals(1, diag.messageIndex)
+    }
 }

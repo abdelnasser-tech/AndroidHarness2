@@ -21,6 +21,7 @@ object ResponsesInputDedupe {
         val firstDuplicateIndex: Int = -1,
         val duplicateTypes: List<String> = emptyList(),
         val differingCount: Int = 0,
+        val keptIndexes: List<Int> = emptyList(),
     ) {
         val label: String? get() = if (duplicateCount > 0)
             "responsesDedupe($duplicateCount,$firstDuplicateIndex)" else null
@@ -51,6 +52,7 @@ object ResponsesInputDedupe {
     fun dedupe(items: List<JsonObject>): Result {
         val seen = linkedMapOf<String, JsonObject>()
         val kept = mutableListOf<JsonObject>()
+        val keptIndexes = mutableListOf<Int>()
         var duplicates = 0
         var firstIndex = -1
         var differing = 0
@@ -66,9 +68,10 @@ object ResponsesInputDedupe {
             } else {
                 if (key != null) seen[key] = item
                 kept += item
+                keptIndexes += index
             }
         }
-        return Result(kept, duplicates, firstIndex, types.toList(), differing)
+        return Result(kept, duplicates, firstIndex, types.toList(), differing, keptIndexes)
     }
 
     /** Dedupe provider state items before they are persisted again. */

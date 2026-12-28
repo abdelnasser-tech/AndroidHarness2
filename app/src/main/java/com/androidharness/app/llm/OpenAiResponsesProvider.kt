@@ -1,6 +1,9 @@
 package com.androidharness.app.llm
 
 import com.androidharness.app.core.ChatMessage
+import com.androidharness.app.core.ImageData
+import com.androidharness.app.core.ImagePayloadValidator
+import com.androidharness.app.core.ResponsesImageSlot
 import com.androidharness.app.core.Role
 import com.androidharness.app.core.ToolCallData
 import kotlinx.coroutines.flow.Flow
@@ -228,23 +231,60 @@ class OpenAiResponsesProvider(
      * and returns a generic HTTP 400. The deferred item labels each image
      * with its tool_call_id in attachment order.
      */
-    internal fun serializeMessages(messages: List<ChatMessage>, config: ProviderConfig): List<JsonObject> {
-        val out = mutableListOf<JsonObject>()
+    private data class SerializedEntry(
+        val item: JsonObject,
+        val imageSlots: List<Pair<Int, ImageData>> = emptyList(),
+    )
+
+    internal fun serializeMessages(messages: List<ChatMessage>, config: ProviderConfig): List<JsonObject> =
+        serializeEntries(messages, config).second.items
+
+    /** Exact Responses input/content slots for invalid-image 400 recovery. */
+    internal fun serializeImageSlots(
+        messages: List<ChatMessage>, config: ProviderConfig,
+    ): List<ResponsesImageSlot> {
+        val (entries, deduped) = serializeEntries(CompatHistory.normalize(messages), config)
+        val occurrences = mutableMapOf<String, Int>()
+        return deduped.keptIndexes.flatMapIndexed { inputIndex, entryIndex ->
+            entries[entryIndex].imageSlots.map { (contentIndex, image) ->
+                val hash = ImagePayloadValidator.payloadHash(image)
+                val occurrence = occurrences.getOrDefault(hash, 0)
+                occurrences[hash] = occurrence + 1
+                ResponsesImageSlot(inputIndex, contentIndex, hash, occurrence, image.mime)
+            }
+        }
+    }
+
+    private fun serializeEntries(
+        messages: List<ChatMessage>, config: ProviderConfig,
+    ): Pair<List<SerializedEntry>, ResponsesInputDedupe.Result> {
+        val out = mutableListOf<SerializedEntry>()
         var i = 0
         while (i < messages.size) {
             if (messages[i].role != Role.TOOL) {
-                out += serializeMessage(messages[i], config)
+                out += serializeMessage(messages[i], config).map { SerializedEntry(it) }
+                    .let { entries ->
+                        if (messages[i].role == Role.USER && messages[i].imageData.isNotEmpty()) {
+                            val offset = if (messages[i].text.isNotBlank()) 1 else 0
+                            entries.mapIndexed { index, entry ->
+                                if (index == 0) entry.copy(imageSlots =
+                                    messages[i].imageData.mapIndexed { imageIndex, image ->
+                                        offset + imageIndex to image
+                                    }) else entry
+                            }
+                        } else entries
+                    }
                 i++
                 continue
             }
             val results = mutableListOf<ChatMessage>()
             while (i < messages.size && messages[i].role == Role.TOOL) results += messages[i++]
             results.forEach { result ->
-                out += buildJsonObject {
+                out += SerializedEntry(buildJsonObject {
                     put("type", "function_call_output")
                     put("call_id", result.toolCallId ?: "")
                     put("output", result.text)
-                }
+                })
             }
             val images = results.flatMap { result ->
                 result.imageData.mapIndexed { index, image ->
@@ -252,7 +292,7 @@ class OpenAiResponsesProvider(
                 }
             }
             if (images.isNotEmpty()) {
-                out += buildJsonObject {
+                out += SerializedEntry(buildJsonObject {
                     put("role", "user")
                     putJsonArray("content") {
                         add(buildJsonObject {
@@ -269,14 +309,14 @@ class OpenAiResponsesProvider(
                             })
                         }
                     }
-                }
+                }, images.mapIndexed { position, (_, _, image) -> position + 1 to image })
             }
         }
         // Every Responses path funnels here: main, keepalive,
         // compaction warm replay, and stall retry. Duplicate item ids
         // are dropped after the first occurrence so an invalid stored
         // prefix can never 400 the whole request again.
-        val deduped = ResponsesInputDedupe.dedupe(out)
+        val deduped = ResponsesInputDedupe.dedupe(out.map { it.item })
         if (deduped.duplicateCount > 0) runCatching {
             android.util.Log.i("HarnessCache",
                 "responses dedupe count=${deduped.duplicateCount} " +
@@ -284,7 +324,7 @@ class OpenAiResponsesProvider(
                     "types=${deduped.duplicateTypes.joinToString(",")} " +
                     "differing=${deduped.differingCount}")
         }
-        return deduped.items
+        return out to deduped
     }
 
     /**

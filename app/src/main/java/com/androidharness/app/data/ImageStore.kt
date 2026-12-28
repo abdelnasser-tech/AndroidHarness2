@@ -56,7 +56,7 @@ class ImageStore(private val context: Context) {
             val ref = saveCloseUp(bitmap, "chat-image")
             try {
                 val original = originalFile(ref.name)
-                original.parentFile?.mkdirs(); original.writeBytes(bytes)
+                AtomicFileWrite.writeBytes(original, bytes)
                 ref.copy(imageId = imageId, sourceUrl = fetched.url, caption = caption,
                     originalWidth = fetched.width, originalHeight = fetched.height, originalMime = fetched.mimeType, originalBytes = bytes.size.toLong(), origin = "remote_web")
             } catch (e: Exception) { delete(ref.name); throw e }
@@ -64,9 +64,19 @@ class ImageStore(private val context: Context) {
     }
 
     fun saveResolved(image: com.androidharness.app.core.ImageData): com.androidharness.app.core.ImageRef {
-        val name = "${UUID.randomUUID()}.jpg"
-        File(dir, name).writeBytes(android.util.Base64.decode(image.base64, android.util.Base64.DEFAULT))
-        return com.androidharness.app.core.ImageRef(name, image.mime)
+        val validation = com.androidharness.app.core.ImagePayloadValidator.validate(image)
+        require(validation.valid) { "Refusing to save corrupt image: ${validation.reason}" }
+        val bytes = android.util.Base64.decode(image.base64, android.util.Base64.NO_WRAP)
+        require(com.androidharness.app.core.ImagePayloadValidator.sha256(bytes) ==
+            com.androidharness.app.core.ImagePayloadValidator.payloadHash(image)) {
+            "Base64 NO_WRAP roundtrip hash mismatch"
+        }
+        val ext = when (validation.mime) {
+            "image/jpeg" -> "jpg"; "image/gif" -> "gif"; "image/webp" -> "webp"; else -> "png"
+        }
+        val name = "${UUID.randomUUID()}.$ext"
+        AtomicFileWrite.writeBytes(File(dir, name), bytes)
+        return com.androidharness.app.core.ImageRef(name, validation.mime)
     }
 
     /** Chat keeps an original for close-ups; the normal preview stays bounded. */
@@ -80,7 +90,7 @@ class ImageStore(private val context: Context) {
             if (keepOriginal) {
                 check(original.parentFile?.mkdirs() == true || original.parentFile?.isDirectory == true)
                 val input = context.contentResolver.openInputStream(uri) ?: error("Image cannot be read")
-                input.use { source -> original.outputStream().use { output ->
+                input.use { source -> AtomicFileWrite.write(original) { output ->
                     val buffer = ByteArray(32 * 1024)
                     var total = 0L
                     while (true) {
@@ -101,7 +111,7 @@ class ImageStore(private val context: Context) {
                 inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, MAX_EDGE)
             }) } ?: error("Image cannot be decoded")
             try {
-                file.outputStream().use { out ->
+                AtomicFileWrite.write(file) { out ->
                     check(if (ext == "jpg") bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)
                         else bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
                 }
@@ -125,7 +135,7 @@ class ImageStore(private val context: Context) {
     internal fun saveCloseUp(bitmap: Bitmap, prefix: String = "chat-zoom"): com.androidharness.app.core.ImageRef {
         val file = File(dir, "$prefix-${UUID.randomUUID()}.png")
         try {
-            file.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            AtomicFileWrite.write(file) { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
             return com.androidharness.app.core.ImageRef(file.name, "image/png", width = bitmap.width, height = bitmap.height, bytes = file.length())
         } catch (e: Exception) { file.delete(); throw e }
     }
@@ -137,7 +147,7 @@ class ImageStore(private val context: Context) {
         return try {
             val ref = saveCloseUp(preview, "chat-page")
             try {
-                if (preview !== bitmap) originalFile(ref.name).also { it.parentFile?.mkdirs() }.outputStream().use {
+                if (preview !== bitmap) AtomicFileWrite.write(originalFile(ref.name)) {
                     check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it))
                 }
                 ref.copy(imageId = com.androidharness.app.tools.ChatImageInventory.id("stored:" + ref.name), sourceUrl = pageUrl,
@@ -176,9 +186,25 @@ class ImageStore(private val context: Context) {
         val validation = com.androidharness.app.core.ImagePayloadValidator
             .validateBytes(bytes, ref.mime)
         if (validation.valid) {
-            return com.androidharness.app.core.ImageData(
-                validation.mime,
-                android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
+            // Full pixel decode, not bounds-only. Sampling bounds memory
+            // while still decoding the compressed stream. Valid old
+            // images return their original bytes, never re-encoded.
+            val decoded = runCatching {
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
+                    BitmapFactory.Options().apply {
+                        inSampleSize = sampleSize(validation.width, validation.height, MAX_EDGE)
+                    })
+            }.getOrNull()
+            if (decoded != null) {
+                decoded.recycle()
+                val encoded = android.util.Base64.encodeToString(
+                    bytes, android.util.Base64.NO_WRAP)
+                val roundtrip = android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP)
+                if (com.androidharness.app.core.ImagePayloadValidator.sha256(roundtrip) ==
+                    com.androidharness.app.core.ImagePayloadValidator.sha256(bytes)) {
+                    return com.androidharness.app.core.ImageData(validation.mime, encoded)
+                }
+            }
         }
         // Repair a truncated file only when Android can still decode
         // pixels; re-encoding produces a structurally complete image.

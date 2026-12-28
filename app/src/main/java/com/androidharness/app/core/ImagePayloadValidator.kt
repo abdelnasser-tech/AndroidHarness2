@@ -66,11 +66,29 @@ internal object ImagePayloadValidator {
             repairedMime = declaredMime.lowercase() != detected)
     }
 
+    fun payloadHash(image: ImageData): String {
+        val compact = image.base64.filterNot { it.isWhitespace() }
+        val bytes = runCatching { Base64.getDecoder().decode(compact) }.getOrNull()
+        return sha256(bytes ?: compact.toByteArray())
+    }
+
+    /** Android Base64.NO_WRAP equivalent: standard padded, no line breaks. */
+    fun canonicalBase64(bytes: ByteArray): String =
+        Base64.getEncoder().encodeToString(bytes)
+
     private fun validateUncached(image: ImageData): Result {
         val compact = image.base64.filterNot { it.isWhitespace() }
         if (compact.isEmpty()) return Result(false, image.mime, 0, hash = sha256(ByteArray(0)).take(16), reason = "emptyBase64")
         val bytes = try { Base64.getDecoder().decode(compact) } catch (_: Exception) {
             return Result(false, image.mime, 0, hash = sha256(compact.toByteArray()).take(16), reason = "invalidBase64")
+        }
+        // NO_WRAP roundtrip: canonical re-encode, decode again, hash must match.
+        val roundtrip = runCatching {
+            Base64.getDecoder().decode(canonicalBase64(bytes))
+        }.getOrNull()
+        if (roundtrip == null || sha256(roundtrip) != sha256(bytes)) {
+            return Result(false, image.mime, bytes.size,
+                hash = sha256(bytes).take(16), reason = "base64Roundtrip")
         }
         return validateBytes(bytes, image.mime)
     }
@@ -85,8 +103,13 @@ internal object ImagePayloadValidator {
             message.imageData.forEachIndexed { imageIndex, image ->
                 val result = validate(image)
                 if (result.valid) {
-                    kept += image.copy(mime = result.mime,
-                        base64 = image.base64.filterNot { it.isWhitespace() })
+                    val compact = image.base64.filterNot { it.isWhitespace() }
+                    val canonical = canonicalBase64(Base64.getDecoder().decode(compact))
+                    // Valid old images are never re-encoded. Preserve the
+                    // exact base64 string when it is already NO_WRAP;
+                    // canonicalize only wrapped encodings, bytes unchanged.
+                    kept += if (result.mime == image.mime && image.base64 == canonical) image
+                        else image.copy(mime = result.mime, base64 = canonical)
                 } else {
                     val ref = message.images.getOrNull(imageIndex)
                     val path = ref?.workspacePath ?: ref?.name ?: "image-$imageIndex"
@@ -183,34 +206,50 @@ internal fun invalidImageLocation(error: String): Pair<Int, Int>? {
     return match.groupValues[1].toInt() to match.groupValues[2].toInt()
 }
 
-/** Drop only the provider-named image, approximating Responses input item expansion. */
-internal fun dropInvalidImage(
-    messages: List<ChatMessage>, error: String,
-): Pair<List<ChatMessage>, ImagePayloadValidator.Diagnostic>? {
+data class ResponsesImageSlot(
+    val inputIndex: Int,
+    val contentIndex: Int,
+    val imageHash: String,
+    val occurrence: Int,
+    val mime: String,
+)
+
+fun selectInvalidImageSlot(
+    slots: List<ResponsesImageSlot>, error: String,
+): ResponsesImageSlot? {
     val (inputIndex, contentIndex) = invalidImageLocation(error) ?: return null
-    var cursor = 0
+    return slots.singleOrNull {
+        it.inputIndex == inputIndex && it.contentIndex == contentIndex
+    }
+}
+
+/** Drop only the exact provider-named slot, matched by payload hash occurrence. */
+internal fun dropImageSlot(
+    messages: List<ChatMessage>, slot: ResponsesImageSlot,
+): Pair<List<ChatMessage>, ImagePayloadValidator.Diagnostic>? {
+    var seen = -1
     for ((messageIndex, message) in messages.withIndex()) {
-        val itemCount = if (message.role == Role.ASSISTANT && message.toolCalls.isNotEmpty()) {
-            message.toolCalls.size + if (message.text.isNotBlank() || message.thinking.isNotBlank()) 1 else 0
-        } else 1
-        if (inputIndex in cursor until cursor + itemCount && message.imageData.isNotEmpty()) {
-            val imageIndex = (contentIndex - 1).coerceIn(0, message.imageData.lastIndex)
+        for ((imageIndex, image) in message.imageData.withIndex()) {
+            if (ImagePayloadValidator.payloadHash(image) != slot.imageHash) continue
+            seen++
+            if (seen != slot.occurrence) continue
             val ref = message.images.getOrNull(imageIndex)
             val path = ref?.workspacePath ?: ref?.name ?: "image-$imageIndex"
             val diag = ImagePayloadValidator.Diagnostic(
                 messageIndex, imageIndex,
                 ImagePayloadValidator.sha256(path.toByteArray()).take(16),
-                "providerInvalidImage", 0, message.imageData[imageIndex].mime)
+                "providerInvalidImage input=${slot.inputIndex} content=${slot.contentIndex}",
+                0, image.mime)
+            val placeholder =
+                "[Corrupt image omitted after provider rejection: ${diag.render()}]"
             val out = messages.mapIndexed { index, item ->
                 if (index != messageIndex) item else item.copy(
-                    text = listOf(item.text,
-                        "[Corrupt image omitted after provider rejection: ${diag.render()}]")
+                    text = listOf(item.text, placeholder)
                         .filter { it.isNotBlank() }.joinToString("\n"),
                     imageData = item.imageData.filterIndexed { i, _ -> i != imageIndex })
             }
             return out to diag
         }
-        cursor += itemCount
     }
     return null
 }

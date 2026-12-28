@@ -3,7 +3,8 @@ package com.androidharness.app.agent
 import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.core.Diff
 import com.androidharness.app.core.ImagePayloadValidator
-import com.androidharness.app.core.dropInvalidImage
+import com.androidharness.app.core.dropImageSlot
+import com.androidharness.app.core.selectInvalidImageSlot
 import com.androidharness.app.core.Role
 import com.androidharness.app.core.ToolCallData
 import com.androidharness.app.data.CheckpointStore
@@ -971,8 +972,20 @@ class AgentEngine(
             // Invalid-image 400 naming one input/content item: drop
             // only that image and retry once, preserving other images
             // and the cached prefix apart from the corrupt suffix.
+            var invalidImageRetryUsed = false
             if (!localChat && !responseStarted && failure != null) {
-                dropInvalidImage(working, failure)?.let { (dropped, diag) ->
+                val routed = com.androidharness.app.llm.OpenAiCompatProvider
+                    .requestConfig(config, tools.isNotEmpty())
+                val slot = if (routed.type ==
+                    com.androidharness.app.llm.ProviderType.OPENAI_RESPONSES) {
+                    val slots = com.androidharness.app.llm.OpenAiResponsesProvider(
+                        okhttp3.OkHttpClient(),
+                        kotlinx.serialization.json.Json { ignoreUnknownKeys = true })
+                        .serializeImageSlots(workingForProvider, routed)
+                    selectInvalidImageSlot(slots, failure)
+                } else null
+                slot?.let { dropImageSlot(working, it) }?.let { (dropped, diag) ->
+                    invalidImageRetryUsed = true
                     working.clear(); working.addAll(dropped)
                     workingForProvider = providerMessages()
                     pendingPrefix = RunLoopHelpers.pendingPrefix(sessionId, requestSystemPrompt, tools,
@@ -1015,7 +1028,10 @@ class AgentEngine(
             }
             // Dynamic vision degradation fallback: if provider rejected image input,
             // strip images from working history and retry without failing the turn.
-            if (!localChat && !responseStarted && failure != null && isVisionError(failure) && working.any { it.imageData.isNotEmpty() }) {
+            if (!localChat && !responseStarted && failure != null && isVisionError(failure) &&
+                !(invalidImageRetryUsed &&
+                    com.androidharness.app.core.invalidImageLocation(failure) != null) &&
+                working.any { it.imageData.isNotEmpty() }) {
                 val (stripped, visionDescribed) = stripImagesWithVisionFallback(
                     working, config, apiKey, projectConfig.functionalModels) { emit(it) }
                 working.clear()
