@@ -111,10 +111,12 @@ class ProcessGroupsTest {
             assertTrue(process.isAlive)
             val childPid = childPidFile.readText().trim().toInt()
             assertTrue(File("/proc/$childPid").exists())
-            // Wrapper pid is the sleep child's parent and, under setsid,
-            // its pgid. (Process.pid reflection is module-blocked on JDK 21.)
+            // Stop signals -pgid. Derive the pgid from the sleep child:
+            // the host JDK may make the ProcessBuilder child a group
+            // leader, in which case setsid forks and the session leader
+            // pid differs from the tracked outer pid.
             val pid = File("/proc/$childPid/stat").readText()
-                .substringAfterLast(") ").split(' ')[1].toInt()
+                .substringAfterLast(") ").split(' ')[2].toInt()
             assertTrue(pid > 0)
             // Stop: SIGTERM -pgid, 300-500ms grace, SIGKILL survivors.
             killProcessGroup(pid, graceMs = 400)
