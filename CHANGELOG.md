@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.1-149 (versionCode 189)
+- Activity ticks no longer recompose ChatScreen root: streamingThinking, runActivity, and currentAction are stripped from root state like streamingText, narrow States feed only the thinking item and an extracted LiveAgentStatusBar restart scope. Verified consumers: status bar is the only runActivity/currentAction reader, thinking reads inside LazyColumn items or snapshotFlow.
+- ProviderDebug recording dot and SubagentPager status dot read stepped alpha in graphicsLayer draw phase instead of recomposing their Box every step.
+- Cache msg328 diagnostic: per-message subtype hashes (text, call id, tool name, error, thinking, generation, images) name the exact field behind same-length mutations. Responses TOOL prefix hashes now cover only exact wire fields (call_id normalized null to empty, output text, attached image label/bytes), so ignored isError/thinking/generation flips no longer read as localMutation; legacy generic hashes prove same across the boundary in identity, firstDiff, and keepalive prefix checks. Real text/call/image changes still diff.
+- Frozen prompt, tool schemas, ordering, descriptions, and routing untouched.
+
 ## 4.1-148 (versionCode 188)
 - Streaming text is split out of ChatScreen root state: a 64 ms flush now recomposes the live bubble and narrow derived readers instead of the whole screen. Visual detection gates by 256-char bucket with a sticky result and no takeLast key, web-preview links snapshot on sheet open, and the away badge scans only while visible through snapshotFlow.
 - Scheduled Messages sheet items key by schedule id with schedule content type. Automation AI turns carry stable unique ids, never hashCode keys, so duplicate turn text cannot crash the LazyColumn.

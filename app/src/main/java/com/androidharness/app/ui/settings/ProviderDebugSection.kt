@@ -44,7 +44,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.platform.LocalContext
@@ -449,10 +449,11 @@ private fun CaptureToggle(title: String, note: String, checked: Boolean, onChang
 @Composable
 private fun RecordingDot(active: Boolean) {
     val scheme = MaterialTheme.colorScheme
-    val alpha by com.androidharness.app.ui.common.rememberSteppedFloat(
+    val alpha = com.androidharness.app.ui.common.rememberSteppedFloat(
         active = active, initialValue = 1f, targetValue = 0.35f,
         periodMs = 900, reverse = true)
-    Box(Modifier.size(10.dp).alpha(alpha).background(if (active) scheme.error else scheme.outline, CircleShape))
+    Box(Modifier.size(10.dp).graphicsLayer { this.alpha = alpha.value }
+        .background(if (active) scheme.error else scheme.outline, CircleShape))
 }
 
 /** Three joined tiles: wide corners on the outside, tight ones where they meet. */

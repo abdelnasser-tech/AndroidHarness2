@@ -154,6 +154,8 @@ object CachePrefixLogger {
         val legacyToolHashes: List<String> = emptyList(),
         val legacyToolsHash: String = "",
         val legacyWireMessageHashes: List<String> = emptyList(),
+        /** Pre-provider-specific message hashes, for hash-boundary equivalence. */
+        val legacyMessageHashes: List<String> = emptyList(),
         /** 1 metadata.user_id sent, 0 not sent, -1 legacy unknown. */
         val metadataUserIdSent: Int = -1,
     ) {
@@ -288,6 +290,7 @@ object CachePrefixLogger {
                 snap.metadataUserIdSent.toString(), snap.legacyToolsHash,
                 snap.legacyToolHashes.take(2000).joinToString("."),
                 snap.legacyWireMessageHashes.take(2000).joinToString("."),
+                snap.legacyMessageHashes.take(2000).joinToString("."),
             ).joinToString(","),
         ).joinToString("\t")
 
@@ -359,7 +362,7 @@ object CachePrefixLogger {
             } else emptyList(),
             messageMeta = if (parts.size >= 11) {
                 parts[10].split(",").filter {
-                    it.matches(Regex("[A-Z]+:\\d+:\\d+:\\d+:\\d+"))
+                    it.matches(Regex("[A-Z]+:\\d+:\\d+:\\d+:\\d+(:[0-9a-f]{16}|:[01]){0,7}"))
                 }.take(2000)
             } else emptyList(),
             prefixFloorChars = if (parts.size >= 12) parts[11].toIntOrNull() ?: 0 else 0,
@@ -381,6 +384,10 @@ object CachePrefixLogger {
             } else emptyList(),
             legacyWireMessageHashes = if (parts.size >= 13) {
                 parts[12].split(",").getOrNull(5).orEmpty().split(".")
+                    .filter { it.matches(Regex("[0-9a-f]{16,64}")) }.take(2000)
+            } else emptyList(),
+            legacyMessageHashes = if (parts.size >= 13) {
+                parts[12].split(",").getOrNull(6).orEmpty().split(".")
                     .filter { it.matches(Regex("[0-9a-f]{16,64}")) }.take(2000)
             } else emptyList(),
         )
@@ -1060,10 +1067,14 @@ object CachePrefixLogger {
         }
         val tail = messages.withIndex().filter { it.value.ephemeral }
         val identityParts = canonicalIdentity(identity).split("|", limit = 3)
+        val responsesWire = identityParts.getOrNull(0) == "OPENAI_RESPONSES"
+        val stableMessages = messages.filterNot { it.ephemeral }
         return Snapshot(
             sections = splitSections(systemPrompt).map { (h, body) -> h to hash(body) },
             toolsHash = hash(toolHashes.joinToString(",")),
-            messageHashes = messages.filterNot { it.ephemeral }.map { messageHash(it) },
+            messageHashes = stableMessages.map {
+                if (responsesWire && it.role == Role.TOOL) responsesToolHash(it) else messageHash(it)
+            },
             identityHash = if (identity.isBlank()) "" else hash(canonicalIdentity(identity)),
             systemHash = hash(systemPrompt),
             toolHashes = toolHashes,
@@ -1105,14 +1116,15 @@ object CachePrefixLogger {
             wireHash = identityParts.getOrNull(0)?.takeIf { it.isNotBlank() }?.let(::hash).orEmpty(),
             endpointHash = identityParts.getOrNull(1)?.takeIf { it.isNotBlank() }?.let(::hash).orEmpty(),
             modelHash = identityParts.getOrNull(2)?.takeIf { it.isNotBlank() }?.let(::hash).orEmpty(),
-            wireMessageHashes = messages.filterNot { it.ephemeral }.map { wireMessageHash(it) },
+            wireMessageHashes = stableMessages.map {
+                if (responsesWire && it.role == Role.TOOL) responsesToolHash(it) else wireMessageHash(it)
+            },
             legacyToolHashes = legacyToolHashes,
             legacyToolsHash = hash(legacyToolHashes.joinToString(",")),
-            legacyWireMessageHashes = messages.filterNot { it.ephemeral }
+            legacyWireMessageHashes = stableMessages
                 .map { wireMessageHash(it, legacy = true) },
-            messageMeta = messages.filterNot { it.ephemeral }.map {
-                "${it.role.name}:${it.text.length}:${it.images.size}:${it.imageData.size}:${it.toolCalls.size}"
-            },
+            legacyMessageHashes = stableMessages.map { messageHash(it) },
+            messageMeta = stableMessages.map { messageMeta(it) },
             prefixFloorChars = systemPrompt.length +
                 tools.sumOf { it.name.length + it.description.length + it.parametersJson.toString().length },
             headersOrderHash = identityInputs.headersOrderHash
@@ -1123,6 +1135,62 @@ object CachePrefixLogger {
                 null -> -1
             },
         )
+    }
+
+    /**
+     * Exact Responses TOOL wire fields: function_call_output carries
+     * call_id (null serialized as empty) and output text; attached
+     * images add a label naming tool_call_id/tool plus mime/base64.
+     * isError, thinking, generation state, toolCalls, and image-ref
+     * metadata never reach this wire, so flipping them (the msg328
+     * wireStateChanged case) must not read as a prefix mutation.
+     */
+    private fun responsesToolHash(m: ChatMessage): String = hash(buildString {
+        field(m.role.name)
+        field(m.text)
+        field(m.toolCallId.orEmpty())
+        if (m.imageData.isNotEmpty()) field(m.toolName)
+        field(m.imageData.size.toString())
+        for (data in m.imageData) {
+            field(data.mime)
+            field(hash(data.base64))
+        }
+    })
+
+    /** Bounded subtype hashes so a same-length mutation names its field. */
+    private fun messageMeta(m: ChatMessage): String {
+        val state = m.generation.state
+        val generation = hash(buildString {
+            field(state?.providerId); field(state?.endpointHash)
+            field(state?.model); field(state?.format); field(state?.contentDigest)
+            state?.items?.forEach {
+                field(hash(com.androidharness.app.llm.CanonicalRequestOrder.deepSort(it).toString()))
+            }
+            for (call in m.toolCalls) {
+                field(call.id); field(call.name); field(call.argumentsJson)
+                field(call.responseProviderId)
+                call.responseReasoning.forEach {
+                    field(hash(com.androidharness.app.llm.CanonicalRequestOrder.deepSort(it).toString()))
+                }
+            }
+        })
+        val images = hash(buildString {
+            for (image in m.images) {
+                field(image.name); field(image.mime); field(image.imageId)
+                field(image.caption); field(image.width?.toString())
+                field(image.height?.toString()); field(image.bytes?.toString())
+                field(image.sourceUrl)
+            }
+            for (data in m.imageData) {
+                field(data.mime); field(hash(data.base64))
+            }
+        })
+        return listOf(
+            m.role.name, m.text.length.toString(), m.images.size.toString(),
+            m.imageData.size.toString(), m.toolCalls.size.toString(),
+            hash(m.text), hash(m.toolCallId ?: "<null>"), hash(m.toolName ?: "<null>"),
+            if (m.isError) "1" else "0", hash(m.thinking), generation, images,
+        ).joinToString(":")
     }
 
     /**
@@ -1289,7 +1357,7 @@ object CachePrefixLogger {
             else previous?.messageHashes.orEmpty()
         val currentHistory = if (useWire) current.wireMessageHashes else current.messageHashes
         val currentLegacyHistory = if (useWire) current.legacyWireMessageHashes
-            else current.legacyWireMessageHashes
+            else current.legacyMessageHashes
         val history = when {
             previous == null || previousHistory.isEmpty() || currentHistory.isEmpty() -> "unknown"
             previousHistory.size == currentHistory.size &&
@@ -1335,6 +1403,22 @@ object CachePrefixLogger {
                         ContextHygiene.STALE_TOOL_CHARS ->
                     "toolTruncated"
                 before.getOrNull(1) != after.getOrNull(1) -> "textChanged"
+                // Subtype hashes (meta fields 5+) name the exact field
+                // behind a same-length wireStateChanged.
+                before.getOrNull(5) != null && after.getOrNull(5) != null &&
+                    before.getOrNull(5) != after.getOrNull(5) -> "toolTextChanged"
+                before.getOrNull(6) != null && after.getOrNull(6) != null &&
+                    before.getOrNull(6) != after.getOrNull(6) -> "toolCallIdChanged"
+                before.getOrNull(11) != null && after.getOrNull(11) != null &&
+                    before.getOrNull(11) != after.getOrNull(11) -> "imageStateChanged"
+                before.getOrNull(7) != null && after.getOrNull(7) != null &&
+                    before.getOrNull(7) != after.getOrNull(7) -> "toolNameChanged"
+                before.getOrNull(8) != null && after.getOrNull(8) != null &&
+                    before.getOrNull(8) != after.getOrNull(8) -> "toolErrorStateChanged"
+                before.getOrNull(9) != null && after.getOrNull(9) != null &&
+                    before.getOrNull(9) != after.getOrNull(9) -> "thinkingChanged"
+                before.getOrNull(10) != null && after.getOrNull(10) != null &&
+                    before.getOrNull(10) != after.getOrNull(10) -> "generationStateChanged"
                 else -> "wireStateChanged"
             }
             val chars = if (before != null && after != null) {
@@ -1510,7 +1594,8 @@ object CachePrefixLogger {
         val overlap = minOf(prev.messageHashes.size, current.messageHashes.size)
         var mutated = false
         for (i in 0 until overlap) {
-            if (prev.messageHashes[i] != current.messageHashes[i]) {
+            if (prev.messageHashes[i] != current.messageHashes[i] &&
+                prev.messageHashes[i] != current.legacyMessageHashes.getOrNull(i)) {
                 val role = stable.getOrNull(i)?.role?.name
                 components += if (role == null) "msg[$i]" else "msg[$i]($role)"
                 mutated = true

@@ -40,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -252,9 +253,11 @@ private fun AgentStatusDot(running: Boolean, ok: Boolean?) {
     val success = LocalStatusColors.current.success
     when {
         running -> {
-            val pulse by com.androidharness.app.ui.common.rememberSteppedFloat(
+            val pulse = com.androidharness.app.ui.common.rememberSteppedFloat(
                 initialValue = 0.35f, targetValue = 1f, periodMs = 700, reverse = true)
-            Box(Modifier.size(7.dp).clip(CircleShape).background(scheme.primary.copy(alpha = pulse)))
+            Box(Modifier.size(7.dp).clip(CircleShape)
+                .graphicsLayer { alpha = pulse.value }
+                .background(scheme.primary))
         }
         ok == true -> Box(Modifier.size(7.dp).clip(CircleShape).background(success))
         ok == false -> Box(Modifier.size(7.dp).clip(CircleShape).background(scheme.error))

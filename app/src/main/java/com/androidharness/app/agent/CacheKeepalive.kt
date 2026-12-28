@@ -1742,7 +1742,9 @@ internal fun keepalivePrefixMatches(
     return candidate.systemHash == record.systemHash &&
         CachePrefixLogger.toolsHashMatches(record.toolsHash, candidate) &&
         candidate.messageHashes.size >= record.messageHashes.size &&
-        candidate.messageHashes.subList(0, record.messageHashes.size) == record.messageHashes &&
+        CachePrefixLogger.historyPrefixEquivalent(
+            record.messageHashes, candidate.messageHashes,
+            candidate.legacyMessageHashes) &&
         (record.wireMessageHashes.isEmpty() ||
             CachePrefixLogger.historyPrefixEquivalent(
                 record.wireMessageHashes, candidate.wireMessageHashes,
@@ -1769,7 +1771,8 @@ internal fun keepalivePrefixMismatch(
         candidate.messageHashes.size < record.messageHashes.size -> "msgCount"
         else -> {
             val index = record.messageHashes.indices.firstOrNull {
-                candidate.messageHashes[it] != record.messageHashes[it]
+                candidate.messageHashes[it] != record.messageHashes[it] &&
+                    candidate.legacyMessageHashes.getOrNull(it) != record.messageHashes[it]
             }
             if (index != null) "msg[$index]"
             else if (record.wireMessageHashes.isNotEmpty() &&

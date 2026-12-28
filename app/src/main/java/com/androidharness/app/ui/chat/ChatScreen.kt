@@ -225,6 +225,42 @@ fun ChatScreen(
     }
 }
 
+/** Own restart scope for the 64 ms activity tick. */
+@Composable
+private fun LiveAgentStatusBar(
+    state: ChatUiState,
+    hasStreamingThinking: Boolean,
+    streamingTextBlank: Boolean,
+    hasStreamingText: Boolean,
+    runActivityState: androidx.compose.runtime.State<com.androidharness.app.agent.RunActivity?>,
+    currentActionState: androidx.compose.runtime.State<String?>,
+    onLoopBreakerAction: (com.androidharness.app.agent.LoopBreakerAction) -> Unit,
+) {
+    var lastToolShape by remember { mutableStateOf<com.androidharness.app.ui.common.LogoShape?>(null) }
+    val runningCall = state.runningCalls.lastOrNull()
+    LaunchedEffect(runningCall?.id, state.busy) {
+        if (runningCall != null) lastToolShape = com.androidharness.app.ui.chat.components.toolLogoShape(runningCall)
+        else if (!state.busy) lastToolShape = null
+    }
+    val statusShape = com.androidharness.app.ui.chat.components.codeLogoShape(
+        runningCall = runningCall,
+        waiting = state.pendingApproval != null || state.pendingQuestion != null,
+        drafting = state.codeDrafts.values.any { it.stage == com.androidharness.app.agent.CodeDraftStage.GENERATING },
+        thinking = hasStreamingThinking && streamingTextBlank,
+        writing = hasStreamingText,
+        lastTool = lastToolShape.takeIf { state.currentToolAction != null },
+    )
+    AgentStatusBar(
+        action = currentActionState.value,
+        busy = state.busy,
+        shape = statusShape,
+        activity = runActivityState.value,
+        stallReport = state.stallReport,
+        stateKey = "run-status:${state.sessionId}:${state.currentTurnId ?: state.stallReport?.turnStartedAt ?: "idle"}",
+        onLoopBreakerAction = onLoopBreakerAction,
+    )
+}
+
 @Composable
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 private fun ChatScreenContent(
@@ -247,14 +283,34 @@ private fun ChatScreenContent(
     // recompose end to end; the live bubble and small derived readers below
     // subscribe to it directly. Lazy list content and its derived lookup
     // maps still use one snapshot for everything else.
+    // Activity ticks ride the same 64 ms flush as text/thinking:
+    // RunManager mutates runActivity output/thinking chars and the
+    // ViewModel derives currentAction from it. Strip all four volatile
+    // fields from root state; narrow States below feed only the live
+    // bubble, thinking item, and status bar.
     val state = remember(viewModel) {
-        viewModel.state.map { it.copy(streamingText = null) }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = viewModel.state.value.copy(streamingText = null)).value
+        viewModel.state.map {
+            it.copy(streamingText = null, streamingThinking = null,
+                runActivity = null, currentAction = null)
+        }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = viewModel.state.value.copy(
+        streamingText = null, streamingThinking = null,
+        runActivity = null, currentAction = null)).value
     val streamingTextState = remember(viewModel) {
         viewModel.state.map { it.streamingText }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = viewModel.state.value.streamingText)
+    val streamingThinkingState = remember(viewModel) {
+        viewModel.state.map { it.streamingThinking }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = viewModel.state.value.streamingThinking)
+    val runActivityState = remember(viewModel) {
+        viewModel.state.map { it.runActivity }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = viewModel.state.value.runActivity)
+    val currentActionState = remember(viewModel) {
+        viewModel.state.map { it.currentAction }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = viewModel.state.value.currentAction)
     val hasStreamingText by remember { derivedStateOf { streamingTextState.value != null } }
     val streamingTextBlank by remember { derivedStateOf { streamingTextState.value.isNullOrBlank() } }
+    val hasStreamingThinking by remember { derivedStateOf { !streamingThinkingState.value.isNullOrBlank() } }
     val subagentResults by remember(state.sessionId) {
         state.sessionId?.let { sid -> viewModel.container.runManager.subagents.forSession(sid)
             .map { list -> list.associate { it.id to (it.status to it.output) } }.distinctUntilChanged() }
@@ -1663,8 +1719,13 @@ private fun ChatScreenContent(
     }
 
     // New content landing while the question is off-screen pulses the button.
-    LaunchedEffect(state.messages.lastOrNull()?.id, state.streamingThinking?.length) {
+    LaunchedEffect(state.messages.lastOrNull()?.id) {
         if (showJumpToLatest) unreadWhileAway = true
+    }
+    LaunchedEffect(state.sessionId) {
+        snapshotFlow { streamingThinkingState.value?.length }.distinctUntilChanged().collect {
+            if (showJumpToLatest) unreadWhileAway = true
+        }
     }
     LaunchedEffect(state.sessionId) {
         snapshotFlow { streamingTextState.value?.length }.distinctUntilChanged().collect {
@@ -2250,7 +2311,7 @@ private fun ChatScreenContent(
                                         autoExpand = !appSettings.chatKeepThinkingCollapsed,
                                         onStep = rumble,
                                         runningCalls = if (running) state.runningCalls else emptyList(),
-                                        streamingThinking = if (running && !committed) state.streamingThinking.orEmpty() else "",
+                                        streamingThinking = if (running && !committed) streamingThinkingState.value.orEmpty() else "",
                                         writing = running && !streamingTextState.value.isNullOrBlank(),
                                         streamId = state.streamingMessageId ?: "live",
                                         stateKey = "chat:${state.sessionId.orEmpty()}:turn:${activityKey.orEmpty()}",
@@ -2959,18 +3020,16 @@ private fun ChatScreenContent(
 
                     if (!streamAlreadyCommitted) {
                         val streamKey = state.streamingMessageId ?: state.currentTurnId ?: "idle"
-                        if (!state.conversation.isChat) state.streamingThinking?.let { thinking ->
-                            if (thinking.isNotBlank()) {
-                                indexedItem(key = "message-$streamKey-thinking", contentType = ChatListContentType.Thinking) {
+                        if (!state.conversation.isChat && hasStreamingThinking) {
+                            indexedItem(key = "message-$streamKey-thinking", contentType = ChatListContentType.Thinking) {
                                     Box(Modifier.animateItem(fadeInSpec = fastEffectsSpec(), placementSpec = null, fadeOutSpec = null)) {
-                                        ThinkingBlock(thinking,
+                                        ThinkingBlock(streamingThinkingState.value.orEmpty(),
                                             live = !state.streamingCommitted && state.thinkingTiming.startedAt != null,
                                             timing = state.thinkingTiming, reasoningTokens = state.reasoningTokens,
                                             autoExpand = !appSettings.chatKeepThinkingCollapsed,
                                             stateKey = "chat:${state.sessionId.orEmpty()}:message:$streamKey:thinking")
                                     }
                                 }
-                            }
                         }
                         if (hasStreamingText) {
                             // In chat the live disclosure above already shows
@@ -3264,32 +3323,15 @@ private fun ChatScreenContent(
                     CompactionBanner(note, Modifier.padding(bottom = 6.dp))
                 }
 
-                run {
-                    // The last tool's outline lingers while its "Editing…" line does, instead of snapping back.
-                    var lastToolShape by remember { mutableStateOf<com.androidharness.app.ui.common.LogoShape?>(null) }
-                    val runningCall = state.runningCalls.lastOrNull()
-                    LaunchedEffect(runningCall?.id, state.busy) {
-                        if (runningCall != null) lastToolShape = com.androidharness.app.ui.chat.components.toolLogoShape(runningCall)
-                        else if (!state.busy) lastToolShape = null
-                    }
-                    val statusShape = com.androidharness.app.ui.chat.components.codeLogoShape(
-                        runningCall = runningCall,
-                        waiting = state.pendingApproval != null || state.pendingQuestion != null,
-                        drafting = state.codeDrafts.values.any { it.stage == com.androidharness.app.agent.CodeDraftStage.GENERATING },
-                        thinking = state.streamingThinking != null && streamingTextBlank,
-                        writing = hasStreamingText,
-                        lastTool = lastToolShape.takeIf { state.currentToolAction != null },
-                    )
-                    AgentStatusBar(
-                        action = state.currentAction,
-                        busy = state.busy,
-                        shape = statusShape,
-                        activity = state.runActivity,
-                        stallReport = state.stallReport,
-                        stateKey = "run-status:${state.sessionId}:${state.currentTurnId ?: state.stallReport?.turnStartedAt ?: "idle"}",
-                        onLoopBreakerAction = viewModel::loopBreakerAction,
-                    )
-                }
+                LiveAgentStatusBar(
+                    state = state,
+                    hasStreamingThinking = hasStreamingThinking,
+                    streamingTextBlank = streamingTextBlank,
+                    hasStreamingText = hasStreamingText,
+                    runActivityState = runActivityState,
+                    currentActionState = currentActionState,
+                    onLoopBreakerAction = viewModel::loopBreakerAction,
+                )
                 com.androidharness.app.ui.automation.ScheduledMessageRow(chatSchedules, scheduleConnection, scheduleNow) {
                     if (chatSchedules.size == 1) scheduleDraft = chatSchedules.first() else showScheduledList = true
                 }

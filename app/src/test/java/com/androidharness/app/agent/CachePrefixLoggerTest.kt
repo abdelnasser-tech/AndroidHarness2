@@ -136,6 +136,75 @@ class CachePrefixLoggerTest {
             "msgMutation=0:toolTruncated:chars20000->3900:count1->1"))
     }
 
+    @Test fun `responses tool ignored fields do not mutate prefix`() {
+        val identity = "OPENAI_RESPONSES|https://api.openai.com/v1|model"
+        val base = ChatMessage(Role.TOOL, "x".repeat(150),
+            toolCallId = "c1", toolName = "shell")
+        val flipped = base.copy(isError = true, thinking = "later",
+            toolName = "renamed")
+        val before = CachePrefixLogger.snapshot("system", emptyList(),
+            listOf(base), identity = identity, sentAt = 1_000L)
+        val after = CachePrefixLogger.snapshot("system", emptyList(),
+            listOf(flipped), identity = identity, sentAt = 2_000L)
+        assertEquals(before.messageHashes, after.messageHashes)
+        assertEquals(before.wireMessageHashes, after.wireMessageHashes)
+        // Subtype meta still records the ignored-field change.
+        assertTrue(before.messageMeta != after.messageMeta)
+        val detail = CachePrefixLogger.identityDetail(before, after, now = 2_000L)!!
+        assertTrue(detail, detail.contains("history=same"))
+        assertFalse(detail, detail.contains("msgMutation="))
+        // Null vs empty call_id serialize identically on Responses.
+        val nullCall = CachePrefixLogger.snapshot("system", emptyList(),
+            listOf(base.copy(toolCallId = null)), identity = identity)
+        val emptyCall = CachePrefixLogger.snapshot("system", emptyList(),
+            listOf(base.copy(toolCallId = "")), identity = identity)
+        assertEquals(nullCall.wireMessageHashes, emptyCall.wireMessageHashes)
+        // Real wire fields still diff.
+        val textChanged = CachePrefixLogger.snapshot("system", emptyList(),
+            listOf(base.copy(text = "y".repeat(150))), identity = identity)
+        assertTrue(before.wireMessageHashes != textChanged.wireMessageHashes)
+        val callChanged = CachePrefixLogger.snapshot("system", emptyList(),
+            listOf(base.copy(toolCallId = "c2")), identity = identity)
+        assertTrue(before.wireMessageHashes != callChanged.wireMessageHashes)
+    }
+
+    @Test fun `legacy generic tool hash proves same across responses boundary`() {
+        val identity = "OPENAI_RESPONSES|https://api.openai.com/v1|model"
+        val msg = ChatMessage(Role.TOOL, "x".repeat(150),
+            toolCallId = "c1", toolName = "shell", isError = true)
+        val current = CachePrefixLogger.snapshot("system", emptyList(),
+            listOf(msg), identity = identity, sentAt = 2_000L)
+        val legacy = current.copy(
+            messageHashes = current.legacyMessageHashes,
+            wireMessageHashes = current.legacyWireMessageHashes,
+            sentAt = 1_000L)
+        val detail = CachePrefixLogger.identityDetail(legacy, current, now = 2_000L)!!
+        assertTrue(detail, detail.contains("history=same"))
+        assertEquals("none", CachePrefixLogger.firstDiff(legacy, current, listOf(msg)))
+        // Extended subtype meta and legacy hashes survive persistence.
+        val decoded = CachePrefixLogger.decodePersisted(
+            CachePrefixLogger.encodePersisted("0123456789abcdef", current))!!.second
+        assertEquals(current.messageMeta, decoded.messageMeta)
+        assertEquals(current.legacyMessageHashes, decoded.legacyMessageHashes)
+    }
+
+    @Test fun `same length tool mutation names subtype field`() {
+        val base = ChatMessage(Role.TOOL, "x".repeat(150),
+            toolCallId = "c1", toolName = "shell")
+        val before = CachePrefixLogger.snapshot("system", emptyList(),
+            listOf(base), sentAt = 1_000L)
+        val errorFlip = CachePrefixLogger.snapshot("system", emptyList(),
+            listOf(base.copy(isError = true)), sentAt = 2_000L)
+        val detail = CachePrefixLogger.identityDetail(before, errorFlip, now = 2_000L)!!
+        assertTrue(detail, detail.contains(
+            "msgMutation=0:toolErrorStateChanged:chars150->150:count1->1"))
+        val textFlip = CachePrefixLogger.snapshot("system", emptyList(),
+            listOf(base.copy(text = "y".repeat(150))), sentAt = 2_000L)
+        val textDetail = CachePrefixLogger.identityDetail(before, textFlip, now = 2_000L)!!
+        assertTrue(textDetail, textDetail.contains(
+            "msgMutation=0:toolTextChanged:chars150->150:count1->1"))
+    }
+
     @Test fun `legacy shared tsv migrates to per session files`() {
         val dir = Files.createTempDirectory("cache-prefix-legacy").toFile()
         try {
