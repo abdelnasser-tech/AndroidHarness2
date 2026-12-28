@@ -522,8 +522,8 @@ class RunManager(
                     activity.stream(
                         now,
                         if (text != null) "text delta" else "thinking delta",
-                        outputChars = ((st.streamingText ?: "") + (text ?: "")).length,
-                        thinkingChars = ((st.streamingThinking ?: "") + (thinking ?: "")).length,
+                        outputChars = (st.streamingText?.length ?: 0) + (text?.length ?: 0),
+                        thinkingChars = (st.streamingThinking?.length ?: 0) + (thinking?.length ?: 0),
                     ).queue(now, runCatching { controls.flow(sessionId).value.queue.size }.getOrDefault(activity.queuedCount))
                 },
                 // An iteration that starts streaming gets a stable id up front;
@@ -1219,11 +1219,9 @@ class RunManager(
                         it.copy(retryStatus = null)
                     } else it
                 }
-                updateActivity(sessionId) { activity, now ->
-                    activity.stream(now, "text delta",
-                        outputChars = maxOf(activity.outputChars, (live.value.streamingText ?: "").length + event.delta.length),
-                        thinkingChars = activity.thinkingChars)
-                }
+                // Activity is published by flushDeltas at the coalesced cadence.
+                // Publishing here made every SSE delta copy run state and
+                // recompose the chat, even though the text was still buffered.
             }
 
             is AgentEvent.Thinking -> {
@@ -1233,16 +1231,13 @@ class RunManager(
                     buf.dirty = true
                 }
                 live.update {
-                    it.copy(
+                    if ((event.delta.isEmpty() || it.thinkingTiming.startedAt != null) && it.retryStatus == null) it
+                    else it.copy(
                         thinkingTiming = if (event.delta.isNotEmpty()) it.thinkingTiming.start(ThinkingTiming.now()) else it.thinkingTiming,
                         retryStatus = null,
                     )
                 }
-                updateActivity(sessionId) { activity, now ->
-                    activity.stream(now, "thinking delta",
-                        outputChars = activity.outputChars,
-                        thinkingChars = maxOf(activity.thinkingChars, (live.value.streamingThinking ?: "").length + event.delta.length))
-                }
+                // Activity is published by flushDeltas at the coalesced cadence.
             }
 
             is AgentEvent.AssistantCommitted -> {
@@ -2489,8 +2484,15 @@ class RunManager(
         /** Usage rows of side questions; never a real turn, so no main footer picks them up. */
         const val SIDE_TURN_PREFIX = "btw:"
 
-        /** UI refreshes at ~30 fps; network chunks are consumed independently. */
-        private const val STREAM_FLUSH_MS = 16L
+        /**
+         * Coalesce SSE deltas for 64 ms before publishing UI state. The old
+         * 16 ms cadence copied the full streaming string and recomposed the
+         * chat about 62 times per second; paced reveal already caps visible
+         * markdown updates near 20 per second. Commit, tool start, stop, and
+         * error paths flush immediately, so no text waits on this timer at
+         * a boundary.
+         */
+        internal const val STREAM_FLUSH_MS = 64L
 
         /** Expensive-fallback confirmation window; expiry declines the hop. */
         internal const val EXPENSIVE_FALLBACK_TIMEOUT_MS = 5 * 60_000L

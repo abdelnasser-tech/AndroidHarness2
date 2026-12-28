@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1-145 (versionCode 185)
+- App CPU heat: SSE text and thinking deltas are coalesced for 64 ms before publishing UI state, down from 16 ms. Per-delta activity publishes are removed because the coalesced flush already publishes activity; thinking timing only copies state on a real transition. Flush length math no longer concatenates the full streaming strings.
+- Chat recomposition no longer rescans all messages for the final-answer check or counts lines over the full latest reply on every streaming update. The line count runs only for the visible away-from-bottom badge and is memoized by reply identity and length.
+- No Room write per SSE chunk was found; assistant text persists on commit. Markdown stable blocks already stay parsed and only the unfinished tail reparses. Frozen prompt, tool schemas, and routing untouched.
+
 ## 4.1-144 (versionCode 184)
 - Web search settings now hydrate into runtime controls on every settings emission, so SerpApi Auto, Search more, AI Mode wait, browser timeout, UA, JS, DOM storage, cookies, popups, and browser_read cap survive restart instead of reverting to defaults until toggled again.
 - Search results carry one compact diagnostics line naming providers attempted with ok, empty, off-topic, or failed counts, plus skipped providers and reasons. Auto remains a fallback chain, not fanout.

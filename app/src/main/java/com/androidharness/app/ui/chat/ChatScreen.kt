@@ -649,8 +649,10 @@ private fun ChatScreenContent(
     var withdrawnDraft by remember(state.sessionId, state.currentTurnId) { mutableStateOf<String?>(null) }
     val lastLiveText = remember(state.sessionId, state.currentTurnId) { arrayOf("") }
     val liveChatText = if (state.conversation.isChat && state.busy) state.streamingText.orEmpty() else ""
-    val turnHasFinalAnswer = state.conversation.isChat && state.currentTurnId != null && state.messages.any {
-        it.turnId == state.currentTurnId && it.role == Role.ASSISTANT && it.toolCalls.isEmpty() && it.text.isNotBlank()
+    val turnHasFinalAnswer = remember(state.messages, state.currentTurnId, state.conversation.isChat) {
+        state.conversation.isChat && state.currentTurnId != null && state.messages.any {
+            it.turnId == state.currentTurnId && it.role == Role.ASSISTANT && it.toolCalls.isEmpty() && it.text.isNotBlank()
+        }
     }
     SideEffect {
         if (liveChatText.isNotBlank()) {
@@ -3109,14 +3111,21 @@ private fun ChatScreenContent(
                     label = "fab-bottom-pad",
                 )
                 // Lines of reply that landed since the reader scrolled away, shown on the button.
-                val latestAssistant = state.messages.lastOrNull { it.role == Role.ASSISTANT && it.toolCallId == null }
+                val latestAssistant = remember(state.messages) {
+                    state.messages.lastOrNull { it.role == Role.ASSISTANT && it.toolCallId == null }
+                }
                 val latestReplyId = state.streamingMessageId ?: latestAssistant?.id
                 val latestReply = state.streamingText ?: latestAssistant?.text.orEmpty()
                 var awayFrom by remember { mutableStateOf<Pair<String?, Int>?>(null) }
                 LaunchedEffect(showJumpToLatest) { awayFrom = if (showJumpToLatest) latestReplyId to latestReply.length else null }
-                val newLines = awayFrom?.let { (id, length) ->
-                    (if (id == latestReplyId) latestReply.drop(length) else latestReply).lines().count { it.isNotBlank() }
-                } ?: 0
+                // Only scan for the away-from-bottom badge. Counting lines over
+                // the full reply on every streaming recomposition was O(N)
+                // work for a badge that is usually hidden.
+                val newLines = if (!showJumpToLatest) 0 else remember(latestReplyId, latestReply.length, awayFrom) {
+                    awayFrom?.let { (id, length) ->
+                        (if (id == latestReplyId) latestReply.drop(length) else latestReply).lines().count { it.isNotBlank() }
+                    } ?: 0
+                }
                 ScrollToBottomFab(
                     visible = showJumpToLatest,
                     unread = unreadWhileAway,
