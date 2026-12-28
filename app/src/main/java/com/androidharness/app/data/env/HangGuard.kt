@@ -288,6 +288,11 @@ class HangWatchdog(
  */
 object KillEscalation {
     const val DEFAULT_GRACE_MS = 500L
+    // POSIX signal numbers as literals: OsConstants fields are stripped
+    // to defaults in the unit-test stub jar, which turned TERM/KILL
+    // into signal 0 there. On device these equal OsConstants values.
+    const val SIGTERM = 15
+    const val SIGKILL = 9
 
     /**
      * Runs [signalAll] with SIGTERM, waits up to [graceMs] for [alive] to
@@ -302,14 +307,14 @@ object KillEscalation {
         sleepMs: (Long) -> Unit = { Thread.sleep(it) },
     ): Boolean {
         if (!alive()) return false
-        signalAll(android.system.OsConstants.SIGTERM)
+        signalAll(SIGTERM)
         val deadline = nowMs() + graceMs
         while (nowMs() < deadline) {
             if (!alive()) return false
             sleepMs(minOf(50L, (deadline - nowMs()).coerceAtLeast(1L)))
         }
         if (!alive()) return false
-        signalAll(android.system.OsConstants.SIGKILL)
+        signalAll(SIGKILL)
         return true
     }
 }

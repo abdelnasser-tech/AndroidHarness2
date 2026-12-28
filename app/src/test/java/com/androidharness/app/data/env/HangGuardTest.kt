@@ -265,13 +265,13 @@ class HangGuardTest {
         // TERM-responsive: dies during grace, no KILL.
         val neededKill = KillEscalation.terminate(
             graceMs = 2_000,
-            signalAll = { signals += it; if (it == android.system.OsConstants.SIGTERM) alive = false },
+            signalAll = { signals += it; if (it == KillEscalation.SIGTERM) alive = false },
             alive = { alive },
             nowMs = { now },
             sleepMs = { now += it },
         )
         assertFalse(neededKill)
-        assertEquals(listOf(android.system.OsConstants.SIGTERM), signals)
+        assertEquals(listOf(KillEscalation.SIGTERM), signals)
 
         // TERM-ignoring: grace elapses, then KILL.
         signals.clear(); alive = true; now = 0L
@@ -284,7 +284,7 @@ class HangGuardTest {
         )
         assertTrue(neededKill2)
         assertEquals(
-            listOf(android.system.OsConstants.SIGTERM, android.system.OsConstants.SIGKILL),
+            listOf(KillEscalation.SIGTERM, KillEscalation.SIGKILL),
             signals,
         )
         assertEquals(2_000L, now)

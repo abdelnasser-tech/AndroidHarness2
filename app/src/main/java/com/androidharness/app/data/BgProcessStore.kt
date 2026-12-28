@@ -438,7 +438,7 @@ class BgProcessStore(
                 val result = shizuku.killProcess(e.pid, logFile.absolutePath)
                 // Service already escalated TERM->grace->KILL; any fd
                 // holder still reachable from the app uid is a survivor.
-                signalPidsWithFd(logFile, android.system.OsConstants.SIGKILL)
+                signalPidsWithFd(logFile, KillEscalation.SIGKILL)
                 privilegedLiveness(e.pid) == false && (!daemonized || result)
             }
             else -> {
@@ -485,7 +485,7 @@ class BgProcessStore(
                                 runCatching { android.system.Os.kill(pid, signal) }
                             }
                             signalPidsWithFd(logFile, signal)
-                            if (signal == android.system.OsConstants.SIGKILL) p.destroyForcibly()
+                            if (signal == KillEscalation.SIGKILL) p.destroyForcibly()
                             else p.destroy()
                         },
                         alive = {
