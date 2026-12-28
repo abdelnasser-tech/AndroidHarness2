@@ -276,4 +276,26 @@ class VerificationEvidenceTest {
                 exchange("python3 probe.py", id = "b"))
         assertTrue(rerun.none { it.status == CheckStatus.NOT_RUN })
     }
+
+    @Test fun `relevant successful check any tool clears recovered failed shell`() {
+        fun toolArgs(name: String, args: String, output: String, id: String) = listOf(
+            ChatMessage(Role.ASSISTANT, "", toolCalls = listOf(ToolCallData(id, name, args))),
+            ChatMessage(Role.TOOL, output, toolCallId = id, isError = false),
+        )
+        val recovered = VerificationEvidence.collect(
+            exchange("pm install -r /sdcard/app.apk", "exit code: 1", true, "a") +
+                toolArgs("file_info", "{\"path\":\"/sdcard/app.apk\"}", "size_bytes: 123", "b"))
+        assertTrue(recovered.none { it.status == CheckStatus.NOT_RUN })
+        assertTrue(recovered.any { it.status == CheckStatus.PASSED })
+        // Unrelated successful read clears nothing; final failure banners.
+        val unresolved = VerificationEvidence.collect(
+            exchange("pm install -r /sdcard/app.apk", "exit code: 1", true, "a") +
+                toolArgs("read_file", "{\"path\":\"notes.txt\"}", "hello", "b"))
+        assertTrue(unresolved.any { it.status == CheckStatus.NOT_RUN })
+        // Relevant later shell check supersedes failed check row.
+        val superseded = VerificationEvidence.collect(
+            exchange("./gradlew test", "exit code: 1", true, "a") +
+                exchange("./gradlew testDebugUnitTest", id = "b"))
+        assertEquals(listOf(CheckStatus.PASSED), superseded.map { it.status })
+    }
 }

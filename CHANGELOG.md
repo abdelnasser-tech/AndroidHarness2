@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.1-160 (versionCode 200)
+- Verification banner precision: a recovered failed shell/check cleared by a later relevant successful check through any tool no longer banners; only unresolved final failures do. Relevance is a shared distinctive token, unrelated successful reads clear nothing. Includes v4.1-158 filename fix and v4.1-159 Python nullable guard.
+- Frozen prompt, tool schemas, ordering, descriptions, and routing untouched. No new settings.
+
 ## 4.1-159 (versionCode 199)
 - Python nullable guard: shell Python calling str methods on nullable JSON fields (dict.get/subscript/variable from .get) gets a guard note to use (value or ""), isinstance(value, str), or filter None before .endswith/.strip/etc. AttributeError on NoneType classifies terminal with safest probe filter None and rerun read-only parse. Includes v4.1-158 filename fix.
 - Frozen prompt, tool schemas, ordering, descriptions, and routing untouched. No new settings.

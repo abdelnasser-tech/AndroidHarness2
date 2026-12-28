@@ -29,6 +29,19 @@ internal object VerificationEvidence {
     private val edits = setOf("write_file", "edit_file", "multi_edit", "apply_patch", "move_file", "delete_file", "file_restore", "shell_background", "task", "git_checkout", "git_pull", "git_branch_manage", "github_file", "skill_manage", "pkg_install", "android_sdk_install", "create_dir")
     private val exit = Regex("(?m)^exit code: (-?\\d+)(?:; timeout: (?:true|false))?\\s*$")
 
+    private val checkTools = setOf("read_file", "file_info", "list_dir", "search_files",
+        "grep", "read_image", "env_status", "doctor", "file_history", "search_chats")
+    private val tokenStop = setOf("shell", "device", "owner", "exit", "code", "stdout",
+        "stderr", "true", "false", "echo", "printf", "command", "path", "file", "the", "and")
+    private fun tokens(text: String): Set<String> =
+        Regex("[a-z0-9_./-]+").findAll(text.lowercase()).map { it.value.trim('.', '/', '-') }
+            .filter { it.length >= 3 && it !in tokenStop }.toSet()
+    /** Relevant: share a distinctive token (path, package, task, script). */
+    private fun relevant(a: String, b: String): Boolean {
+        val ta = tokens(a); val tb = tokens(b)
+        return ta.any { t -> tb.any { u -> t == u || t.endsWith("/$u") || u.endsWith("/$t") } }
+    }
+
     fun collect(messages: List<ChatMessage>): List<VerificationCheck> {
         val callQueues = messages.filter { it.role == Role.ASSISTANT && it.toolCallId == null }
             .flatMap { it.toolCalls }.groupBy { it.id }
@@ -41,9 +54,33 @@ internal object VerificationEvidence {
             val call = message.toolCallId?.let { callQueues[it]?.removeFirstOrNull() } ?: continue
             if (call.name in edits) {
                 invalidate()
-                if (message.isError) pendingFailures += call.name else pendingFailures -= call.name
+                if (message.isError) pendingFailures += call.name + ":" + call.argumentsJson
+                else pendingFailures.removeAll { it == call.name || it.startsWith(call.name + ":") }
             }
-            if (call.name != "shell" && call.name != "device_owner_shell") continue
+            if (call.name != "shell" && call.name != "device_owner_shell") {
+                // Recovered failure: a later relevant successful check
+                // through any tool clears the owed banner. Only
+                // unresolved final failures banner. Relevance is a
+                // shared distinctive token with the failed command or
+                // check; an unrelated successful read clears nothing.
+                if (!message.isError && call.name in checkTools &&
+                    (pendingFailures.isNotEmpty() ||
+                        checks.values.any { it.status == CheckStatus.FAILED })) {
+                    val probe = call.argumentsJson + " " + message.text.take(2000)
+                    val clearedPending = pendingFailures.filter { relevant(it, probe) }
+                    val clearedChecks = checks.entries.filter {
+                        it.value.status == CheckStatus.FAILED && relevant(it.key, probe)
+                    }.map { it.key }
+                    if (clearedPending.isNotEmpty() || clearedChecks.isNotEmpty()) {
+                        pendingFailures.removeAll(clearedPending.toSet())
+                        clearedChecks.forEach { checks.remove(it) }
+                        val label = call.name + " check"
+                        checks[label] = VerificationCheck(label, CheckStatus.PASSED,
+                            ToolEvidence.id(call.id, call.name, call.argumentsJson, message.text))
+                    }
+                }
+                continue
+            }
             val command = runCatching {
                 Json.parseToJsonElement(call.argumentsJson).jsonObject["command"]?.jsonPrimitive?.contentOrNull
             }.getOrNull()?.trim() ?: continue
@@ -187,7 +224,10 @@ internal object VerificationEvidence {
             if (status == CheckStatus.STALE) invalidate()
             val key = normalizedKey(command)
             if (status == CheckStatus.PASSED) {
-                checks.entries.removeAll { normalizedKey(it.key) == key && it.value.status != CheckStatus.PASSED }
+                checks.entries.removeAll {
+                    it.value.status != CheckStatus.PASSED &&
+                        (normalizedKey(it.key) == key || relevant(it.key, command))
+                }
             }
             val keepPassed = status == CheckStatus.UNKNOWN &&
                 checks.values.any {
