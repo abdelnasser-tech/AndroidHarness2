@@ -39,3 +39,34 @@ inferred or unproven, what changed with rollback, and the exact next step
 or device check owed. Never end on status only, never claim closure from
 a previous boot's evidence, and name any safe next step you did not run
 with the reason.
+
+## First-Pass Diagnostic Gates (mandatory before acting)
+
+1. **Incident memory first**
+   - Before probing live state, recall matching prior records (for example: `cpufreq_limit` disable scripts, `.nomedia` coverage, SQLite custom triggers, `content delete` behavior, permanent D-state kernel threads, protected daemons).
+   - Never assume a previous workaround or root script is still inactive after a reboot or update.
+
+2. **Power accounting before `top` (heat & drain)**
+   - Pull these read-only facts before naming any app culprit:
+     - `ThermalStatus`, skin/battery temp, `thermal_pwrlevel`, `max_clock_mhz`, `cpufreq_limit` in `/proc/modules`.
+     - 10 samples (1s apart) of `capacity`, `charge_counter`, `voltage_now`, `current_now`, and computed watts (`V * A`).
+     - `dumpsys batterystats --charged` breakdown (Screen, Mobile radio active, Wi-Fi, Bluetooth, top UIDs).
+     - Cellular RSRP/RSRQ/band (read-only; never toggle radios without explicit user approval).
+   - Modem transmit heat does not show up in Linux `top` CPU%.
+
+3. **No single-frame, wrong-PID, or raw-`loadavg` blame**
+   - Never blame an app from one `top` frame, log presence, or raw `loadavg`.
+   - Count permanent D-state kernel threads and subtract them from `loadavg` when estimating runnable load.
+   - Use the multicore scale (`800%` on 8 cores). If listed apps sum far below sustained heat/drain, say so and look at modem, display, GPU, or prior bursts.
+   - Always label and exclude AH2's own root/measurement PID separately from the app's main/RenderThread PIDs.
+
+4. **Self-load guard**
+   - Combine read-only checks into one lightweight batch. Do not run repeated back-to-back heavy sweeps that heat the phone and contaminate the measurement.
+
+5. **Claim labeling**
+   - Tag every finding strictly as `VERIFIED` (direct tool output from this turn), `INFERRED` (deduced from verified data), or `UNPROVEN` (not yet measured). Never hide a child failure behind a wrapper `exit 0`.
+
+6. **Staged proof before any live mutation**
+   - For system DBs or protected files: read-only probe first (`ls -laZ`, `uid:gid`, `chmod`, mount namespace view, optional `-wal`/`-shm`, `.nomedia`), offline copy edit, `PRAGMA integrity_check`, exact row-count diff, saved rollback backup + SHA-256, and explicit user go-ahead before swapping live.
+   - For MediaStore: index rows only. Never use `content delete` (Android deletes the real file).
+   - For SQLite files containing `_INSERT`/`_UPDATE`/`_DELETE` triggers: check `sqlite_master` first; note Python `sqlite3` supports no-op `create_function` hooks while stock `sqlite3` CLI does not.

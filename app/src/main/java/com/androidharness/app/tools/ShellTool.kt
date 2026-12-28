@@ -184,8 +184,22 @@ class ShellTool(
             if (err.isNotEmpty()) sb.append("stderr (JSON string): ").append(kotlinx.serialization.json.JsonPrimitive(err.truncated(errCaptured))).append('\n')
             val stderrFooter = stderrErrorFooter(res.exitCode, err)
             if (stderrFooter != null) sb.append(stderrFooter).append('\n')
+            // v4.1-152 structured errors: a wrapper exit 0 never masks a
+            // non-zero child stage (python_rc=1 and friends), and a
+            // classified failure names transient vs terminal plus the
+            // safest next read-only probe. Result tail only.
+            val maskedChild = if (res.timedOut) null else
+                ShellErrorClassifier.maskedChildFailure(res.exitCode, out, err)
+            if (maskedChild != null) sb.append(maskedChild).append('\n')
+            val classified = if (res.timedOut || sigpipeTruncated || noMatch) null else
+                ShellErrorClassifier.classify(
+                    rawCommand, if (maskedChild != null) 1 else res.exitCode, out, err)
+            if (classified != null &&
+                (res.exitCode != 0 || maskedChild != null)) {
+                sb.append(classified.note()).append('\n')
+            }
             if (out.isEmpty() && err.isEmpty()) sb.append("(no output)")
-            val shellOk = shellResultOk(
+            val shellOk = maskedChild == null && shellResultOk(
                 timedOut = res.timedOut, exitCode = res.exitCode,
                 sigpipeTruncated = sigpipeTruncated, noMatch = noMatch,
                 hasSymlinkError = hasSymlinkError,
@@ -195,7 +209,7 @@ class ShellTool(
                 output = sb.toString().trimEnd(),
                 error = if (shellOk) null else ToolError(
                     if (res.timedOut) "timeout" else "shell_exit",
-                    ToolRetryability.AFTER_CHANGE,
+                    classified?.retryability ?: ToolRetryability.AFTER_CHANGE,
                     "change the command, arguments, or state before retrying"),
             )
         }

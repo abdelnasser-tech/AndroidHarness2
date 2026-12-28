@@ -1,0 +1,233 @@
+package com.androidharness.app.tools
+
+/**
+ * v4.1-152 staged-database and structured-shell-error helpers.
+ *
+ * Pure runtime logic only: no frozen prompt, tool schema, ordering,
+ * description, or routing bytes are touched. These helpers exist so a
+ * staged DB swap, an Android 17 mount-namespace probe, and a shell
+ * failure all report structured facts instead of a wrapper exit 0 or a
+ * bare integrity_check "ok" on an empty database.
+ */
+internal object StagedDbGuard {
+
+    /** Saved ownership/permission/label facts for exact restore. */
+    data class FileMeta(
+        val uid: Int?,
+        val gid: Int?,
+        val mode: String?,
+        val selinuxContext: String?,
+    )
+
+    private fun shq(path: String): String = "'" + path.replace("'", "'\\''") + "'"
+
+    /**
+     * Read-only Android 17 mount/SELinux probe. Classic zygote remains
+     * and zygote_next is a gated native isolated-service path, so never
+     * assume /data/data/... matches the target app's mount view: compare
+     * the target mountinfo, the init-namespace path, and the local path.
+     * Captures pid/uid/gid, ls -laZ context, mode, and -wal/-shm
+     * presence. Never toggles setenforce.
+     */
+    fun mountProbeScript(pid: Int, dbPath: String, userId: Int = 0): String {
+        val rel = dbPath.removePrefix("/data/user/$userId/").removePrefix("/data/data/")
+        val initPath = "/proc/1/root/data/user/$userId/$rel"
+        return listOf(
+            "echo probe_pid=$pid",
+            "grep -E '^(Name|Uid|Gid):' /proc/$pid/status 2>/dev/null",
+            "echo mount_ns=$(readlink /proc/$pid/ns/mnt 2>/dev/null)",
+            "grep -E ' /data(/| )| /storage(/| )' /proc/$pid/mountinfo 2>/dev/null | head -20",
+            "ls -laZ ${shq(initPath)} ${shq(initPath + "-wal")} ${shq(initPath + "-shm")} 2>&1",
+            "ls -laZ ${shq(dbPath)} ${shq(dbPath + "-wal")} ${shq(dbPath + "-shm")} 2>&1",
+            "stat -c 'mode=%a uid=%u gid=%g size=%s' ${shq(initPath)} 2>&1",
+        ).joinToString("; ")
+    }
+
+    /**
+     * Exact metadata restore commands. Saved chown/chmod/chcon win;
+     * restorecon is only the fallback when no saved label exists.
+     */
+    fun metadataRestoreCommands(path: String, meta: FileMeta): List<String> {
+        val cmds = mutableListOf<String>()
+        if (meta.uid != null && meta.gid != null) {
+            cmds += "chown ${meta.uid}:${meta.gid} ${shq(path)}"
+        }
+        if (!meta.mode.isNullOrBlank()) cmds += "chmod ${meta.mode} ${shq(path)}"
+        if (!meta.selinuxContext.isNullOrBlank()) {
+            cmds += "chcon ${shq(meta.selinuxContext)} ${shq(path)}"
+        } else {
+            cmds += "restorecon ${shq(path)}"
+        }
+        return cmds
+    }
+
+    /**
+     * Same-filesystem rename-swap sequence: live DB renamed to
+     * .bak-swap, staged DB moved into place, stale -wal/-shm removed
+     * only after the caller verified an offline checkpoint, exact
+     * metadata restored, .bak-swap retained until post-restart recount
+     * and logcat pass (cleanup is a separate explicit step).
+     */
+    fun renameSwapCommands(
+        livePath: String,
+        stagedPath: String,
+        meta: FileMeta,
+        checkpointVerified: Boolean,
+    ): List<String> {
+        val cmds = mutableListOf<String>()
+        cmds += "mv ${shq(livePath)} ${shq("$livePath.bak-swap")}"
+        cmds += "mv ${shq(stagedPath)} ${shq(livePath)}"
+        if (checkpointVerified) {
+            cmds += "rm -f ${shq("$livePath-wal")} ${shq("$livePath-shm")}"
+        }
+        cmds += metadataRestoreCommands(livePath, meta)
+        cmds += "ls -laZ ${shq(livePath)}"
+        return cmds
+    }
+
+    /** Rollback: drop the swapped DB and sidecars, rename .bak-swap back. */
+    fun renameSwapRollbackCommands(livePath: String, meta: FileMeta): List<String> =
+        listOf(
+            "rm -f ${shq(livePath)} ${shq("$livePath-wal")} ${shq("$livePath-shm")}",
+            "mv ${shq("$livePath.bak-swap")} ${shq(livePath)}",
+        ) + metadataRestoreCommands(livePath, meta)
+
+    data class VerifierResult(
+        val ok: Boolean,
+        val sizeRatio: Double?,
+        val failures: List<String>,
+        val summary: String,
+    )
+
+    /**
+     * 4-check staged SQLite verifier. integrity_check alone passes an
+     * empty 0-table DB, so require all of: (a) staged size > 0 with an
+     * explicit ratio vs source, (b) integrity_check == ok, (c) table
+     * count and expected table names match the source, (d) target and
+     * non-target before/after row counts logged, non-target unchanged.
+     */
+    fun verifyStagedDb(
+        sourceSize: Long,
+        stagedSize: Long,
+        integrityCheck: String?,
+        sourceTables: Set<String>,
+        stagedTables: Set<String>,
+        targetBefore: Long,
+        targetAfter: Long,
+        nonTargetBefore: Long,
+        nonTargetAfter: Long,
+    ): VerifierResult {
+        val failures = mutableListOf<String>()
+        val ratio = if (sourceSize > 0) stagedSize.toDouble() / sourceSize.toDouble() else null
+        if (stagedSize <= 0L) failures += "staged size is $stagedSize (empty file)"
+        if (ratio == null) failures += "source size $sourceSize gives no size ratio"
+        if (!integrityCheck.equals("ok", ignoreCase = true)) {
+            failures += "integrity_check is '${integrityCheck ?: "missing"}', not ok"
+        }
+        if (stagedTables.isEmpty()) {
+            failures += "staged DB has 0 tables (empty DB passes integrity_check)"
+        }
+        val missing = sourceTables - stagedTables
+        if (missing.isNotEmpty()) {
+            failures += "staged DB missing source tables: ${missing.sorted().joinToString(",")}"
+        }
+        if (nonTargetAfter != nonTargetBefore) {
+            failures += "non-target rows changed $nonTargetBefore -> $nonTargetAfter"
+        }
+        val summary = "staged_db_verify size=$stagedSize source_size=$sourceSize " +
+            "ratio=${ratio?.let { "%.4f".format(it) } ?: "unknown"} " +
+            "integrity=${integrityCheck ?: "missing"} " +
+            "tables=${stagedTables.size}/${sourceTables.size} " +
+            "target_rows=$targetBefore->$targetAfter " +
+            "non_target_rows=$nonTargetBefore->$nonTargetAfter " +
+            if (failures.isEmpty()) "ok" else "FAIL: " + failures.joinToString("; ")
+        return VerifierResult(failures.isEmpty(), ratio, failures, summary)
+    }
+
+    /** Trigger names referencing _INSERT/_UPDATE/_DELETE, for any DB. */
+    fun customTriggerNames(triggerNames: List<String>): List<String> =
+        triggerNames.filter {
+            val u = it.uppercase()
+            "_INSERT" in u || "_UPDATE" in u || "_DELETE" in u
+        }
+
+    fun triggerNote(dbPath: String, triggerNames: List<String>): String {
+        val hits = customTriggerNames(triggerNames)
+        return "[note: SQLite trigger guard for $dbPath: triggers referencing " +
+            "_INSERT/_UPDATE/_DELETE: " +
+            (if (hits.isEmpty()) "none found" else hits.joinToString(", ")) +
+            ". Python sqlite3 can register opt-in no-op create_function hooks on an " +
+            "offline copy only; stock sqlite3 CLI cannot register custom functions. " +
+            "Never add no-op handlers to the live database.]"
+    }
+}
+
+/** Transient vs terminal shell failure classification (v4.1-152). */
+internal object ShellErrorClassifier {
+
+    enum class Kind { TRANSIENT, TERMINAL, UNKNOWN }
+
+    data class Classified(val kind: Kind, val cause: String, val nextProbe: String) {
+        fun note(): String =
+            "[error class: ${kind.name.lowercase()}; cause: $cause; " +
+                "safest next read-only probe: $nextProbe]"
+        val retryability: ToolRetryability
+            get() = when (kind) {
+                Kind.TRANSIENT -> ToolRetryability.TRANSIENT
+                Kind.TERMINAL -> ToolRetryability.AFTER_CHANGE
+                Kind.UNKNOWN -> ToolRetryability.AFTER_CHANGE
+            }
+    }
+
+    private val childRc = Regex("""(?m)\b([A-Za-z][A-Za-z0-9_]*_rc|child_rc|python_rc|stage_rc)=([1-9][0-9]*)\b""")
+
+    /**
+     * A wrapper exit 0 must never mask a non-zero child stage. Scripts
+     * that echo `python_rc=1` / `stage_rc=2` and then exit 0 are
+     * failures, named with the child label and code.
+     */
+    fun maskedChildFailure(wrapperExitCode: Int, stdout: String, stderr: String): String? {
+        if (wrapperExitCode != 0) return null
+        val m = childRc.find(stdout + "\n" + stderr) ?: return null
+        return "[structured error: wrapper exit 0 masked child failure " +
+            "${m.groupValues[1]}=${m.groupValues[2]}; treat as failure, " +
+            "fix the child stage or chain stages with && so the failure propagates]"
+    }
+
+    fun classify(command: String, exitCode: Int, stdout: String, stderr: String): Classified? {
+        val text = (stdout + "\n" + stderr)
+        val lower = text.lowercase()
+        val cmdLower = command.lowercase()
+        return when {
+            "database is locked" in lower || "database table is locked" in lower ||
+                "sqlite_busy" in lower ->
+                Classified(Kind.TRANSIENT, "SQLite busy lock",
+                    "wait, then read-only PRAGMA integrity_check / row count on a copy")
+            "deadobjectexception" in lower || "provider_not_started" in lower ||
+                "error while accessing provider" in lower ->
+                Classified(Kind.TRANSIENT, "provider process respawning or not yet started",
+                    "pidof the provider and one content query recount after a short wait")
+            "run-as" in cmdLower && ("not debuggable" in lower || "package not debuggable" in lower) ->
+                Classified(Kind.TERMINAL, "run-as on a non-debuggable package",
+                    "read-only mount/SELinux probe (mountinfo, ls -laZ) and staged-copy route")
+            "content delete" in cmdLower && "content://media" in cmdLower ->
+                Classified(Kind.TERMINAL, "content delete on MediaStore deletes the real file",
+                    "read-only MediaStore row count; purge index rows only via staged DB")
+            "avc:" in lower && "denied" in lower ->
+                Classified(Kind.TERMINAL, "SELinux denial (avc denied)",
+                    "ls -laZ plus id -Z read-only; restore exact saved context, never setenforce 0")
+            "permission denied" in lower || "operation not permitted" in lower ||
+                "eacces" in lower ->
+                Classified(Kind.TERMINAL, "permission denied (EACCES/SELinux or namespace view)",
+                    "read-only probe: /proc/<pid>/mountinfo, /proc/1/root path vs local path, ls -laZ")
+            "no such file or directory" in lower &&
+                ("/proc/1/root" in cmdLower || "/data/user/" in cmdLower || "/data/data/" in cmdLower) ->
+                Classified(Kind.TERMINAL, "path missing in this mount namespace view",
+                    "read-only mountinfo comparison for target pid vs init namespace")
+            exitCode != 0 ->
+                Classified(Kind.UNKNOWN, "exit code $exitCode with no classified signature",
+                    "one bounded read-only check of the exact failing stage before retrying")
+            else -> null
+        }
+    }
+}
