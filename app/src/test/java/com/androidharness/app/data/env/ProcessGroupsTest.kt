@@ -100,7 +100,6 @@ class ProcessGroupsTest {
         val process = ProcessBuilder(argv)
             .redirectOutput(outFile).redirectErrorStream(true).start()
         try {
-            val pid = (process.javaClass.getMethod("pid").invoke(process) as Number).toInt()
             val deadline = System.currentTimeMillis() + 5_000
             while (System.currentTimeMillis() < deadline &&
                 !(childPidFile.exists() && outFile.exists() &&
@@ -112,6 +111,11 @@ class ProcessGroupsTest {
             assertTrue(process.isAlive)
             val childPid = childPidFile.readText().trim().toInt()
             assertTrue(File("/proc/$childPid").exists())
+            // Wrapper pid is the sleep child's parent and, under setsid,
+            // its pgid. (Process.pid reflection is module-blocked on JDK 21.)
+            val pid = File("/proc/$childPid/stat").readText()
+                .substringAfterLast(") ").split(' ')[1].toInt()
+            assertTrue(pid > 0)
             // Stop: SIGTERM -pgid, 300-500ms grace, SIGKILL survivors.
             killProcessGroup(pid, graceMs = 400)
             assertTrue(process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS))
