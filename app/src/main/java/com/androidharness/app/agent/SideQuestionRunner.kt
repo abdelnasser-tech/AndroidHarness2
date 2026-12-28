@@ -243,7 +243,7 @@ internal object SideQuestionRunner {
         failureLoop: DeterministicToolFailureLoop = DeterministicToolFailureLoop(),
     ): ToolResult {
         val signature = ReadOnlyToolCallPolicy.signature(call)
-        failureLoop.blockedAttempt(signature)?.let { previous ->
+        failureLoop.blockedAttempt(signature, allowReadOnlyRecovery = true)?.let { previous ->
             host.activitySink()?.invoke(context.sessionId, AgentEvent.ToolLoopState(
                 call.name, previous.count,
                 if (previous.blockedAttempts >= 2)

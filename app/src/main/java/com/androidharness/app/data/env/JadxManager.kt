@@ -128,6 +128,7 @@ internal object JadxProvision {
         }
         return """
         |#!/system/bin/sh
+        |set -e
         |case "${'$'}0" in
         |  */*) DIR="${'$'}{0%/*}" ;;
         |  *) DIR="." ;;

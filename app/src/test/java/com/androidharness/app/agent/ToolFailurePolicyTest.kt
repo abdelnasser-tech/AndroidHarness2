@@ -388,4 +388,52 @@ class ToolFailurePolicyTest {
                 ToolResult(false, "exit code: 1\nstderr: request timed out"))
         assertNull(plain.blocked("shell:{\"command\":\"d\"}"))
     }
+
+    @Test fun `read only recovery allowed while class tripped exact still blocked`() {
+        val loop = DeterministicToolFailureLoop()
+        fun fail(cmd: String) = ToolResult(false, "exit code: 1\nstderr: boom",
+            error = ToolError("shell_exit", ToolRetryability.AFTER_CHANGE, "change it"))
+        for (cmd in listOf("make a", "make b", "make c"))
+            loop.record("shell:{\"command\":\"$cmd\"}", fail(cmd))
+        // Varied read-only recovery call passes the class breaker.
+        assertNull(loop.blockedAttempt("shell:{\"command\":\"ls -la\"}",
+            allowReadOnlyRecovery = true))
+        // Varied mutating call is blocked.
+        assertNotNull(loop.blockedAttempt("shell:{\"command\":\"make d\"}"))
+        // Successful different-tool recovery resets breaker and global count.
+        loop.record("list_dir:{\"path\":\".\"}", ToolResult(true, "entries"))
+        assertNull(loop.blocked("shell:{\"command\":\"make d\"}"))
+        assertEquals(0, loop.globalFailureCount())
+    }
+
+    @Test fun `global retry cap is hard bounded and resets on different tool success`() {
+        val loop = DeterministicToolFailureLoop()
+        // Varied tools/classes so only the global cap can trip.
+        repeat(DeterministicToolFailureLoop.MAX_GLOBAL_FAILURES) { i ->
+            loop.record("tool$i:{\"n\":$i}", ToolResult(false, "failure $i",
+                error = ToolError("class_$i", ToolRetryability.AFTER_CHANGE)))
+        }
+        assertEquals(DeterministicToolFailureLoop.MAX_GLOBAL_FAILURES, loop.globalFailureCount())
+        val blocked = loop.blockedAttempt("shell:{\"command\":\"make\"}")!!
+        assertEquals("global_retry_cap", blocked.errorClass)
+        assertTrue(DeterministicToolFailureLoop.blockedResult("shell", blocked).output
+            .contains("already failed ${DeterministicToolFailureLoop.MAX_GLOBAL_FAILURES} times"))
+        // Read-only recovery still allowed at the cap.
+        assertNull(loop.blockedAttempt("list_dir:{\"path\":\".\"}",
+            allowReadOnlyRecovery = true))
+        loop.record("list_dir:{\"path\":\".\"}", ToolResult(true, "entries"))
+        assertEquals(0, loop.globalFailureCount())
+        assertNull(loop.blockedAttempt("shell:{\"command\":\"make\"}"))
+    }
+
+    @Test fun `same command new failure signature is a new streak`() {
+        val loop = DeterministicToolFailureLoop()
+        val sig = "shell:{\"command\":\"make\"}"
+        fun fail(text: String) = ToolResult(false, text,
+            error = ToolError("shell_exit", ToolRetryability.AFTER_CHANGE))
+        assertEquals(1, loop.record(sig, fail("exit code: 1\nstderr: first"))?.count)
+        assertEquals(1, loop.record(sig, fail("exit code: 2\nstderr: second"))?.count)
+        assertEquals(2, loop.record(sig, fail("exit code: 2\nstderr: second"))?.count)
+    }
+
 }

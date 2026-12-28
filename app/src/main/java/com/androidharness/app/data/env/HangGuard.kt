@@ -287,7 +287,7 @@ class HangWatchdog(
  * a process that ignores TERM.
  */
 object KillEscalation {
-    const val DEFAULT_GRACE_MS = 2_000L
+    const val DEFAULT_GRACE_MS = 500L
 
     /**
      * Runs [signalAll] with SIGTERM, waits up to [graceMs] for [alive] to

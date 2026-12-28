@@ -428,4 +428,71 @@ class ShellScriptSyntaxGuardTest {
         assertTrue(ok(0, "note: the Traceback word in prose"))
         assertNull(stderrErrorFooter(0, "note: the Traceback word in prose"))
     }
+
+    @Test
+    fun `media store content delete warning matches wrapped quoted forms`() {
+        val forms = listOf(
+            "content delete --uri content://media/external/images/media/1",
+            "cmd content delete --user 0 --uri content://media/external/file/2",
+            "su -c 'content delete --uri content://media/external/images/media/1'",
+            "su -c \"cmd content delete --uri=\\\"content://media/external/file/3\\\"\"",
+            "sh -c 'content delete --uri content://media%2Fexternal%2Ffile%2F4'",
+        )
+        for (form in forms) {
+            val warning = ShellScriptSyntaxGuard.mediaStoreContentDeleteWarning(form)
+            assertTrue(form, warning != null && warning.contains("deletes the real file"))
+            assertTrue(form, warning!!.contains("never index-only"))
+            // Runtime stderr insertion before the segment, not prompt text.
+            val prepared = prepare(form)
+            assertTrue(form, prepared.contains(">&2;"))
+            assertTrue(form, prepared.indexOf("deletes the real file") <
+                prepared.lastIndexOf("content delete"))
+        }
+        assertNull(ShellScriptSyntaxGuard.mediaStoreContentDeleteWarning(
+            "content query --uri content://media/external/images/media"))
+        assertNull(ShellScriptSyntaxGuard.mediaStoreContentDeleteWarning(
+            "content delete --uri content://com.example.provider/items/1"))
+    }
+
+    @Test
+    fun `sqlite trigger guard warns before mutation on any database`() {
+        val cmd = "python3 -c \"import sqlite3; c=sqlite3.connect('/data/x/other.db'); " +
+            "c.execute('delete from files where id=1')\""
+        val warning = ShellScriptSyntaxGuard.sqliteTriggerGuardWarning(cmd)!!
+        assertTrue(warning, warning.contains("sqlite_master"))
+        assertTrue(warning, warning.contains("_INSERT/_UPDATE/_DELETE"))
+        assertTrue(warning, warning.contains("create_function"))
+        assertTrue(warning, warning.contains("stock sqlite3 CLI cannot"))
+        assertTrue(warning, warning.contains("offline copy"))
+        val prepared = prepare(cmd)
+        assertTrue(prepared, prepared.contains("sqlite_master"))
+        assertTrue(prepared, prepared.contains("mode=ro"))
+        assertTrue(prepared.indexOf("trigger guard") < prepared.indexOf("delete from"))
+        // Relative-path database and UPDATE form also guard.
+        assertTrue(ShellScriptSyntaxGuard.sqliteTriggerGuardWarning(
+            "sqlite3 notes.db \"update t set x=1\"") != null)
+        // Read-only inspection does not warn.
+        assertNull(ShellScriptSyntaxGuard.sqliteTriggerGuardWarning(
+            "sqlite3 /data/x/other.db \"select name from sqlite_master where type='trigger'\""))
+    }
+
+    @Test
+    fun `dependent chain guard prefers explicit and chaining over pipefail`() {
+        val simple = ShellScriptSyntaxGuard.withDependentChainGuard(
+            "#!/system/bin/sh\nmkdir -p out\ncp a out/a\nchmod 755 out/a\n")
+        assertEquals("#!/system/bin/sh\nmkdir -p out &&\ncp a out/a &&\nchmod 755 out/a\n", simple)
+        assertFalse(simple.contains("pipefail"))
+        val complex = ShellScriptSyntaxGuard.withDependentChainGuard(
+            "#!/system/bin/sh\nif [ -f x ]; then\n  cp x y\nfi\ncp y z\n")
+        assertTrue(complex, complex.startsWith("#!/system/bin/sh\nset -e\n"))
+        assertFalse(complex.contains("pipefail"))
+        // Already guarded / single stage / exit-capturing scripts unchanged.
+        assertEquals("set -e\ncp a b\ncp c d\n",
+            ShellScriptSyntaxGuard.withDependentChainGuard("set -e\ncp a b\ncp c d\n"))
+        assertEquals("cp a b\n",
+            ShellScriptSyntaxGuard.withDependentChainGuard("cp a b\n"))
+        assertEquals("cp a b\necho \$?\n",
+            ShellScriptSyntaxGuard.withDependentChainGuard("cp a b\necho \$?\n"))
+    }
+
 }

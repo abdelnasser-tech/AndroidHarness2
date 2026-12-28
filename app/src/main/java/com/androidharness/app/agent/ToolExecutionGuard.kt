@@ -87,7 +87,13 @@ internal object ToolExecutionGuard {
             emitEvent(AgentEvent.ToolMessageCommitted(ChatMessage(role = Role.TOOL, text = result.output,
                 toolCallId = call.id, toolName = call.name, isError = !result.ok)))
         }
-        deterministicFailures.blockedAttempt(signature)?.let { previous ->
+        val preTool = registry.get(call.name)
+        val preArgs = runCatching { json.parseToJsonElement(call.argumentsJson).jsonObject }
+            .getOrElse { kotlinx.serialization.json.JsonObject(emptyMap()) }
+        val readOnlyRecovery = preTool?.isReadOnly == true ||
+            preTool?.isReadOnlyCall(preArgs) == true ||
+            ReadOnlyToolCallPolicy.eligible(call, preTool?.isReadOnly)
+        deterministicFailures.blockedAttempt(signature, allowReadOnlyRecovery = readOnlyRecovery)?.let { previous ->
             val blocked = DeterministicToolFailureLoop.blockedResult(call.name, previous)
             activitySink()?.invoke(sessionId, AgentEvent.ToolLoopState(
                 call.name, previous.count,

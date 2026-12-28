@@ -77,11 +77,13 @@ internal object ShellScriptSyntaxGuard {
             val guard = analyze(segment, tokens, nextOp, command, cwd, prevTokens, heredocs)
             if (guard != null) insertions += guard
             flockWarning(segment, tokens, nextOp)?.let { insertions += it }
+            mediaStoreDeleteWarning(segment, command)?.let { insertions += it }
             bootDirBackupWarning(segment, tokens)?.let { insertions += it }
             selfMatchWarning(segment, tokens, command)?.let { insertions += it }
             if (tokens.isNotEmpty()) prevTokens = tokens
         }
         cmdlineArgv0Warning(command, segments, heredocs)?.let { insertions += it }
+        sqliteTriggerWarning(command, segments)?.let { insertions += it }
         if (insertions.isEmpty()) return command
         val sb = StringBuilder(command)
         for ((offset, text) in insertions.sortedByDescending { it.first }) {
@@ -108,7 +110,9 @@ internal object ShellScriptSyntaxGuard {
         }
         return "\n[note: shell script edited; run $check before executing it. " +
             "An inline # comment inside a case/if block comments out the rest of " +
-            "that line, including ;; or fi/done.]"
+            "that line, including ;; or fi/done. Dependent stages joined by ;/newline " +
+            "should use explicit && chaining (preferred) or set -e so an early failure " +
+            "is not masked; do not rely on set -o pipefail, which varies across mksh/BusyBox.]"
     }
 
     /**
@@ -233,6 +237,134 @@ internal object ShellScriptSyntaxGuard {
         }.orEmpty()
         val insertion = "{ $missing${check.command} || { echo '${note.replace("'", "'\\''")}' >&2; false; }; } && "
         return insertAt to insertion
+    }
+
+
+    /**
+     * Advisory: MediaStore content delete removes the real media file,
+     * never only the index row. Runtime stderr warning only; execution
+     * semantics and frozen prompt/schema bytes are unchanged. Matching
+     * unwraps quoted/wrapped forms (su -c '...', sh -c "...", --uri=,
+     * quoted or percent-encoded URIs) before looking for the delete.
+     */
+    internal fun mediaStoreContentDeleteWarning(command: String): String? {
+        val normalized = command
+            .replace("\\\"", "\"").replace("\\'", "'")
+            .replace(Regex("(?i)%3a"), ":").replace(Regex("(?i)%2f"), "/")
+            .replace(Regex("\\s+"), " ")
+        val hit = Regex(
+            """(?i)\b(cmd\s+)?content\s+delete\b[^;&|]*--uri[=\s]+['"]?content://[^'"\s;&|]*media"""
+        ).containsMatchIn(normalized) ||
+            Regex("""(?i)\b(cmd\s+)?content\s+delete\b[^;&|]*['"]?content://media\b""")
+                .containsMatchIn(normalized)
+        if (!hit) return null
+        return "[note: MediaStore content delete deletes the real file, never index-only. " +
+            "Do not use it to purge stale MediaStore rows; verify the exact URI and backup first.]"
+    }
+
+    private fun mediaStoreDeleteWarning(segment: Segment, command: String): Pair<Int, String>? {
+        val text = command.substring(segment.start, segment.end)
+        val note = mediaStoreContentDeleteWarning(text) ?: return null
+        val at = segment.start + text.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+        return at to "echo '${note.replace("'", "'\\''")}' >&2; "
+    }
+
+    /** Database path named in a command, if one is plainly visible. Any
+     *  database counts, not only MediaStore: absolute or relative paths
+     *  ending .db/.sqlite/.sqlite3, quoted or bare. */
+    internal fun sqliteDatabasePath(command: String): String? =
+        Regex("""(?i)['"]?((?:/|\./|\.\./)?[^\s'"<>;|&]+\.(?:db|sqlite|sqlite3))['"]?""")
+            .find(command)?.groupValues?.get(1)
+
+    internal fun sqliteMutation(command: String): Boolean =
+        Regex("""(?i)\b(delete\s+from|update\s+(?:or\s+\w+\s+)?["'`\[]?[A-Za-z_][A-Za-z0-9_]*["'`\]]?\s+set)\b""")
+            .containsMatchIn(command)
+
+    /**
+     * Pure warning text for a SQLite delete/update on any database.
+     * Trigger names are filled in by the runtime inspection below when a
+     * database path is visible; this text is the fallback and the
+     * unit-test surface.
+     */
+    internal fun sqliteTriggerGuardWarning(command: String): String? {
+        if (!sqliteMutation(command)) return null
+        val db = sqliteDatabasePath(command)
+        if (db == null && !Regex("""(?i)\b(sqlite3|sqlite)\b""").containsMatchIn(command)) return null
+        return "[note: SQLite delete/update guard: inspect sqlite_master triggers " +
+            "referencing _INSERT/_UPDATE/_DELETE before mutating" +
+            (db?.let { " $it" } ?: "") +
+            "; provider triggers can call custom functions and fail or delete real files. " +
+            "Python sqlite3 can register opt-in no-op custom-function hooks " +
+            "(create_function) on an offline copy only; the stock sqlite3 CLI cannot " +
+            "register custom functions, so trigger calls fail there. Never add no-op " +
+            "handlers to the live database.]"
+    }
+
+    private fun sqliteTriggerWarning(command: String, segments: List<Segment>): Pair<Int, String>? {
+        val fallback = sqliteTriggerGuardWarning(command) ?: return null
+        val segment = segments.firstOrNull { it.prevOp !in setOf("|", "|&", "||") } ?: return null
+        val at = segment.start + command.substring(segment.start, segment.end)
+            .indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+        val db = sqliteDatabasePath(command)
+        if (db == null) {
+            return at to "echo '${fallback.replace("'", "'\\''")}' >&2; "
+        }
+        // Read-only inspection in the same tier/cwd/privilege as the
+        // mutation, inserted before it runs. It warns with trigger names
+        // and never blocks: a missing python3 or unreadable DB falls back
+        // to the generic note. instr() avoids LIKE-escape variance.
+        val py = "import sqlite3,sys,urllib.parse; " +
+            "p=sys.argv[1]; " +
+            "c=sqlite3.connect('file:'+urllib.parse.quote(p)+'?mode=ro',uri=True); " +
+            "rows=c.execute(\"select name from sqlite_master where type='trigger' and \" +" +
+            "\"(instr(upper(name),'_INSERT')>0 or instr(upper(name),'_UPDATE')>0 \" +" +
+            "\"or instr(upper(name),'_DELETE')>0 or instr(upper(coalesce(sql,'')),'_INSERT')>0 \" +" +
+            "\"or instr(upper(coalesce(sql,'')),'_UPDATE')>0 or instr(upper(coalesce(sql,'')),'_DELETE')>0) \" +" +
+            "\"order by name\").fetchall(); " +
+            "print('[note: SQLite trigger guard for '+p+': triggers referencing _INSERT/_UPDATE/_DELETE: '+(', '.join(r[0] for r in rows) if rows else 'none found')+'. Python sqlite3 can register opt-in no-op create_function hooks on an offline copy only; stock sqlite3 CLI cannot register custom functions. Never add no-op handlers to the live database.]',file=sys.stderr)"
+        val snippet = "{ python3 -c '${py.replace("'", "'\\''")}' '${db.replace("'", "'\\''")}' || " +
+            "echo '${fallback.replace("'", "'\\''")}' >&2; }; "
+        return at to snippet
+    }
+
+    /**
+     * Generated-script default for dependent stages. Explicit && chaining
+     * is preferred for simple stage lists; set -e is the fallback for
+     * scripts with control flow. Never set -o pipefail: support and
+     * semantics vary across mksh/BusyBox builds. Scripts that already
+     * set -e, capture $?, or have a single stage are returned unchanged.
+     */
+    internal fun withDependentChainGuard(script: String): String {
+        if (Regex("""(?m)^\s*set\s+-[A-Za-z]*e\b""").containsMatchIn(script)) return script
+        if ("\$?" in script) return script
+        val lines = script.lines()
+        val shebang = lines.firstOrNull()?.takeIf { it.startsWith("#!") }
+        val bodyLines = if (shebang != null) lines.drop(1) else lines
+        val stages = bodyLines.map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .flatMap { line -> line.split(';').map { it.trim() }.filter { it.isNotEmpty() } }
+        if (stages.size < 2) return script
+        val simple = bodyLines.none { line ->
+            val t = line.trim()
+            t.startsWith("#") ||
+                Regex("""^(if|then|else|elif|fi|for|while|until|do|done|case|esac|function)\b""")
+                    .containsMatchIn(t) ||
+                t.endsWith("\\") || t.endsWith(";;") || "<<" in t ||
+                Regex("""(^|\s)&($|\s)""").containsMatchIn(t) ||
+                t.contains("||") || t.contains("&&") ||
+                // A semicolon inside quotes is data, not a stage split.
+                ((';' in t) && ('\'' in t || '"' in t))
+        }
+        if (simple) {
+            val chained = stages.joinToString(" &&\n")
+            return listOfNotNull(shebang, chained).joinToString("\n") +
+                if (script.endsWith("\n")) "\n" else ""
+        }
+        return if (shebang != null) {
+            (listOf(shebang, "set -e") + bodyLines).joinToString("\n")
+        } else {
+            "set -e\n" + script
+        }
     }
 
     /**

@@ -315,6 +315,9 @@ internal class DeterministicToolFailureLoop {
         val classScope: Boolean = false,
         val retryable: ToolRetryability = ToolRetryability.UNKNOWN,
         val nextAction: String? = null,
+        /** Normalized failure text fingerprint; same command with a new
+         *  failure signature is a new streak, not a repeat. */
+        val failureSignature: String = "",
         /** Record order, to pick the freshest matching class streak. */
         val sequence: Long = 0,
     ) {
@@ -325,6 +328,8 @@ internal class DeterministicToolFailureLoop {
     private val states = mutableMapOf<String, State>()
     private val classStates = mutableMapOf<String, State>()
     private var sequence = 0L
+    private var globalFailures = 0
+    private var lastFailureTool: String? = null
 
     /** Exact state if armed, else an armed class streak this call matches. */
     private fun matchingLocked(signature: String): Pair<String, State>? {
@@ -354,8 +359,25 @@ internal class DeterministicToolFailureLoop {
      * still retried the identical call; an unchanged message invites an
      * unchanged retry.
      */
-    fun blockedAttempt(signature: String): State? = synchronized(lock) {
-        val (key, state) = matchingLocked(signature) ?: return null
+    fun blockedAttempt(signature: String, allowReadOnlyRecovery: Boolean = false): State? = synchronized(lock) {
+        val (key, state) = matchingLocked(signature) ?: run {
+            if (globalFailures < MAX_GLOBAL_FAILURES) return null
+            val tool = toolOfSignature(signature)
+            val global = State(
+                count = globalFailures, errorClass = "global_retry_cap",
+                hint = "Global retry cap reached after $MAX_GLOBAL_FAILURES deterministic failures. " +
+                    "Use a read-only recovery step or a different tool before retrying.",
+                threshold = MAX_GLOBAL_FAILURES, classScope = true,
+                retryable = ToolRetryability.AFTER_CHANGE,
+                nextAction = "use a read-only recovery step or a different tool",
+            )
+            if (allowReadOnlyRecovery) return null
+            classStates["tool:$tool:global_retry_cap"] = global
+            return global
+        }
+        // A different read-only call is the recovery path, not a retry.
+        // The identical exact call remains blocked.
+        if (allowReadOnlyRecovery && state.classScope) return null
         val next = state.copy(blockedAttempts = state.blockedAttempts + 1)
         if (state.classScope) classStates[key] = next else states[key] = next
         next
@@ -366,10 +388,25 @@ internal class DeterministicToolFailureLoop {
 
     fun record(signature: String, result: ToolResult): State? {
         if (result.ok) {
-            // Progress: class streaks reset (see class doc). The exact
-            // state for a different signature is untouched; this
-            // signature succeeding clears its own failure count.
-            synchronized(lock) { states.remove(signature); classStates.clear() }
+            synchronized(lock) {
+                val successTool = toolOfSignature(signature)
+                val armedOtherTool = states.any { (sig, state) ->
+                    state.armed && toolOfSignature(sig) != successTool
+                } || classStates.values.any { it.armed } ||
+                    globalFailures >= MAX_GLOBAL_FAILURES ||
+                    (globalFailures > 0 && lastFailureTool != null && lastFailureTool != successTool)
+                states.remove(signature)
+                classStates.clear()
+                if (armedOtherTool) {
+                    // Successful different-tool recovery resets the armed
+                    // breaker and its bounded global retry counter.
+                    states.entries.removeIf { (sig, state) ->
+                        state.armed && toolOfSignature(sig) != successTool
+                    }
+                    globalFailures = 0
+                    lastFailureTool = null
+                }
+            }
             return null
         }
         val errorClass = toolErrorClass(result) ?: return null
@@ -395,17 +432,22 @@ internal class DeterministicToolFailureLoop {
                 else ToolRetryability.AFTER_CHANGE
         val nextAction = result.error?.nextAction?.trim()?.takeIf { it.isNotEmpty() }
         val threshold = if (retryable == ToolRetryability.NEVER) 1 else 2
+        val failureSignature = failureSignature(result)
         return synchronized(lock) {
+            globalFailures++
+            lastFailureTool = toolOfSignature(signature)
             val order = ++sequence
             val previous = states[signature]
-            val next = if (previous?.errorClass == errorClass)
+            val next = if (previous?.errorClass == errorClass &&
+                previous.failureSignature == failureSignature)
                 previous.copy(count = previous.count + 1, hint = hint,
                     targetPath = target ?: previous.targetPath,
                     threshold = threshold, retryable = retryable,
                     nextAction = nextAction ?: previous.nextAction, sequence = order)
             else State(1, errorClass, hint, targetPath = target,
                 threshold = threshold, retryable = retryable,
-                nextAction = nextAction, sequence = order)
+                nextAction = nextAction, sequence = order,
+                failureSignature = failureSignature)
             states[signature] = next
             // Class streak: structured failures only. Plain text can
             // be shell stderr impersonating a class; a typed code is
@@ -431,7 +473,18 @@ internal class DeterministicToolFailureLoop {
     }
 
     fun clear(signature: String) = synchronized(lock) { states.remove(signature) }
-    fun invalidate() = synchronized(lock) { states.clear(); classStates.clear() }
+    fun invalidate() = synchronized(lock) {
+        states.clear(); classStates.clear(); globalFailures = 0; lastFailureTool = null
+    }
+
+    internal fun globalFailureCount(): Int = synchronized(lock) { globalFailures }
+
+    private fun failureSignature(result: ToolResult): String {
+        val normalized = result.output.lineSequence().take(3).joinToString(" ")
+            .lowercase().replace(Regex("[0-9]+"), "#")
+            .replace(Regex("\\s+"), " ").trim().take(200)
+        return (result.error?.code ?: "") + "|" + normalized.hashCode().toString(16)
+    }
 
     /**
      * A successful state-changing call ran. Clear only failures it could
@@ -464,6 +517,8 @@ internal class DeterministicToolFailureLoop {
     fun count(signature: String): Int = synchronized(lock) { states[signature]?.count ?: 0 }
 
     companion object {
+        const val MAX_GLOBAL_FAILURES = 12
+
         fun blockedResult(toolName: String, state: State): ToolResult = ToolResult(
             false,
             // Count clamped at the blocking threshold: parallel
@@ -474,7 +529,7 @@ internal class DeterministicToolFailureLoop {
             // is the pre-existing ignored-breaker signal).
             (if (state.classScope) {
                 val subject = state.targetPath?.let { "calls for $it" } ?: "$toolName calls"
-                "Loop breaker: $subject already failed ${minOf(state.count, 3)} times " +
+                "Loop breaker: $subject already failed ${minOf(state.count, if (state.errorClass == "global_retry_cap") MAX_GLOBAL_FAILURES else 3)} times " +
                     "with the same failure (${plainErrorClass(state.errorClass)}), " +
                     "so this $toolName call was not run. ${state.hint} " +
                     "A successful recovery step with a different tool, or a state change, " +
@@ -523,6 +578,7 @@ internal class DeterministicToolFailureLoop {
             "permission_denied" -> "permission was denied"
             "timeout" -> "it timed out"
             "dns" -> "the host name did not resolve"
+            "global_retry_cap" -> "the global retry cap was reached"
             else -> "the same failure each time"
         }
     }

@@ -8,6 +8,42 @@ import java.util.concurrent.TimeUnit
  * service and the in-app router): identical copies lived in both classes.
  */
 
+/**
+ * Per-command shell isolation. Every foreground/background shell already
+ * starts under setsid, so it owns a session and process group that Stop and
+ * timeout can reap with SIGTERM then SIGKILL. The wrapper also ignores
+ * SIGINT before exec: ignored dispositions survive exec, so a provider or
+ * child process signalling its old session cannot interrupt the tool shell
+ * itself (device incident: stopping MediaProvider SIGINTed the root shell
+ * and the loop breaker then blocked recovery). Explicit Stop still works
+ * because it signals the child process group with TERM/KILL, never INT.
+ */
+internal object ShellIsolation {
+    const val IGNORE_SIGINT = "trap '' INT"
+
+    /** Wrapper body for `setsid sh -c <body> sh <argv...>`. */
+    fun wrapperBody(prefix: String = "", execCommand: String = "exec \"\$@\""): String =
+        listOf(IGNORE_SIGINT, prefix.trim().trimEnd(';'), execCommand)
+            .filter { it.isNotBlank() }
+            .joinToString("; ")
+
+    /** Toybox fallback has no separate argv to exec; wrap the command text.
+     *  Without setsid the SIGINT ignore still applies; only the private
+     *  process group is unavailable, so Stop falls back to child/leader
+     *  signalling instead of -pgid. */
+    fun toyboxArgv(setsid: String?, command: String): List<String> =
+        listOfNotNull(setsid, "sh", "-c", "$IGNORE_SIGINT; exec sh -c \"\$@\"", "sh", command)
+
+    /** Full argv for a wrapped command; setsid omitted only when absent. */
+    fun argv(
+        setsid: String?,
+        shBin: String,
+        prefix: String,
+        command: List<String>,
+        execCommand: String = "exec \"\$@\"",
+    ): List<String> = listOfNotNull(setsid, shBin, "-c", wrapperBody(prefix, execCommand), "sh") + command
+}
+
 /** Live capture accounting for one gobbler thread. */
 internal class GobbleState {
     /** Total chars read, including any dropped past the cap. */
@@ -102,7 +138,7 @@ internal fun gobbleStream(
 internal fun joinGobblers(
     gobblers: List<Pair<Thread, GobbleState>>,
     idleMs: Long = 300,
-    maxMs: Long = 5_000,
+    maxMs: Long = 1_500,
 ) {
     val deadline = System.currentTimeMillis() + maxMs
     var lastTotal = gobblers.sumOf { it.second.totalChars }
@@ -121,27 +157,28 @@ internal fun joinGobblers(
     }
 }
 internal fun signalProcessGroup(pid: Int, signal: Int) {
+    // Primary route: one -pgid signal. The setsid wrapper makes the
+    // leader pid the pgid, so this reaches the whole command tree
+    // without spawning helper processes on the Stop path.
+    if (runCatching { android.system.Os.kill(-pid, signal) }.isSuccess) return
     val sig = "-$signal"
-    runCatching { android.system.Os.kill(-pid, signal) }
     val killBin = if (File("/system/bin/kill").exists()) "/system/bin/kill" else "kill"
-    runCatching {
-        val k = Runtime.getRuntime().exec(arrayOf(killBin, sig, "-$pid"))
-        k.waitFor(100, TimeUnit.MILLISECONDS)
+    fun boundedExec(argv: Array<String>) {
+        runCatching {
+            val proc = Runtime.getRuntime().exec(argv)
+            // Drain both pipes so a chatty helper cannot block on a full
+            // pipe and stall Stop; waits stay short and bounded.
+            Thread { runCatching { proc.inputStream.readBytes() } }.apply { isDaemon = true; start() }
+            Thread { runCatching { proc.errorStream.readBytes() } }.apply { isDaemon = true; start() }
+            if (!proc.waitFor(100, TimeUnit.MILLISECONDS)) proc.destroyForcibly()
+        }
     }
+    boundedExec(arrayOf(killBin, sig, "-$pid"))
     val pkillBin = if (File("/system/bin/pkill").exists()) "/system/bin/pkill" else "pkill"
-    runCatching {
-        val pkillS = Runtime.getRuntime().exec(arrayOf(pkillBin, sig, "-s", pid.toString()))
-        pkillS.waitFor(100, TimeUnit.MILLISECONDS)
-    }
-    runCatching {
-        val pkillP = Runtime.getRuntime().exec(arrayOf(pkillBin, sig, "-P", pid.toString()))
-        pkillP.waitFor(100, TimeUnit.MILLISECONDS)
-    }
+    boundedExec(arrayOf(pkillBin, sig, "-s", pid.toString()))
+    boundedExec(arrayOf(pkillBin, sig, "-P", pid.toString()))
     runCatching { android.system.Os.kill(pid, signal) }
-    runCatching {
-        val k = Runtime.getRuntime().exec(arrayOf(killBin, sig, pid.toString()))
-        k.waitFor(100, TimeUnit.MILLISECONDS)
-    }
+    boundedExec(arrayOf(killBin, sig, pid.toString()))
 }
 /**
  * SIGTERM the group, bounded grace, then SIGKILL what remains. A zombie
@@ -150,9 +187,18 @@ internal fun signalProcessGroup(pid: Int, signal: Int) {
  * whole grace waiting for a reap only the caller can do.
  */
 internal fun killProcessGroup(pid: Int, graceMs: Long = KillEscalation.DEFAULT_GRACE_MS) {
-    KillEscalation.terminate(
-        graceMs = graceMs,
+    val neededKill = KillEscalation.terminate(
+        graceMs = graceMs.coerceIn(300L, 500L),
         signalAll = { signal -> signalProcessGroup(pid, signal) },
         alive = { HangGuard.groupHasLive(pid) },
     )
+    if (neededKill) {
+        // Bounded post-KILL reap check: Stop must not report done while
+        // a group member is still live, and must not hang on an
+        // uninterruptible (D-state) survivor either.
+        val deadline = System.currentTimeMillis() + 500L
+        while (HangGuard.groupHasLive(pid) && System.currentTimeMillis() < deadline) {
+            Thread.sleep(25L)
+        }
+    }
 }

@@ -66,19 +66,13 @@ class HarnessUserService() : IHarnessService.Stub() {
     ): Int = synchronized(commandLock) {
         if (!acceptingCommands) return@synchronized -1
         try {
-            val wrappedCmd = if (File("/system/bin/setsid").exists()) {
-                val shBin = if (File("/system/bin/sh").exists()) "/system/bin/sh" else "sh"
-                arrayOf(
-                    "/system/bin/setsid",
-                    shBin,
-                    "-c",
-                    ToolchainPathExports.ld() + "; exec \"\$@\"",
-                    "sh",
-                    *cmd,
-                )
-            } else {
-                cmd
-            }
+            val shBin = if (File("/system/bin/sh").exists()) "/system/bin/sh" else "sh"
+            val wrappedCmd = ShellIsolation.argv(
+                setsid = "/system/bin/setsid".takeIf { File(it).exists() },
+                shBin = shBin,
+                prefix = ToolchainPathExports.ld(),
+                command = cmd.toList(),
+            ).toTypedArray()
             val pb = ProcessBuilder(*wrappedCmd)
             pb.directory(dir?.let { File(it) })
             run {
@@ -138,7 +132,13 @@ class HarnessUserService() : IHarnessService.Stub() {
                     runCatching {
                         val pkill = Runtime.getRuntime().exec(
                             arrayOf("/system/bin/pkill", "-$signal", "-P", pid.toString()))
-                        pkill.waitFor(1, java.util.concurrent.TimeUnit.SECONDS)
+                        Thread { runCatching { pkill.inputStream.readBytes() } }
+                            .apply { isDaemon = true; start() }
+                        Thread { runCatching { pkill.errorStream.readBytes() } }
+                            .apply { isDaemon = true; start() }
+                        if (!pkill.waitFor(100, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                            pkill.destroyForcibly()
+                        }
                     }
                     for (targetPid in associated) signalTree(targetPid, signal)
                     runCatching { android.system.Os.kill(pid, signal) }
@@ -436,19 +436,13 @@ class HarnessUserService() : IHarnessService.Stub() {
         progress: CommandProgressState? = null,
     ): String {
         val process = try {
-            val wrappedCmd = if (File("/system/bin/setsid").exists()) {
-                val shBin = if (File("/system/bin/sh").exists()) "/system/bin/sh" else "sh"
-                arrayOf(
-                    "/system/bin/setsid",
-                    shBin,
-                    "-c",
-                    ToolchainPathExports.ld() + "; " + ToolchainPathExports.bin() + "; exec \"\$@\"",
-                    "sh",
-                    *cmd,
-                )
-            } else {
-                cmd
-            }
+            val shBin = if (File("/system/bin/sh").exists()) "/system/bin/sh" else "sh"
+            val wrappedCmd = ShellIsolation.argv(
+                setsid = "/system/bin/setsid".takeIf { File(it).exists() },
+                shBin = shBin,
+                prefix = ToolchainPathExports.ld() + "; " + ToolchainPathExports.bin(),
+                command = cmd.toList(),
+            ).toTypedArray()
             val pb = ProcessBuilder(*wrappedCmd)
             pb.directory(dir?.let { File(it) })
             run {
@@ -520,6 +514,7 @@ class HarnessUserService() : IHarnessService.Stub() {
             runCatching { process.inputStream.close() }
             runCatching { process.errorStream.close() }
             runCatching { process.outputStream.close() }
+            joinGobblers(listOf(out to outState, err to errState), idleMs = 100, maxMs = 500)
             reapZombies()
             throw e
         }

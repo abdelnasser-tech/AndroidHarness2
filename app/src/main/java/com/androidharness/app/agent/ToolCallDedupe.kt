@@ -40,22 +40,72 @@ internal object ReadOnlyToolCallPolicy {
 
     fun signature(call: ToolCallData): String {
         val normalized = runCatching {
-            canonical(Json.parseToJsonElement(call.argumentsJson))
+            canonical(Json.parseToJsonElement(call.argumentsJson), toolName = call.name)
         }.getOrDefault(call.argumentsJson.trim())
         return "${call.name}:$normalized"
+    }
+
+    /**
+     * Shell loop key: whitespace and a trailing separator do not make a
+     * retry a different command, and timeout budget does not change the
+     * failure identity. Access route stays in the key because root versus
+     * app shell is a real state change.
+     */
+    internal fun normalizeShellCommand(command: String): String {
+        // Strip comments and collapse whitespace outside quotes only:
+        // quoted text is data, and a # inside a token or ${#...} is not
+        // a comment. A comment starts at a token boundary outside quotes
+        // and runs to end of line.
+        val out = StringBuilder()
+        var quote: Char? = null
+        var escaped = false
+        var pendingSpace = false
+        var i = 0
+        while (i < command.length) {
+            val c = command[i]
+            if (quote != null) {
+                if (pendingSpace) { out.append(' '); pendingSpace = false }
+                out.append(c)
+                if (escaped) escaped = false
+                else if (c == '\\' && quote == '"') escaped = true
+                else if (c == quote) quote = null
+                i++
+                continue
+            }
+            when {
+                c == '#' && (pendingSpace || out.isEmpty() || out.last() in " \t\n;&|(") -> {
+                    while (i < command.length && command[i] != '\n') i++
+                }
+                c.isWhitespace() -> { pendingSpace = out.isNotEmpty(); i++ }
+                else -> {
+                    if (pendingSpace) { out.append(' '); pendingSpace = false }
+                    if (c == '\'' || c == '"') quote = c
+                    out.append(c)
+                    i++
+                }
+            }
+        }
+        return out.toString().trim().trimEnd(';', ' ')
     }
 
     // Trivially-different retries must not evade dedupe/loop-breaker:
     // 1 vs 1.0 vs 1e0, and path spellings ./x vs x vs x//y, are the same call.
     private val pathKeys = setOf("path", "file_path", "dir", "directory", "cwd", "filePath")
 
-    private fun canonical(element: JsonElement, key: String? = null): String = when (element) {
-        is JsonObject -> element.entries.sortedBy { it.key }
-            .joinToString(",", "{", "}") { "${JsonPrimitive(it.key)}:${canonical(it.value, it.key)}" }
-        is JsonArray -> element.joinToString(",", "[", "]") { canonical(it, key) }
+    private fun canonical(element: JsonElement, key: String? = null, toolName: String? = null): String = when (element) {
+        is JsonObject -> element.entries
+            .filterNot { toolName in setOf("shell", "shell_background", "device_owner_shell") &&
+                it.key in setOf("timeout", "timeout_seconds", "timeoutSeconds", "timeout_ms") }
+            .sortedBy { it.key }
+            .joinToString(",", "{", "}") { "${JsonPrimitive(it.key)}:${canonical(it.value, it.key, toolName)}" }
+        is JsonArray -> element.joinToString(",", "[", "]") { canonical(it, key, toolName) }
         is JsonPrimitive -> when {
-            element.isString -> JsonPrimitive(
-                if (key in pathKeys) normalizePath(element.content) else element.content).toString()
+            element.isString -> JsonPrimitive(when {
+                key in pathKeys -> normalizePath(element.content)
+                key == "command" && toolName in setOf("shell", "shell_background", "device_owner_shell") ->
+                    normalizeShellCommand(element.content)
+                else -> element.content
+            }).toString()
             else -> runCatching {
                 java.math.BigDecimal(element.content).stripTrailingZeros().toPlainString()
             }.getOrDefault(element.content)
@@ -101,6 +151,10 @@ internal object ReadOnlyToolCallPolicy {
         if ("$(" in text || "\${" in text || "||" in text || ";" in text) return false
         if (Regex("""\b(date|time|now|today)\b""").containsMatchIn(text.lowercase())) return false
         if (Regex("""(?<!&)&(?!&)""").containsMatchIn(text)) return false
+        // Chained/piped writes are never read-only recovery, even when
+        // the first stage reads: cat x | tee f, ls && cp a b.
+        if (Regex("""(?i)(^|[|&]\s*)(tee|cp|mv|rm|dd|install|ln|mkdir|touch|chmod|chown|truncate|shred)\b""")
+                .containsMatchIn(text)) return false
         val segments = text.split(Regex("""\s*(?:&&|\|)\s*""")).filter { it.isNotBlank() }
         return segments.isNotEmpty() && segments.all(::segmentReadOnly)
     }
@@ -109,19 +163,47 @@ internal object ReadOnlyToolCallPolicy {
         val tokens = tokenize(segment) ?: return false
         if (tokens.isEmpty()) return false
         var index = 0
-        while (index < tokens.size && Regex("""^[A-Za-z_][A-Za-z0-9_]*=""").containsMatchIn(tokens[index])) index++
+        while (index < tokens.size && Regex("""^[A-Za-z_][A-Za-z0-9_]*=""").containsMatchIn(tokens[index])) {
+            // Loader/interpreter env can turn a read verb into arbitrary
+            // code execution; never recovery-allowlist it.
+            val name = tokens[index].substringBefore('=')
+            if (name in setOf("LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT", "PYTHONPATH",
+                    "PYTHONSTARTUP", "NODE_OPTIONS", "BASH_ENV", "ENV", "ZDOTDIR")) return false
+            index++
+        }
         if (index >= tokens.size) return false
-        val verb = tokens[index].substringAfterLast('/')
+        // A relative-path verb is a workspace script wearing a read
+        // verb's name (./cat, bin/grep); only bare verbs and system or
+        // prefix absolute paths qualify.
+        val rawVerb = tokens[index]
+        if ('/' in rawVerb && !rawVerb.startsWith("/system/bin/") &&
+            !rawVerb.startsWith("/bin/") && !rawVerb.startsWith("/usr/bin/") &&
+            !rawVerb.contains("/files/usr/bin/") && !rawVerb.contains("/prefix/bin/")) return false
+        val verb = rawVerb.substringAfterLast('/')
         val rest = tokens.drop(index + 1)
         return when (verb) {
             "cat", "head", "tail", "wc", "ls", "stat", "file", "pwd",
             "sha256sum", "md5sum", "readlink", "realpath", "basename", "dirname" ->
                 rest.none { it in setOf("-i", "--in-place") }
-            "grep", "rg", "egrep", "fgrep" -> rest.none { it.startsWith("--pre") }
-            "sed" -> rest.any { it == "-n" || it.startsWith("-n") } && rest.none { it.startsWith("-i") }
+            "grep", "rg", "egrep", "fgrep" -> rest.none {
+                it.startsWith("--pre") || it.startsWith("--hostname-bin") ||
+                    it == "--write" || mutatingFlag(it)
+            }
+            // sed -n still writes via w/e commands and s///w; reject any
+            // script token carrying them, plus in-place editing.
+            "sed" -> rest.any { it == "-n" || it.startsWith("-n") } &&
+                rest.none { it.startsWith("-i") || it == "--in-place" } &&
+                rest.none { token ->
+                    Regex("""(^|[;{])\s*[we]\s+\S""").containsMatchIn(token) ||
+                        Regex("""s(.).*\1.*\1[0-9gp]*w""").containsMatchIn(token)
+                }
             "git" -> rest.firstOrNull() in setOf(
                 "status", "diff", "log", "show", "rev-parse", "branch", "ls-files", "describe",
-            ) && rest.none { it in setOf("-D", "-d", "--delete", "--force") }
+            ) && rest.none {
+                it in setOf("-D", "-d", "--delete", "--force") ||
+                    it.startsWith("--output") || it.startsWith("--ext-diff") ||
+                    it.startsWith("--textconv") || mutatingFlag(it)
+            }
             // Scripts are never assumed side-effect free. The one named
             // exception is an app-state snapshot, cached for seconds only.
             "sh", "bash" -> scriptReadOnly(rest, ".sh")

@@ -427,6 +427,9 @@ class ShellTierRouter(
             runCatching { process.inputStream.close() }
             runCatching { process.errorStream.close() }
             runCatching { process.outputStream.close() }
+            // Bounded final drain: cancellation must not hang on a pipe
+            // an escaped descendant still holds open.
+            joinGobblers(listOf(out to outState, err to errState), idleMs = 100, maxMs = 500)
         }
 
         return ShellRunResult(

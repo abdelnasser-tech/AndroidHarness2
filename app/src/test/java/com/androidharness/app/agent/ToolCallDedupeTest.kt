@@ -110,4 +110,28 @@ class ToolCallDedupeTest {
         assertEquals(10_000L, ReadOnlyToolCallPolicy.validityMs(
             call("shell", """{"command":"sh app-state.sh"}""")))
     }
+
+    @Test fun shellSignatureNormalizesWhitespaceAndComments() {
+        val a = ReadOnlyToolCallPolicy.signature(call("shell",
+            """{"command":"ls  -la   # list files\ncat x;","timeout_seconds":30}"""))
+        val b = ReadOnlyToolCallPolicy.signature(call("shell",
+            """{"command":"ls -la\ncat x","timeout_seconds":600}"""))
+        assertEquals(a, b)
+        // Quoted whitespace and # are data, not normalization targets.
+        assertEquals("echo 'a  # b'", ReadOnlyToolCallPolicy.normalizeShellCommand("echo   'a  # b'  # note"))
+        assertEquals("echo \${#arr[@]}", ReadOnlyToolCallPolicy.normalizeShellCommand("echo \${#arr[@]} # count"))
+    }
+
+    @Test fun readOnlyRecoveryRejectsChainedAndPipedWrites() {
+        assertFalse(ReadOnlyToolCallPolicy.shellReadOnly("cat x | tee out.txt"))
+        assertFalse(ReadOnlyToolCallPolicy.shellReadOnly("ls && cp a b"))
+        assertFalse(ReadOnlyToolCallPolicy.shellReadOnly("cat x | grep y && rm z"))
+        assertFalse(ReadOnlyToolCallPolicy.shellReadOnly("sed -n 'w out.txt' x"))
+        assertFalse(ReadOnlyToolCallPolicy.shellReadOnly("sed -n 's/a/b/w out.txt' x"))
+        assertFalse(ReadOnlyToolCallPolicy.shellReadOnly("git diff --output=out.patch"))
+        assertFalse(ReadOnlyToolCallPolicy.shellReadOnly("./cat x"))
+        assertFalse(ReadOnlyToolCallPolicy.shellReadOnly("LD_PRELOAD=/tmp/evil.so cat x"))
+        assertTrue(ReadOnlyToolCallPolicy.shellReadOnly("cat x | grep y | head -5"))
+    }
+
 }

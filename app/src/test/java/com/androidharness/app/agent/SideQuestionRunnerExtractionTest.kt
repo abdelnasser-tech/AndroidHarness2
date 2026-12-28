@@ -88,7 +88,7 @@ class SideQuestionRunnerExtractionTest {
     fun readOnlyGatingOrderIsUnchanged() {
         val runner = source("SideQuestionRunner.kt")
         val gates = listOf(
-            "failureLoop.blockedAttempt(signature)",
+            "failureLoop.blockedAttempt(signature, allowReadOnlyRecovery = true)",
             "val scoped = context.registry.get(call.name)",
             "if (!allows(scoped)) return ToolResult(false, refusal(call.name))",
             "if (runConfig?.denies(tool) == true)",

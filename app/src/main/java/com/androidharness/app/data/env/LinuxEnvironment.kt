@@ -1702,6 +1702,25 @@ class LinuxEnvironmentManager(
     }
 
     /**
+     * Background-job shell: same argv as [shellProcessBuilder], wrapped
+     * in setsid + SIGINT-ignore so Stop can reap the whole -pgid and a
+     * child signalling its old session cannot kill the wrapper. Not for
+     * the interactive terminal (Ctrl-C must keep working there) and not
+     * for argv handed to the root service, which wraps again itself.
+     */
+    fun backgroundShellProcessBuilder(command: String): ProcessBuilder {
+        val base = shellProcessBuilder(command)
+        val setsid = when {
+            File("/system/bin/setsid").exists() -> "/system/bin/setsid"
+            File("/usr/bin/setsid").exists() -> "/usr/bin/setsid"
+            else -> null
+        }
+        val shBin = if (File("/system/bin/sh").exists()) "/system/bin/sh" else "sh"
+        val argv = ShellIsolation.argv(setsid, shBin, "", base.command())
+        return ProcessBuilder(argv).apply { environment().putAll(base.environment()) }
+    }
+
+    /**
      * Starts [command] with the best available shell: linker-launched bash,
      * then direct bash, then toybox sh. Never throws; [fallbackUsed] reports
      * which tier ended up running.
@@ -1720,18 +1739,13 @@ class LinuxEnvironmentManager(
             val p = runCatching {
                 val bashPath = bashExecutable()!!.absolutePath
                 val binPath = File(prefix, "bin").absolutePath
-                val cmdList = if (setsid != null) {
-                    listOf(
-                        setsid,
-                        shBin,
-                        "-c",
-                        "export PATH=\"$binPath:\$PATH\"; exec \"$linker\" \"$bashPath\" -c \"\$@\"",
-                        "sh",
-                        script,
-                    )
-                } else {
-                    listOf(linker, bashPath, "-c", script)
-                }
+                val cmdList = ShellIsolation.argv(
+                    setsid = setsid,
+                    shBin = shBin,
+                    prefix = "export PATH=\"$binPath:\$PATH\"",
+                    command = listOf(script),
+                    execCommand = "exec \"$linker\" \"$bashPath\" -c \"\$@\"",
+                )
                 ProcessBuilder(cmdList)
                     .directory(cwd)
                     .apply { environment().putAll(processEnv()) }
@@ -1743,18 +1757,13 @@ class LinuxEnvironmentManager(
             val p = runCatching {
                 val bashPath = bashExecutable()!!.absolutePath
                 val binPath = File(prefix, "bin").absolutePath
-                val cmdList = if (setsid != null) {
-                    listOf(
-                        setsid,
-                        shBin,
-                        "-c",
-                        "export PATH=\"$binPath:\$PATH\"; exec \"$bashPath\" -c \"\$@\"",
-                        "sh",
-                        script,
-                    )
-                } else {
-                    listOf(bashPath, "-c", script)
-                }
+                val cmdList = ShellIsolation.argv(
+                    setsid = setsid,
+                    shBin = shBin,
+                    prefix = "export PATH=\"$binPath:\$PATH\"",
+                    command = listOf(script),
+                    execCommand = "exec \"$bashPath\" -c \"\$@\"",
+                )
                 ProcessBuilder(cmdList)
                     .directory(cwd)
                     .apply { environment().putAll(processEnv()) }
@@ -1762,11 +1771,7 @@ class LinuxEnvironmentManager(
             }.getOrNull()
             if (p != null) return p to ShellTier.LINUX
         }
-        val toyboxCmd = if (setsid != null) {
-            listOf(setsid, "sh", "-c", command)
-        } else {
-            listOf("sh", "-c", command)
-        }
+        val toyboxCmd = ShellIsolation.toyboxArgv(setsid, command)
         return ProcessBuilder(toyboxCmd).directory(cwd)
             .apply { environment().putAll(NON_INTERACTIVE_ENV) }
             .start() to ShellTier.TOYBOX

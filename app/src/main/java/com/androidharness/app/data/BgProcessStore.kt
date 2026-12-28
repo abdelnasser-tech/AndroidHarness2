@@ -173,7 +173,7 @@ class BgProcessStore(
             // No dispatch began; the app tier may safely be selected below.
         }
 
-        val process = linuxEnv.shellProcessBuilder(monitoredCommand)
+        val process = linuxEnv.backgroundShellProcessBuilder(monitoredCommand)
             .directory(cwd)
             // No stdin channel exists for a background job; an open pipe
             // would hang any command that reads stdin forever.
@@ -201,7 +201,7 @@ class BgProcessStore(
             appWorkspace = access.pinsAppUser(cwd),
             command = command,
             normal = {
-                val process = linuxEnv.shellProcessBuilder(monitored).directory(cwd)
+                val process = linuxEnv.backgroundShellProcessBuilder(monitored).directory(cwd)
                     .redirectInput(File("/dev/null"))
                     .redirectOutput(ProcessBuilder.Redirect.appendTo(log)).redirectErrorStream(true).start()
                 appProcesses[id] = process
@@ -474,7 +474,13 @@ class BgProcessStore(
                                 runCatching {
                                     val pkill = Runtime.getRuntime().exec(
                                         arrayOf("/system/bin/pkill", "-$signal", "-P", pid.toString()))
-                                    pkill.waitFor(1, TimeUnit.SECONDS)
+                                    Thread { runCatching { pkill.inputStream.readBytes() } }
+                                        .apply { isDaemon = true; start() }
+                                    Thread { runCatching { pkill.errorStream.readBytes() } }
+                                        .apply { isDaemon = true; start() }
+                                    if (!pkill.waitFor(100, TimeUnit.MILLISECONDS)) {
+                                        pkill.destroyForcibly()
+                                    }
                                 }
                                 runCatching { android.system.Os.kill(pid, signal) }
                             }

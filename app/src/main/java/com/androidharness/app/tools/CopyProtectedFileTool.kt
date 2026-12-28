@@ -53,16 +53,7 @@ class CopyProtectedFileTool(private val router: ShellTierRouter) : Tool {
             }
             dest.parentFile?.mkdirs()
             val appUid = android.os.Process.myUid()
-            // cp -a preserves bytes and links; ownership/mode are then handed
-            // back to the app UID so workspace tools can read the copy.
-            // chown/chmod are best-effort on shared storage, readability is
-            // verified below from the app UID either way.
-            val command = buildString {
-                if (overwrite && dest.exists()) append("rm -rf -- ").append(shellQuote(dest.path)).append(" && ")
-                append("cp -a -- ").append(shellQuote(source)).append(' ').append(shellQuote(dest.path))
-                append(" && chown -R ").append(appUid).append(':').append(appUid).append(' ').append(shellQuote(dest.path)).append(" 2>/dev/null")
-                append("; chmod -R u+rwX ").append(shellQuote(dest.path)).append(" 2>/dev/null; true")
-            }
+            val command = copyCommand(source, dest.path, appUid, overwrite && dest.exists())
             val res = router.run(command, root, 600_000, 20_000)
             if (res.exitCode != 0 || !dest.exists()) {
                 val detail = (res.rawStderr.ifBlank { res.rawOutput }).trim().take(500)
@@ -76,8 +67,16 @@ class CopyProtectedFileTool(private val router: ShellTierRouter) : Tool {
             if (!dest.canRead()) {
                 throw ToolFailure("Copied to $destination but the app UID still cannot read it; the source mode may exclude the owner. Retry, or copy a narrower path.")
             }
-            val bytes = if (dest.isDirectory) dest.walkTopDown().filter { it.isFile }.sumOf { it.length() } else dest.length()
-            ToolResult(true, "Copied $source -> $destination ($bytes bytes, binary-safe). Parse the workspace copy; the original was not modified.")
+            val bytes = if (dest.isDirectory) dest.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                else dest.length() + listOf("-wal", "-shm").sumOf { suffix ->
+                    File(dest.path + suffix).takeIf { it.isFile }?.length() ?: 0L
+                }
+            val resolved = resolvedSource(source, res.rawOutput)
+            val namespaceNote = if (resolved != source)
+                " Resolved through init mount namespace (user 0 scope only): $resolved (direct path failed; namespace route unlocked it)."
+            else ""
+            val sidecarNote = sidecarReport(source, res.rawOutput)
+            ToolResult(true, "Copied $source -> $destination ($bytes bytes, binary-safe).$namespaceNote$sidecarNote Parse the workspace copy; the original was not modified.")
         }
 
     companion object {
@@ -104,5 +103,90 @@ class CopyProtectedFileTool(private val router: ShellTierRouter) : Tool {
         }
 
         fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
+
+        /**
+         * Candidate sources in order. /data/data/<pkg> is a symlink farm
+         * that some root mount namespaces cannot traverse; init's
+         * namespace at /proc/1/root/data/user/0/<pkg> is the proven route.
+         * Explicit user 0 scope only: other Android users get no
+         * namespace fallback from this tool.
+         */
+        fun candidateSources(source: String): List<String> {
+            val clean = source.trim()
+            val normalized = when {
+                clean.startsWith("/data/data/") ->
+                    "/data/user/0/" + clean.removePrefix("/data/data/")
+                clean.startsWith("/data/user/0/") || clean.startsWith("/data/user_de/0/") -> clean
+                else -> null
+            }
+            val candidates = mutableListOf(clean)
+            if (normalized != null && !clean.startsWith("/proc/1/root/")) {
+                candidates += "/proc/1/root$normalized"
+            }
+            return candidates.distinct()
+        }
+
+        fun isDatabaseSource(source: String): Boolean {
+            val lower = source.lowercase()
+            return lower.endsWith(".db") || lower.endsWith(".sqlite") ||
+                lower.endsWith(".sqlite3") || lower.endsWith("/external.db") ||
+                lower.endsWith("/internal.db")
+        }
+
+        /**
+         * Copy command with namespace fallback and optional SQLite
+         * WAL/SHM sidecars. Sidecars are copied when present and reported
+         * absent when a checkpoint already folded them into the main file;
+         * absence never fails the copy. Markers ride stdout for reporting.
+         */
+        fun copyCommand(source: String, destPath: String, appUid: Int, removeDest: Boolean): String {
+            val candidates = candidateSources(source)
+            return buildString {
+                append("set -u; ")
+                if (removeDest) append("rm -rf -- ").append(shellQuote(destPath)).append(" || exit 1; ")
+                append("src=''; ")
+                for (candidate in candidates) {
+                    append("if [ -z \"\$src\" ] && cp -a -- ").append(shellQuote(candidate)).append(' ')
+                        .append(shellQuote(destPath)).append(" 2>/dev/null; then src=")
+                        .append(shellQuote(candidate)).append("; else rm -rf -- ").append(shellQuote(destPath)).append(" 2>/dev/null; fi; ")
+                }
+                append("[ -n \"\$src\" ] || { echo ").append(shellQuote("protected copy failed; tried " + candidates.joinToString(", ")))
+                    .append(" >&2; exit 1; }; ")
+                append("echo \"AH2_RESOLVED_SOURCE=\$src\"; ")
+                if (isDatabaseSource(source)) {
+                    for (suffix in listOf("-wal", "-shm")) {
+                        append("if [ -f \"\$src$suffix\" ]; then cp -a -- \"\$src$suffix\" ")
+                            .append(shellQuote(destPath + suffix))
+                            .append(" && echo 'AH2_SIDECAR$suffix=present' || echo 'AH2_SIDECAR$suffix=copy-failed'; ")
+                            .append("else echo 'AH2_SIDECAR$suffix=absent'; fi; ")
+                    }
+                }
+                append("chown -R ").append(appUid).append(':').append(appUid).append(' ')
+                    .append(shellQuote(destPath)).append(' ')
+                    .append(shellQuote(destPath + "-wal")).append(' ')
+                    .append(shellQuote(destPath + "-shm")).append(" 2>/dev/null; ")
+                append("chmod -R u+rwX ").append(shellQuote(destPath)).append(' ')
+                    .append(shellQuote(destPath + "-wal")).append(' ')
+                    .append(shellQuote(destPath + "-shm")).append(" 2>/dev/null; true")
+            }
+        }
+
+        fun resolvedSource(source: String, output: String): String =
+            output.lineSequence().firstOrNull { it.startsWith("AH2_RESOLVED_SOURCE=") }
+                ?.removePrefix("AH2_RESOLVED_SOURCE=")?.trim()?.takeIf { it.isNotEmpty() } ?: source
+
+        fun sidecarReport(source: String, output: String): String {
+            if (!isDatabaseSource(source)) return ""
+            fun state(suffix: String): String =
+                output.lineSequence().firstOrNull { it.startsWith("AH2_SIDECAR$suffix=") }
+                    ?.substringAfter('=')?.trim() ?: "unknown"
+            val wal = state("-wal")
+            val shm = state("-shm")
+            return " SQLite sidecars: -wal $wal, -shm $shm " +
+                "(absent is expected after a checkpoint and does not fail the copy). " +
+                "Warning: .db copied without checkpointing the source, so main file and " +
+                "sidecars are not an atomic snapshot; run integrity_check on the copy, " +
+                "or quiesce/checkpoint the source and recopy before trusting row counts."
+        }
     }
 }
