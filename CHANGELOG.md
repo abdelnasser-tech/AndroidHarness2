@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1-150 (versionCode 190)
+- Cache keepalive protection cliff fixed: when the repopulation tranche (8 pings / 2h) exhausts on a trailing full hit (>=99.5%), keepalive graduates into the normal caps (maxPings, 30h, per-chat budget plus reserve, $0.15/10h global, 3 chats) instead of stopping until the next main turn. repopulations stays 1 and a persisted protectionGraduated flag marks the regime, so a later eviction is still the second eviction and stops, never a second repopulation. Partial trailing hits keep the exhausted stop; budget and max-pings stops still bind at graduation. Forward spend still excludes the sunk repopulation ping via the baseline; that undercount is bounded by the same per-chat and global caps.
+- Task pill sync: a substantive final that leaves open items gets one silent stop-time hygiene round (ephemeral tail only) asking for a single todo_write reconciliation, verified work completed, genuinely unfinished work blocked or deferred, never falsely completed, and no second final. When no run is busy, an in_progress row renders stopped/stale (pause glyph, Stopped label) instead of active, with counts unchanged.
+- Frozen prompt, tool schemas, ordering, descriptions, and routing untouched. No new settings.
+
 ## 4.1-149 (versionCode 189)
 - Activity ticks no longer recompose ChatScreen root: streamingThinking, runActivity, and currentAction are stripped from root state like streamingText, narrow States feed only the thinking item and an extracted LiveAgentStatusBar restart scope. Verified consumers: status bar is the only runActivity/currentAction reader, thinking reads inside LazyColumn items or snapshotFlow.
 - ProviderDebug recording dot and SubagentPager status dot read stepped alpha in graphicsLayer draw phase instead of recomposing their Box every step.

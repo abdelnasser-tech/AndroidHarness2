@@ -783,15 +783,35 @@ internal fun keepalivePreFireGateReason(
     protectionPingsRemaining: Int,
     appVersionChanged: Boolean,
     noRetention: Boolean = false,
+    trailingHitPercent: Double = 0.0,
+    protectionGraduated: Boolean = false,
 ): String? {
-    if (repopulations > 0 && (protectionPingsRemaining <= 0 ||
-            (protectionEndsAt > 0 && now > protectionEndsAt))) {
+    // Protection-cliff fix (4.1-150): an exhausted tranche is not
+    // a stop when the trailing ping was a full hit. The prefix is
+    // proven warm, so graduate into the normal regime and let the
+    // ordinary caps (maxPings, 30h, per-chat budget with reserve,
+    // global cap at the caller) bind instead. repopulations stays
+    // 1: the one repopulation this idle period already spent is
+    // never refunded, so a later eviction is still the second
+    // eviction and stops. A partial trailing hit keeps the
+    // exhausted stop: active trimming may be under way and extra
+    // spend is not proven worthwhile.
+    val protectionExhausted = repopulations > 0 && !protectionGraduated &&
+        (protectionPingsRemaining <= 0 ||
+            (protectionEndsAt > 0 && now > protectionEndsAt))
+    if (protectionExhausted &&
+        trailingHitPercent < CacheKeepalivePolicy.FULL_HIT_PERCENT) {
         return "repopulation protection exhausted; awaiting next main turn"
     }
+    // Graduated (or graduating on this gate): normal caps, but the
+    // spent repopulation still counts for the eviction ceiling.
+    val inProtection = repopulations > 0 && !protectionGraduated &&
+        !protectionExhausted
     val current = evidence.fresh(now)
     if (current.evictionCeilingMinutes > 0 &&
         idleGapMinutes > current.evictionCeilingMinutes &&
-        repopulations >= CacheKeepalivePolicy.MAX_REPOPULATIONS_PER_IDLE) {
+        repopulations >= CacheKeepalivePolicy.MAX_REPOPULATIONS_PER_IDLE &&
+        !protectionExhausted && !protectionGraduated) {
         return "likely cold past learned eviction ceiling; awaiting next main turn"
     }
     if (appVersionChanged &&
@@ -807,13 +827,13 @@ internal fun keepalivePreFireGateReason(
     val affordable = if (economics.worstCachedPingCostUsd > 0.0) {
         ((budget - forward) / economics.worstCachedPingCostUsd).toInt()
     } else 0
-    if (repopulations == 0 &&
+    if (!inProtection && !protectionExhausted && !protectionGraduated &&
         idleGapMinutes > maxOf(if (noRetention) 0 else current.provenSurvivalMinutes, spacingMinutes) + 30 &&
         affordable < 4) {
         return "likely cold and protection unaffordable; awaiting next main turn"
     }
     // In protection, tranche caps replace ping/duration caps.
-    if (repopulations > 0) {
+    if (inProtection) {
         val reserve = CacheKeepalivePolicy.nextPingReserveUsd(economics, lastPingCostUsd)
         val protectBudget = minOf(budget,
             CacheKeepalivePolicy.PROTECT_MAX_PINGS * economics.worstCachedPingCostUsd)
@@ -836,6 +856,7 @@ internal data class KeepaliveAfterPingDecision(
     val protectionEndsAt: Long,
     val protectionPingsRemaining: Int,
     val protectionIntervalMinutes: Int,
+    val protectionGraduated: Boolean = false,
     val globalRetryAt: Long?,
     val capFraction: Double,
 )
@@ -861,16 +882,18 @@ internal fun keepaliveAfterPingDecision(
     priorProtectionEndsAt: Long,
     priorProtectionPingsRemaining: Int,
     globalEntries: List<Pair<Long, Double>>,
+    priorProtectionGraduated: Boolean = false,
     pingDetail: String,
     noRetention: Boolean = false,
 ): KeepaliveAfterPingDecision {
     val idleElapsed = ((now - startedAt).coerceAtLeast(0L) / 60_000L).toInt()
     val capFraction = CacheKeepalivePolicy.budgetFraction(
         idleElapsed, nextIntervalMinutes, fullHitStreak, evidence, now, noRetention)
+    var graduated = priorProtectionGraduated
     fun done(stop: String?, detail: String, repop: Int, baseline: Double,
              ends: Long, remaining: Int, interval: Int, retry: Long? = null) =
         KeepaliveAfterPingDecision(stop, detail, repop, baseline, ends,
-            remaining, interval, retry, capFraction)
+            remaining, interval, retry, capFraction, graduated)
     if (!measured) return done(
         "ping usage did not report cache; stopping keepalive rather than guessing retention",
         "ping usage did not report cache; stopping keepalive rather than guessing retention",
@@ -889,6 +912,7 @@ internal fun keepaliveAfterPingDecision(
     var interval = 0
     var detail = pingDetail
     if (evicted) {
+        graduated = false
         repopulations = priorRepopulations + 1
         baseline = totalCostUsdAfter
         ends = now + CacheKeepalivePolicy.PROTECTION_WINDOW_MS
@@ -906,18 +930,37 @@ internal fun keepaliveAfterPingDecision(
         } else {
             "cache had evicted, ping repopulated it; protecting repopulated prefix"
         }
-    } else if (priorRepopulations > 0) {
+    } else if (priorRepopulations > 0 && !priorProtectionGraduated) {
         remaining = (priorProtectionPingsRemaining - 1).coerceAtLeast(0)
         interval = nextIntervalMinutes
         if (remaining <= 0 || (ends > 0 && now > ends)) {
-            val d = "repopulation protection exhausted; awaiting next main turn"
-            return done(d, d, repopulations, baseline, ends, remaining, 0)
+            if (hitPercent < CacheKeepalivePolicy.FULL_HIT_PERCENT) {
+                val d = "repopulation protection exhausted; awaiting next main turn"
+                return done(d, d, repopulations, baseline, ends, remaining, 0)
+            }
+            // Trailing full hit at tranche expiry: the repopulated
+            // prefix is proven warm, so do not cliff-stop. Graduate
+            // to the normal caps below (maxPings, 30h, budget plus
+            // reserve, global) while repopulations stays 1, so a
+            // later eviction is still the second eviction and
+            // stops instead of repopulating again. The baseline
+            // stays, so forward spend excludes the sunk
+            // repopulation ping; that undercount is bounded by the
+            // same per-chat and global caps that bind from here.
+            graduated = true
+            ends = 0L
+            remaining = 0
         }
+    } else if (priorRepopulations > 0) {
+        // Already graduated: normal regime, repopulation spent.
+        interval = nextIntervalMinutes
+        ends = 0L
+        remaining = 0
     }
     val forward = CacheKeepalivePolicy.forwardSpentUsd(totalCostUsdAfter, baseline)
     val budget = CacheKeepalivePolicy.maxTotalCostUsd(
         economics, idleElapsed, nextIntervalMinutes, fullHitStreak, evidence, now, noRetention)
-    val stop = if (repopulations > 0) {
+    val stop = if (repopulations > 0 && !graduated) {
         val protectBudget = minOf(budget,
             CacheKeepalivePolicy.PROTECT_MAX_PINGS * economics.worstCachedPingCostUsd)
         if (forward + CacheKeepalivePolicy.nextPingReserveUsd(economics, lastCostUsd) >
@@ -939,7 +982,7 @@ internal fun keepaliveAfterPingDecision(
             globalEntries, now,
             CacheKeepalivePolicy.globalReserveUsd(economics, lastCostUsd), startedAt)
         val usable = retryAt?.takeIf {
-            repopulations == 0 || ends <= 0 || it <= ends }
+            repopulations == 0 || graduated || ends <= 0 || it <= ends }
         if (usable != null) {
             return done(null,
                 "global keepalive cost cap reached; rechecking when the spend window slides",
@@ -953,7 +996,8 @@ internal fun keepalivePhase(
     record: KeepaliveRecord, now: Long,
     noRetention: Boolean = record.noRetention,
 ): String = when {
-    record.repopulations > 0 && record.protectionPingsRemaining > 0 &&
+    record.repopulations > 0 && !record.protectionGraduated &&
+        record.protectionPingsRemaining > 0 &&
         (record.protectionEndsAt <= 0 || now <= record.protectionEndsAt) -> "protect"
     noRetention || (record.startedAt > 0 && now - record.startedAt <
         CacheKeepalivePolicy.DENSE_PHASE_MINUTES * 60_000L) -> "dense"
@@ -1191,7 +1235,8 @@ internal fun keepaliveShouldRearmTransient(
         ?: return false
     val startedAt = if (record.startedAt > 0) record.startedAt else record.lastMainAt
     if (startedAt <= 0) return false
-    if (record.repopulations > 0 && (record.protectionPingsRemaining <= 0 ||
+    if (record.repopulations > 0 && !record.protectionGraduated &&
+        (record.protectionPingsRemaining <= 0 ||
             (record.protectionEndsAt > 0 && now > record.protectionEndsAt))) {
         return false
     }
@@ -1200,7 +1245,7 @@ internal fun keepaliveShouldRearmTransient(
     val budget = CacheKeepalivePolicy.maxTotalCostUsd(
         economics, ((now - startedAt) / 60_000L).toInt(),
         record.currentIntervalMinutes, record.consecutiveFullHits, evidence, now)
-    if (record.repopulations > 0) {
+    if (record.repopulations > 0 && !record.protectionGraduated) {
         return forward + CacheKeepalivePolicy.nextPingReserveUsd(
             economics, record.lastCostUsd) <= minOf(budget,
             CacheKeepalivePolicy.PROTECT_MAX_PINGS *
@@ -2152,6 +2197,9 @@ internal data class KeepaliveRecord(
     val budgetBaselineUsd: Double = 0.0,
     val protectionEndsAt: Long = 0L,
     val protectionPingsRemaining: Int = 0,
+    /** Tranche exhausted on a trailing full hit: normal caps bind,
+     *  but the spent repopulation is not refunded. */
+    val protectionGraduated: Boolean = false,
     val lastPingRepopulated: Boolean = false,
     val lastScheduledGapMin: Int = -1,
     val lastActualGapMin: Int = -1,
@@ -2198,6 +2246,7 @@ internal data class KeepaliveRecord(
         put("budgetBaselineUsd", budgetBaselineUsd.takeIf { it.isFinite() } ?: 0.0)
         put("protectionEndsAt", protectionEndsAt)
         put("protectionPingsRemaining", protectionPingsRemaining)
+        put("protectionGraduated", protectionGraduated)
         put("lastPingRepopulated", lastPingRepopulated)
         put("lastScheduledGapMin", lastScheduledGapMin)
         put("lastActualGapMin", lastActualGapMin)
@@ -2259,6 +2308,7 @@ internal data class KeepaliveRecord(
                 protectionEndsAt = o.optLong("protectionEndsAt").coerceAtLeast(0L),
                 protectionPingsRemaining =
                     o.optInt("protectionPingsRemaining").coerceIn(0, 8),
+                protectionGraduated = o.optBoolean("protectionGraduated"),
                 lastPingRepopulated = o.optBoolean("lastPingRepopulated"),
                 lastScheduledGapMin = o.optInt("lastScheduledGapMin", -1),
                 lastActualGapMin = o.optInt("lastActualGapMin", -1),
@@ -3547,6 +3597,8 @@ class CacheKeepaliveManager(
             protectionPingsRemaining = record.protectionPingsRemaining,
             appVersionChanged = appVersionChanged(record),
             noRetention = record.noRetention,
+            trailingHitPercent = status.lastHitPercent,
+            protectionGraduated = record.protectionGraduated,
         )?.let { return stop(it, sessionId, record.generation) }
         val persisted = container.sessions.messages(sessionId)
         val capturedAt = if (record.capturedAt > 0) record.capturedAt else record.lastMainAt
@@ -3731,6 +3783,8 @@ class CacheKeepaliveManager(
             protectionPingsRemaining = record.protectionPingsRemaining,
             appVersionChanged = false,
             noRetention = record.noRetention,
+            trailingHitPercent = status.lastHitPercent,
+            protectionGraduated = record.protectionGraduated,
         )?.let { return stop(it, sessionId, record.generation) }
         val globalEntries = loadGlobalSpend()
         val globalSpent = keepaliveGlobalSpendUsd(
@@ -3873,7 +3927,8 @@ class CacheKeepaliveManager(
                 record.currentIntervalMinutes, record.consecutiveFullHits,
                 evidenceSnapshot, idleGapMinutes, record.repopulations,
                 record.protectionEndsAt, record.protectionPingsRemaining,
-                false, record.noRetention) == null &&
+                false, record.noRetention, status.lastHitPercent,
+                record.protectionGraduated) == null &&
                 keepaliveGlobalSpendUsd(
                     loadGlobalSpend(), System.currentTimeMillis()) +
                     CacheKeepalivePolicy.globalReserveUsd(
@@ -4025,6 +4080,10 @@ class CacheKeepaliveManager(
                     evidenceSnapshot, idleGapMinutes,
                     record.repopulations, record.protectionEndsAt,
                     record.protectionPingsRemaining, false, record.noRetention,
+                    if (observed != null && observed.inputTokens > 0) {
+                        observed.cachedInputTokens * 100.0 / observed.inputTokens
+                    } else status.lastHitPercent,
+                    record.protectionGraduated,
                 ) == null) {
                 if (updateRecord(record.copy(
                         state = "scheduled",
@@ -4141,8 +4200,13 @@ class CacheKeepaliveManager(
                         CacheKeepalivePolicy.DENSE_FALLBACK_MINUTES
                     } else CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES,
                     CacheKeepalivePolicy.evidenceCapMinutes(evidence, pingFinishedAt))
-            record.repopulations > 0 -> record.currentIntervalMinutes
-                .takeIf { it in 1..15 } ?: CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES
+            record.repopulations > 0 && !record.protectionGraduated &&
+                !(hit >= CacheKeepalivePolicy.FULL_HIT_PERCENT &&
+                    (record.protectionPingsRemaining - 1 <= 0 ||
+                        (record.protectionEndsAt > 0 &&
+                            pingFinishedAt > record.protectionEndsAt))) ->
+                record.currentIntervalMinutes
+                    .takeIf { it in 1..15 } ?: CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES
             else -> 0
         }
         val nextInterval = CacheKeepalivePolicy.nextIntervalMinutes(
@@ -4175,7 +4239,8 @@ class CacheKeepaliveManager(
             priorBudgetBaselineUsd = record.budgetBaselineUsd,
             priorProtectionEndsAt = record.protectionEndsAt,
             priorProtectionPingsRemaining = record.protectionPingsRemaining,
-            globalEntries = loadGlobalSpend(), pingDetail = pingDetail, noRetention = noRetention)
+            globalEntries = loadGlobalSpend(), pingDetail = pingDetail, noRetention = noRetention,
+            priorProtectionGraduated = record.protectionGraduated)
         val stopDetail = decision.stopDetail
         val globalRetryAt = decision.globalRetryAt
         val deferredForGlobalCap = globalRetryAt != null
@@ -4213,6 +4278,7 @@ class CacheKeepaliveManager(
             budgetBaselineUsd = decision.budgetBaselineUsd,
             protectionEndsAt = decision.protectionEndsAt,
             protectionPingsRemaining = decision.protectionPingsRemaining,
+            protectionGraduated = decision.protectionGraduated,
             lastPingRepopulated = measured &&
                 hit < CacheKeepalivePolicy.EVICTION_STOP_HIT_PERCENT,
             lastScheduledGapMin = scheduledGapMin,

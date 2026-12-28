@@ -55,13 +55,15 @@ class CacheKeepaliveTest {
         priorProtectionPingsRemaining: Int = 0,
         globalEntries: List<Pair<Long, Double>> = emptyList(),
         pingDetail: String = "ping detail",
+        priorProtectionGraduated: Boolean = false,
     ): KeepaliveAfterPingDecision = keepaliveAfterPingDecision(
         measured, hitPercent, idleGapMinutes, evidence,
         provenSurvivalMinutesBefore, pingsSentAfter, maxPingsSetting,
         startedAt, now, totalCostUsdAfter, lastCostUsd, economics,
         nextIntervalMinutes, fullHitStreak, priorRepopulations,
         priorBudgetBaselineUsd, priorProtectionEndsAt,
-        priorProtectionPingsRemaining, globalEntries, pingDetail)
+        priorProtectionPingsRemaining, globalEntries, pingDetail,
+        priorProtectionGraduated = priorProtectionGraduated)
 
     private fun preFire(
         economics: CacheKeepalivePolicy.Economics?,
@@ -80,11 +82,15 @@ class CacheKeepaliveTest {
         protectionEndsAt: Long = 0L,
         protectionPingsRemaining: Int = 0,
         appVersionChanged: Boolean = false,
+        trailingHitPercent: Double = 0.0,
+        protectionGraduated: Boolean = false,
     ): String? = keepalivePreFireGateReason(
         economics, pingsSent, maxPings, startedAt, now, totalCostUsd,
         budgetBaselineUsd, lastPingCostUsd, spacingMinutes, fullHitStreak,
         evidence, idleGapMinutes, repopulations, protectionEndsAt,
-        protectionPingsRemaining, appVersionChanged)
+        protectionPingsRemaining, appVersionChanged,
+        trailingHitPercent = trailingHitPercent,
+        protectionGraduated = protectionGraduated)
 
     @Test
     fun `economics gates to large Meta Ember 1_1 family only`() {
@@ -2783,8 +2789,72 @@ class CacheKeepaliveTest {
             priorProtectionEndsAt = now + 60 * 60_000L,
             priorProtectionPingsRemaining = 1)
         assertEquals(0, exhausted.protectionPingsRemaining)
-        assertTrue(exhausted.stopDetail!!,
-            exhausted.stopDetail.contains("protection exhausted"))
+        // Trailing full hit: no cliff stop. Graduated to normal caps
+        // with the spent repopulation kept, never refunded.
+        assertNull(exhausted.stopDetail)
+        assertEquals(1, exhausted.repopulations)
+        assertTrue(exhausted.protectionGraduated)
+        assertEquals(0L, exhausted.protectionEndsAt)
+        // Partial trailing hit at exhaustion keeps the stop.
+        val partialExhausted = afterPing(
+            economics, hitPercent = 97.0, idleGapMinutes = 15,
+            startedAt = now - 45 * 60_000L,
+            totalCostUsdAfter = totalAfterCold + worst, lastCostUsd = worst,
+            priorRepopulations = 1, priorBudgetBaselineUsd = totalAfterCold,
+            priorProtectionEndsAt = now + 60 * 60_000L,
+            priorProtectionPingsRemaining = 1)
+        assertTrue(partialExhausted.stopDetail!!,
+            partialExhausted.stopDetail.contains("protection exhausted"))
+        assertFalse(partialExhausted.protectionGraduated)
+        // Full hit but forward spend plus reserve over the normal
+        // budget: budget stop, not graduation.
+        val overBudgetExhausted = afterPing(
+            economics, hitPercent = 100.0, idleGapMinutes = 15,
+            startedAt = now - 45 * 60_000L,
+            totalCostUsdAfter = totalAfterCold + 0.0068, lastCostUsd = worst,
+            priorRepopulations = 1, priorBudgetBaselineUsd = totalAfterCold,
+            priorProtectionEndsAt = now + 60 * 60_000L,
+            priorProtectionPingsRemaining = 1)
+        assertTrue(overBudgetExhausted.stopDetail!!,
+            overBudgetExhausted.stopDetail.contains("cached-spend budget"))
+        // Later eviction after graduation is the second eviction:
+        // stop, never a second repopulation.
+        val evictedAfterGraduation = afterPing(
+            economics, hitPercent = 0.0, idleGapMinutes = 22,
+            startedAt = now - 300 * 60_000L,
+            totalCostUsdAfter = totalAfterCold + worst +
+                economics.coldPingCostUsd,
+            lastCostUsd = economics.coldPingCostUsd,
+            priorRepopulations = 1, priorBudgetBaselineUsd = totalAfterCold,
+            priorProtectionEndsAt = 0L,
+            priorProtectionPingsRemaining = 0,
+            priorProtectionGraduated = true)
+        assertEquals(1, evictedAfterGraduation.repopulations)
+        assertTrue(evictedAfterGraduation.stopDetail!!,
+            evictedAfterGraduation.stopDetail.contains("evicted again"))
+        // Graduated full hits keep pinging under normal caps, and
+        // the global cap still binds (deferred to the window slide).
+        val graduatedPing = afterPing(
+            economics, hitPercent = 100.0, idleGapMinutes = 22,
+            startedAt = now - 300 * 60_000L,
+            totalCostUsdAfter = totalAfterCold + worst, lastCostUsd = worst,
+            priorRepopulations = 1, priorBudgetBaselineUsd = totalAfterCold,
+            priorProtectionGraduated = true)
+        assertNull(graduatedPing.stopDetail)
+        assertEquals(1, graduatedPing.repopulations)
+        assertTrue(graduatedPing.protectionGraduated)
+        val globalCapped = afterPing(
+            economics, hitPercent = 100.0, idleGapMinutes = 22,
+            startedAt = now - 300 * 60_000L,
+            totalCostUsdAfter = totalAfterCold + worst, lastCostUsd = worst,
+            priorRepopulations = 1, priorBudgetBaselineUsd = totalAfterCold,
+            priorProtectionGraduated = true,
+            globalEntries = listOf(now to
+                CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD))
+        assertNull(globalCapped.stopDetail)
+        assertTrue(globalCapped.detail,
+            globalCapped.detail.contains("global keepalive cost cap"))
+        assertTrue(globalCapped.globalRetryAt != null)
         // Second eviction in the same idle period stops, keeping
         // the original baseline; unmeasured usage stops guessing.
         val second = afterPing(
@@ -2841,13 +2911,46 @@ class CacheKeepaliveTest {
         assertNull(preFire(
             economics, lastPingCostUsd = worst,
             idleGapMinutes = 15, appVersionChanged = true))
-        // Protection tranche exhausted by count or by window.
+        // Protection tranche exhausted by count or by window: a
+        // partial trailing hit stops, a trailing full hit graduates
+        // into the normal caps instead of cliff-stopping.
         assertTrue(preFire(
-            economics, repopulations = 1, protectionPingsRemaining = 0)!!
-            .contains("protection exhausted"))
+            economics, repopulations = 1, protectionPingsRemaining = 0,
+            trailingHitPercent = 97.0)!!.contains("protection exhausted"))
         assertTrue(preFire(
             economics, repopulations = 1, protectionPingsRemaining = 8,
-            protectionEndsAt = now - 1)!!.contains("protection exhausted"))
+            protectionEndsAt = now - 1,
+            trailingHitPercent = 97.0)!!.contains("protection exhausted"))
+        assertNull(preFire(
+            economics, startedAt = now - 300 * 60_000L,
+            totalCostUsd = 0.030, budgetBaselineUsd = 0.025,
+            lastPingCostUsd = worst, spacingMinutes = 22,
+            idleGapMinutes = 22, repopulations = 1,
+            protectionPingsRemaining = 0, trailingHitPercent = 100.0))
+        // Graduated records are not tranche-gated at all.
+        assertNull(preFire(
+            economics, startedAt = now - 300 * 60_000L,
+            totalCostUsd = 0.030, budgetBaselineUsd = 0.025,
+            lastPingCostUsd = worst, spacingMinutes = 22,
+            idleGapMinutes = 22, repopulations = 1,
+            protectionPingsRemaining = 0, trailingHitPercent = 97.0,
+            protectionGraduated = true))
+        // Normal caps still bind at graduation: max pings, budget.
+        assertTrue(preFire(
+            economics, pingsSent = 36, maxPings = 36,
+            startedAt = now - 300 * 60_000L,
+            totalCostUsd = 0.030, budgetBaselineUsd = 0.025,
+            lastPingCostUsd = worst, spacingMinutes = 22,
+            idleGapMinutes = 22, repopulations = 1,
+            protectionPingsRemaining = 0,
+            trailingHitPercent = 100.0)!!.contains("max pings"))
+        assertTrue(preFire(
+            economics, startedAt = now - 300 * 60_000L,
+            totalCostUsd = 0.040, budgetBaselineUsd = 0.025,
+            lastPingCostUsd = worst, spacingMinutes = 22,
+            idleGapMinutes = 22, repopulations = 1,
+            protectionPingsRemaining = 0,
+            trailingHitPercent = 100.0)!!.contains("cached-spend budget"))
         // Likely cold and the remaining budget cannot fund
         // protection (fewer than 4 worst-case cached pings).
         val unaffordable = preFire(
@@ -3062,4 +3165,43 @@ class CacheKeepaliveTest {
         assertTrue(row.contains("phase=dense"))
     }
 
+    @Test
+    fun `incident vector graduates past tranche expiry at base fraction`() {
+        // 4.1-149 device vector: 18 pings, repopulations=1, forward
+        // $0.005278, streak 7, gap 22m, trailing 100%. Streak 7 never
+        // reaches the overnight 0.60 fraction; base 0.50 applies and
+        // forward plus reserve fits, so pinging continues.
+        val economics = CacheKeepalivePolicy.economics(
+            "muse-ember-1.1", 376_093, finalTurnBoundTokens = 128)!!
+        val now = 10_000_000L
+        assertNull(preFire(
+            economics, pingsSent = 18, maxPings = 36,
+            startedAt = now - 543 * 60_000L,
+            totalCostUsd = 0.025278, budgetBaselineUsd = 0.020,
+            lastPingCostUsd = 0.0008, spacingMinutes = 22,
+            fullHitStreak = 7, idleGapMinutes = 22,
+            repopulations = 1, protectionPingsRemaining = 0,
+            trailingHitPercent = 100.0))
+        val decision = afterPing(
+            economics, hitPercent = 100.0, idleGapMinutes = 22,
+            pingsSentAfter = 18, maxPingsSetting = 36,
+            startedAt = now - 543 * 60_000L,
+            totalCostUsdAfter = 0.025278, lastCostUsd = 0.0008,
+            nextIntervalMinutes = 22, fullHitStreak = 7,
+            priorRepopulations = 1, priorBudgetBaselineUsd = 0.020,
+            priorProtectionEndsAt = now - 1,
+            priorProtectionPingsRemaining = 3)
+        assertNull(decision.stopDetail)
+        assertEquals(1, decision.repopulations)
+        assertTrue(decision.protectionGraduated)
+        assertEquals(0.50, decision.capFraction, 0.0)
+        // Streak 8 with proven survival at idle >= 420m still earns
+        // the overnight fraction; streak 7 does not.
+        val proven = CacheKeepalivePolicy.Evidence(
+            provenSurvivalMinutes = 45, updatedAt = now)
+        assertEquals(0.50, CacheKeepalivePolicy.budgetFraction(
+            543, 22, 7, proven, now), 0.0)
+        assertEquals(0.60, CacheKeepalivePolicy.budgetFraction(
+            543, 22, 8, proven, now), 0.0)
+    }
 }

@@ -140,3 +140,28 @@ class TaskUiSizesTest {
         assertTrue(source.contains("Icons.Filled.PlayArrow"))
     }
 }
+
+class TaskDisplayStatusTest {
+    @Test fun inProgressReadsStoppedWhenNotBusyAndCountsStayTruthful() {
+        // Screenshot state: final delivered, pill 2/4, cost math
+        // in_progress, fix/spec pending, nothing running.
+        val screenshot = listOf(
+            TodoItem("Audit", Status.COMPLETED),
+            TodoItem("Evidence", Status.COMPLETED),
+            TodoItem("Cost math", Status.IN_PROGRESS),
+            TodoItem("Fix and spec", Status.PENDING))
+        assertEquals(Status.DEFERRED,
+            taskDisplayStatus(Status.IN_PROGRESS, busy = false))
+        assertEquals(Status.IN_PROGRESS,
+            taskDisplayStatus(Status.IN_PROGRESS, busy = true))
+        for (status in Status.entries) {
+            if (status != Status.IN_PROGRESS) {
+                assertEquals(status, taskDisplayStatus(status, busy = false))
+            }
+        }
+        // Display only: stored statuses and the 2/4 count never change.
+        assertEquals(2, screenshot.count { it.status == Status.COMPLETED })
+        assertEquals(4, screenshot.size)
+        assertEquals(Status.IN_PROGRESS, screenshot[2].status)
+    }
+}

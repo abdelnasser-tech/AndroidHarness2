@@ -178,6 +178,10 @@ internal object TodoPanel {
     }
 }
 
+/** Row presentation status: in_progress reads stopped/stale when no run is busy. */
+internal fun taskDisplayStatus(status: TodoItem.Status, busy: Boolean): TodoItem.Status =
+    if (!busy && status == TodoItem.Status.IN_PROGRESS) TodoItem.Status.DEFERRED else status
+
 /**
  * The agent's task list as a draggable floating pill above the composer. It
  * opens by itself for 5s when the agent writes a new list, then folds back
@@ -187,7 +191,7 @@ internal object TodoPanel {
  * open until the pill is tapped again.
  */
 @Composable
-internal fun FloatingTaskDock(sessionKey: String?, todos: List<TodoItem>) {
+internal fun FloatingTaskDock(sessionKey: String?, todos: List<TodoItem>, busy: Boolean = true) {
     if (sessionKey == null) return
     var shownTodos by remember(sessionKey) { mutableStateOf(todos) }
     // Reopening a chat shows its list quietly; only changes from here on open it.
@@ -273,10 +277,17 @@ internal fun FloatingTaskDock(sessionKey: String?, todos: List<TodoItem>) {
         deferredCount > 0 -> stringResource(R.string.ui_todo_deferred_count, deferredCount)
         else -> allCompleted
     }
-    val label = finishedTask ?: if (settled || active == null) settledLabel else active.content
+    // Not busy: an in_progress item is stopped/stale, not active work.
+    // The count stays truthful (2/4 is still 2/4); only the active
+    // presentation goes away until a run actually resumes it.
+    val staleActive = !busy && active?.status == TodoItem.Status.IN_PROGRESS
+    val stoppedLabel = stringResource(R.string.goal_state_stopped)
+    val label = finishedTask ?: if (settled || active == null) settledLabel
+        else if (staleActive) "$stoppedLabel: ${active.content}" else active.content
     // One width for the whole list, fitting its longest name: a pill window that changes size
     // has to move to stay in place, and that move shows as a shake.
-    val pillSize = taskPillSize(shownTodos.map { it.content } + allCompleted + settledLabel)
+    val pillSize = taskPillSize(shownTodos.map { it.content } +
+        shownTodos.map { "$stoppedLabel: ${it.content}" } + allCompleted + settledLabel)
     val gap = with(density) { 16.dp.roundToPx() }
     val edge = with(density) { 16.dp.roundToPx() }
     val topInset = maxOf(WindowInsets.safeDrawing.getTop(density), ViewCompat.getRootWindowInsets(LocalView.current)
@@ -299,7 +310,7 @@ internal fun FloatingTaskDock(sessionKey: String?, todos: List<TodoItem>) {
                         enter = fadeIn(expressiveEffectsSpec()) + scaleIn(expressiveSpatialSpec(), initialScale = .55f),
                         exit = fadeOut(tween(180)) + scaleOut(tween(180, easing = FastOutLinearInEasing), targetScale = .8f)) {
                         FloatingTaskPill(
-                            todos = shownTodos, label = label, expanded = expanded,
+                            todos = shownTodos, label = label, expanded = expanded, busy = busy,
                             changed = changed, changeId = changeId, pillSize = pillSize,
                             bump = bump, finishedTask = finishedTask != null,
                             onToggle = { toggle() },
@@ -319,7 +330,7 @@ internal fun FloatingTaskDock(sessionKey: String?, todos: List<TodoItem>) {
                 dismissOnClickOutside = pinned, onDismiss = { dismissedAt = now(); pinned = false; peeking = false }) { open ->
                 CompositionLocalProvider(LocalDensity provides density) {
                     FloatingTaskPill(
-                        todos = shownTodos, label = label, expanded = open,
+                        todos = shownTodos, label = label, expanded = open, busy = busy,
                         changed = changed, changeId = changeId, pillSize = pillSize,
                         bump = bump, finishedTask = finishedTask != null,
                         onToggle = { toggle() },
@@ -377,6 +388,7 @@ internal fun FloatingTaskPill(
     onDragEnd: () -> Unit,
     showPanel: Boolean = true,
     showPill: Boolean = true,
+    busy: Boolean = true,
 ) {
     if (todos.isEmpty()) return
     val scheme = MaterialTheme.colorScheme
@@ -437,7 +449,7 @@ internal fun FloatingTaskPill(
                                 key(row.index, row.todo.content) {
                                     TaskRow(row.todo, row.index, first = position == 0,
                                         last = position == presentation.activeRows.lastIndex && presentation.completedCount == 0,
-                                        changed = row.index in changed, changeId = changeId)
+                                        changed = row.index in changed, changeId = changeId, busy = busy)
                                 }
                             }
                             if (presentation.completedCount > 0) {
@@ -475,7 +487,7 @@ internal fun FloatingTaskPill(
                                 key(row.index, row.todo.content) {
                                     TaskRow(row.todo, row.index, first = false,
                                         last = position == presentation.completedRows.lastIndex,
-                                        changed = row.index in changed, changeId = changeId)
+                                        changed = row.index in changed, changeId = changeId, busy = busy)
                                 }
                             }
                         }
@@ -629,17 +641,20 @@ private fun TaskRing(progress: Float, done: Int, total: Int, allDone: Boolean, j
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun TaskRow(todo: TodoItem, index: Int, first: Boolean, last: Boolean, changed: Boolean, changeId: Int) {
+private fun TaskRow(todo: TodoItem, index: Int, first: Boolean, last: Boolean, changed: Boolean, changeId: Int, busy: Boolean = true) {
     val scheme = MaterialTheme.colorScheme
     val success = LocalStatusColors.current.success
-    val status = stringResource(when (todo.status) {
+    val displayStatus = taskDisplayStatus(todo.status, busy)
+    val stale = displayStatus != todo.status
+    val status = if (stale) stringResource(R.string.goal_state_stopped)
+        else stringResource(when (todo.status) {
         TodoItem.Status.COMPLETED -> R.string.ui_completed
         TodoItem.Status.IN_PROGRESS -> R.string.ui_in_progress
         TodoItem.Status.PENDING -> R.string.ui_pending
         TodoItem.Status.BLOCKED -> R.string.ui_blocked
         TodoItem.Status.DEFERRED -> R.string.ui_deferred
     })
-    val base = when (todo.status) {
+    val base = when (displayStatus) {
         TodoItem.Status.IN_PROGRESS -> scheme.secondaryContainer
         TodoItem.Status.BLOCKED -> scheme.tertiaryContainer
         else -> scheme.surfaceContainerLowest
@@ -688,7 +703,7 @@ private fun TaskRow(todo: TodoItem, index: Int, first: Boolean, last: Boolean, c
         // across a status change. AnimatedContent gets the slot size too:
         // wrap-content sizing let it animate 22<->24dp and shift the glyph.
         Box(Modifier.size(TaskUiSizes.STATUS_SLOT), contentAlignment = Alignment.Center) {
-            AnimatedContent(todo.status, Modifier.size(TaskUiSizes.STATUS_SLOT),
+            AnimatedContent(displayStatus, Modifier.size(TaskUiSizes.STATUS_SLOT),
                 contentAlignment = Alignment.Center, label = "Task status", transitionSpec = {
                 (scaleIn(expressiveSpatialSpec(), initialScale = .3f) + fadeIn(expressiveEffectsSpec())) togetherWith
                     (scaleOut(tween(120), targetScale = .5f) + fadeOut(tween(100)))
@@ -710,9 +725,9 @@ private fun TaskRow(todo: TodoItem, index: Int, first: Boolean, last: Boolean, c
             }
         }
         Text(todo.content, style = MaterialTheme.typography.bodySmall,
-            fontWeight = if (todo.status == TodoItem.Status.IN_PROGRESS) FontWeight.Medium else FontWeight.Normal,
+            fontWeight = if (displayStatus == TodoItem.Status.IN_PROGRESS) FontWeight.Medium else FontWeight.Normal,
             textDecoration = if (todo.status == TodoItem.Status.COMPLETED) TextDecoration.LineThrough else null,
-            color = when (todo.status) {
+            color = when (displayStatus) {
                 TodoItem.Status.COMPLETED -> scheme.onSurfaceVariant
                 TodoItem.Status.IN_PROGRESS -> scheme.onSecondaryContainer
                 TodoItem.Status.PENDING -> scheme.onSurface

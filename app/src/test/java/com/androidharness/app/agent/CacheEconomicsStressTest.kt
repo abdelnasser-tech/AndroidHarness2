@@ -57,6 +57,7 @@ class CacheEconomicsStressTest {
         var budgetBaseline = 0.0
         var protectionEndsAt = 0L
         var protectionRemaining = 0
+        var graduated = false
         var stopDetail: String? = null
         while (pings < 200) {
             if (minute + gap > idleMinutes) break
@@ -84,7 +85,12 @@ class CacheEconomicsStressTest {
                     else CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES,
                     CacheKeepalivePolicy.evidenceCapMinutes(
                         evidence, minute * 60_000L))
-                repopulations > 0 -> currentInterval
+                repopulations > 0 && !graduated &&
+                    !(hit * 100.0 >= CacheKeepalivePolicy.FULL_HIT_PERCENT &&
+                        (protectionRemaining - 1 <= 0 ||
+                            (protectionEndsAt > 0 &&
+                                minute * 60_000L > protectionEndsAt))) ->
+                    currentInterval
                     .takeIf { it in 1..15 }
                     ?: CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES
                 else -> 0
@@ -113,11 +119,13 @@ class CacheEconomicsStressTest {
                 priorProtectionPingsRemaining = protectionRemaining,
                 globalEntries = emptyList(),
                 pingDetail = "ping",
+                priorProtectionGraduated = graduated,
             )
             repopulations = decision.repopulations
             budgetBaseline = decision.budgetBaselineUsd
             protectionEndsAt = decision.protectionEndsAt
             protectionRemaining = decision.protectionPingsRemaining
+            graduated = decision.protectionGraduated
             stopDetail = decision.stopDetail
             if (stopDetail != null) break
             gap = nextInterval
@@ -403,7 +411,9 @@ class CacheEconomicsStressTest {
         assertEquals(listOf(15) + List(8) { 10 }, protected.gaps)
         assertEquals(95, protected.lastPingMinute)
         assertEquals(1, protected.repopulations)
-        assertTrue(protected.stopDetail!!.contains("protection exhausted"))
+        // Trailing full hit graduates instead of cliff-stopping; at
+        // 95m idle the dense 0.25 budget then binds on the reserve.
+        assertTrue(protected.stopDetail!!.contains("cached-spend budget"))
         assertEquals(coldCost, protected.budgetBaselineUsd, 1e-9)
         assertEquals(8 * economics.worstCachedPingCostUsd,
             protected.forwardSpentUsd, 1e-9)
@@ -419,8 +429,13 @@ class CacheEconomicsStressTest {
         // A first eviction after a gap over 20m protects at 15m.
         val sparseProtect = simulate(tokens, 0.0, baseInterval = 30,
             hitRateForPing = { ping -> if (ping == 1) 0.0 else 1.0 })!!
-        assertEquals(listOf(30) + List(8) { 15 }, sparseProtect.gaps)
-        assertEquals(150, sparseProtect.lastPingMinute)
+        assertEquals(listOf(30) + List(8) { 15 },
+            sparseProtect.gaps.take(9))
+        // Graduated on the trailing full hit: coverage continues
+        // past the tranche under the normal caps.
+        assertTrue(sparseProtect.pings > 9)
+        assertTrue(sparseProtect.lastPingMinute > 150)
+        assertEquals(1, sparseProtect.repopulations)
     }
 
     @Test fun `global spend ledger survives record replacement and prunes by window`() {

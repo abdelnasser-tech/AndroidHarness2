@@ -3273,7 +3273,7 @@ private fun ChatScreenContent(
                     composerText = composerText)
 
                 if (!state.conversation.isChat && state.showTodoList) {
-                    com.androidharness.app.ui.chat.components.FloatingTaskDock(state.sessionId, state.todos)
+                    com.androidharness.app.ui.chat.components.FloatingTaskDock(state.sessionId, state.todos, busy = state.busy)
                 }
 
                 // While the "/" or "@" menu is open it sits right on the composer; the strip

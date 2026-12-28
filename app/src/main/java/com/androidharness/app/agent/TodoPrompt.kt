@@ -49,9 +49,12 @@ object TodoPrompt {
 /**
  * End-of-turn closure gate. A status-only final that is the turn's only
  * answer gets one send-back for the substantive outcome. A substantive
- * final never gets a closure nudge: that nudge manufactured an extra
- * round whose only product was a status-only message about the list,
- * after the user already had the report. When a substantive report was
+ * final with open items left gets one silent stop-time hygiene round:
+ * the report already delivered, so the send-back asks only for a
+ * todo_write reconciliation (verified work completed, genuinely
+ * unfinished work blocked or deferred, never falsely completed) and
+ * no second final. Without it the pill kept showing 2/4 active after
+ * a delivered final. The nudge rides the ephemeral tail only. When a substantive report was
  * already shown this turn and only blocked or deferred items remain, a
  * later status-only extra is suppressed outright instead of nudged, so
  * list closure never produces another final. The send-back rides the
@@ -155,13 +158,12 @@ object TodoClosure {
         isStatusOnlyFinal(finalText) && !userAskedStatus(userRequest)
 
     /**
-     * One send-back per turn at most, and only when it can produce the
-     * substantive answer the user has not seen: a status-only final with
-     * no prior report, or an empty or fragmentary ending with open
-     * items. A substantive final is never sent back for list closure,
-     * and a status-only extra after a substantive report with only
-     * parked items left is suppressed by [shouldSuppressStatusOnlyExtra]
-     * rather than nudged.
+     * One send-back per turn at most: a status-only final with no prior
+     * report, an empty or fragmentary ending with open items, or a
+     * substantive final that left open items behind (silent hygiene
+     * reconciliation only, the delivered report stands). A status-only
+     * extra after a substantive report with only parked items left is
+     * suppressed by [shouldSuppressStatusOnlyExtra] rather than nudged.
      */
     fun shouldNudgeFinal(
         items: List<TodoItem>,
@@ -178,9 +180,15 @@ object TodoClosure {
             if (userAskedStatus(userRequest)) return false
             return !shouldSuppressStatusOnlyExtra(items, finalText, userRequest, priorSubstantiveReport)
         }
-        // The user already has an answer in this message. Sending it back
-        // to reconcile the list is what created the extra status final.
-        if (finalText.isNotBlank()) return false
+        // Substantive final delivered but the list still shows open
+        // work: one silent reconciliation round syncs the pill. The
+        // nudge text forbids a second final, and any status-only extra
+        // after it is suppressed, so this cannot recreate the extra
+        // status message. Parked-only lists need nothing.
+        if (finalText.isNotBlank()) {
+            return !userAskedStatus(userRequest) &&
+                shouldNudge(items, nudgesUsed, userStopped, answerOnly, todoToolAvailable)
+        }
         return shouldNudge(items, nudgesUsed, userStopped, answerOnly, todoToolAvailable)
     }
 
@@ -205,6 +213,18 @@ object TodoClosure {
             }
             append("Reconcile the task list silently with todo_write first if it is wrong; do not ")
             append("narrate that update, and closing the list is never the answer.")
+            return@buildString
+        }
+        if (finalText.isNotBlank() && !isStatusOnlyFinal(finalText)) {
+            append("[Task list hygiene] Your final answer above is already delivered; do not repeat, ")
+            append("extend, or replace it, and do not send another final message. The task list still ")
+            append("has open items (").append(TodoPrompt.summary(items)).append("):\n")
+            openItems(items).forEach { append("- [").append(it.status.name.lowercase()).append("] ").append(it.content).append('\n') }
+            append("Reconcile it silently with one todo_write now: mark completed only work the ")
+            append("delivered final and tool results actually prove done; mark genuinely unfinished ")
+            append("work blocked when it waits on the user or an external blocker, or deferred when ")
+            append("postponed on purpose. Never mark unfinished work completed to close the list. ")
+            append("After the todo_write, end with no text at all.")
             return@buildString
         }
         append("[Task list closure] Reconcile the task list silently; do not narrate the update. ")

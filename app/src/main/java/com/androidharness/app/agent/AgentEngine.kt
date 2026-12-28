@@ -1205,13 +1205,14 @@ class AgentEngine(
                         true
                     }
                 } -> continue
-                // End-of-turn send-back: at most one tail nudge, only for a
-                // status-only final with no prior report or an empty ending
-                // with open items. A substantive final is never sent back
-                // for list closure, and a suppressed status extra above is
-                // finished, not nudged. Steering above wins (the user
-                // spoke) and a stop request skips it. The nudge is
-                // append-only tail text, so history bytes and the cached
+                // End-of-turn send-back: at most one ephemeral-tail nudge.
+                // Status-only final with no prior report, empty ending with
+                // open items, or substantive final that left open items
+                // (silent hygiene reconciliation only; the delivered report
+                // stands and no second final is allowed). A suppressed
+                // status extra above is finished, not nudged. Steering
+                // above wins (the user spoke) and a stop request skips it.
+                // Tail only, never frozen: history bytes and the cached
                 // prefix never change.
                 calls.isEmpty() && !conversation.isChat && !suppressStatusExtra && run {
                     if (!TodoClosure.shouldNudgeFinal(todoItems, todoClosureNudges,

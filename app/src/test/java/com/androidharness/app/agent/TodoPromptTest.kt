@@ -181,13 +181,50 @@ class TodoClosureTest {
             "status?", priorSubstantiveReport = true))
     }
 
-    @Test fun `substantive final never gets a closure nudge`() {
-        val report = "Native Reading eliminates the gap at the cost of the Reading-only image CSS. " +
-            "Do you prefer 10px between paragraphs in both modes, or 0px in both modes?"
-        assertFalse(TodoClosure.shouldNudgeFinal(open, 0, userStopped = false, answerOnly = false,
-            todoToolAvailable = true, finalText = report, userRequest = "fix the paragap"))
-        assertFalse(TodoClosure.shouldNudgeFinal(open, 0, userStopped = false, answerOnly = false,
-            todoToolAvailable = true, finalText = "Fixed the anchor.", userRequest = "fix it"))
+    @Test fun `substantive final with open items gets one silent hygiene nudge`() {
+        // Screenshot state: final delivered, pill still 2/4 with an
+        // in-progress and a pending item. One silent reconciliation
+        // round syncs the list; no second final, no false completion.
+        val screenshot = listOf(
+            TodoItem("Audit", TodoItem.Status.COMPLETED),
+            TodoItem("Evidence", TodoItem.Status.COMPLETED),
+            TodoItem("Cost math", TodoItem.Status.IN_PROGRESS),
+            TodoItem("Fix and spec", TodoItem.Status.PENDING))
+        val report = "Delivered: continuing at 22m spacing is about breakeven " +
+            "against the cold return, and the fix spec is ready to build."
+        assertTrue(TodoClosure.shouldNudgeFinal(screenshot, 0, userStopped = false,
+            answerOnly = false, todoToolAvailable = true, finalText = report,
+            userRequest = "prompt for ah2"))
+        // Once only, and never when stopped, answer-only, tool-less,
+        // parked-only, or the user asked for status.
+        assertFalse(TodoClosure.shouldNudgeFinal(screenshot, 1, userStopped = false,
+            answerOnly = false, todoToolAvailable = true, finalText = report,
+            userRequest = "prompt for ah2"))
+        assertFalse(TodoClosure.shouldNudgeFinal(screenshot, 0, userStopped = true,
+            answerOnly = false, todoToolAvailable = true, finalText = report,
+            userRequest = "prompt for ah2"))
+        assertFalse(TodoClosure.shouldNudgeFinal(screenshot, 0, userStopped = false,
+            answerOnly = true, todoToolAvailable = true, finalText = report,
+            userRequest = "prompt for ah2"))
+        assertFalse(TodoClosure.shouldNudgeFinal(screenshot, 0, userStopped = false,
+            answerOnly = false, todoToolAvailable = false, finalText = report,
+            userRequest = "prompt for ah2"))
+        assertFalse(TodoClosure.shouldNudgeFinal(screenshot, 0, userStopped = false,
+            answerOnly = false, todoToolAvailable = true, finalText = report,
+            userRequest = "status?"))
+        val parkedOnly = listOf(TodoItem("Done", TodoItem.Status.COMPLETED),
+            TodoItem("Manual check", TodoItem.Status.BLOCKED))
+        assertFalse(TodoClosure.shouldNudgeFinal(parkedOnly, 0, userStopped = false,
+            answerOnly = false, todoToolAvailable = true, finalText = report,
+            userRequest = "fix it"))
+        // Hygiene text: delivered final stands, reconcile silently,
+        // never falsely complete, end with no text.
+        val hygiene = TodoClosure.nudgeText(screenshot, 0, report, "prompt for ah2")
+        assertTrue(hygiene.contains("already delivered"))
+        assertTrue(hygiene.contains("do not send another final"))
+        assertTrue(hygiene.contains("Never mark unfinished work completed"))
+        assertTrue(hygiene.contains("Cost math"))
+        assertTrue(hygiene.contains("end with no text"))
         // An empty ending with open items can still be sent back for the answer.
         assertTrue(TodoClosure.shouldNudgeFinal(open, 0, userStopped = false, answerOnly = false,
             todoToolAvailable = true, finalText = "", userRequest = "fix it"))
