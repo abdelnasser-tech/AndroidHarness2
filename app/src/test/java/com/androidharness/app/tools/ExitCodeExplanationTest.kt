@@ -359,7 +359,7 @@ class ExitCodeExplanationTest {
 
     @Test fun maskedGrepChainStillFlags() {
         val note = shellChainFailureNote(
-            "grep -n clip missing.txt; echo done; date", 0,
+            "grep -n clip missing.txt; cp a.txt b.txt; date", 0,
             "grep: missing.txt: No such file or directory")
         assertTrue(note != null && note.contains("masked"))
     }

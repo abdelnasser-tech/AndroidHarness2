@@ -515,7 +515,11 @@ internal fun expectedProbeExit1(
             }
         cmd == "cmp" -> stdout.contains("differ", ignoreCase = true)
         cmd in grepFamily || (cmd == "git" && gitSub == "grep") ->
-            stdout.isBlank() || stdout.contains("no match", ignoreCase = true)
+            // No-match output, allowing an explicit rc capture line.
+            stdout.lineSequence().all {
+                it.isBlank() || it.contains("no match", ignoreCase = true) ||
+                    Regex("""^\w*rc=1$""").matches(it.trim())
+            }
         else -> false
     }
     if (exitCode == 1) {
