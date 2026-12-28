@@ -118,9 +118,26 @@ class ProcessGroupsTest {
             val pid = File("/proc/$childPid/stat").readText()
                 .substringAfterLast(") ").split(' ')[2].toInt()
             assertTrue(pid > 0)
+            val childStatBefore = File("/proc/$childPid/stat").readText()
+            assertTrue("group must be live before Stop pgid=$pid childStat=$childStatBefore",
+                HangGuard.groupHasLive(pid))
             // Stop: SIGTERM -pgid, 300-500ms grace, SIGKILL survivors.
             killProcessGroup(pid, graceMs = 400)
-            assertTrue(process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS))
+            val exited = process.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)
+            if (!exited) {
+                val probe = ProcessBuilder("kill", "-0", "--", "-$pid")
+                    .redirectErrorStream(true).start()
+                val probeOut = probe.inputStream.readBytes().decodeToString()
+                val probeExit = probe.waitFor()
+                assertTrue(
+                    "outer process must exit after Stop pgid=$pid childPid=$childPid " +
+                        "groupLive=${HangGuard.groupHasLive(pid)} " +
+                        "childStat=${runCatching { File("/proc/$childPid/stat").readText() }.getOrDefault("gone")} " +
+                        "leaderStat=${runCatching { File("/proc/$pid/stat").readText() }.getOrDefault("gone")} " +
+                        "killProbeExit=$probeExit killProbeOut=$probeOut",
+                    false,
+                )
+            }
             val reapDeadline = System.currentTimeMillis() + 5_000
             while (System.currentTimeMillis() < reapDeadline &&
                 (HangGuard.groupHasLive(pid) || File("/proc/$childPid/stat").let {
