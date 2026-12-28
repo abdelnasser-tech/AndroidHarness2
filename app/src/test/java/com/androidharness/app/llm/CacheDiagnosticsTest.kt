@@ -526,4 +526,26 @@ class CacheDiagnosticsTest {
                 "fieldOrder=changed;metadataUserId=notSent;" +
                     "tailAdjacentCandidate=1;fieldOrder=sk-secret"))
     }
+    @Test
+    fun `keepalive diagnostic fields survive identity allowlist`() {
+        val fields = listOf(
+            "keepaliveLastInputTokens=783016",
+            "keepaliveLastCachedTokens=783016",
+            "keepaliveLastDeduped=0",
+            "keepaliveLastPingAppVersion=196",
+            "keepaliveLastPrefixChars=1234567",
+            "keepaliveLastPrefixHash=0123456789abcdef",
+            "keepalivePrefixExact=1",
+            "keepaliveFirstDiffOffset=-1",
+            "keepaliveMismatchBucket=none",
+            "keepalivePendingSchemaCount=-1",
+            "keepaliveToolsHash=fedcba9876543210",
+            "keepaliveLastPingStartedAt=1798450000000",
+            "keepaliveLastPingFinishedAt=1798450001000",
+            "keepaliveProviderRequestId=unavailable",
+        )
+        val sanitized = CacheDiagnostics(
+            identityDetail = fields.joinToString(";")).sanitized()
+        assertEquals(fields.joinToString(";"), sanitized.identityDetail)
+    }
 }

@@ -531,7 +531,7 @@ internal object CacheKeepalivePolicy {
             // spend then cliffs when forward budget exhausts; 25m
             // spreads the same budget across the idle window.
             val cap = if (budgetFraction <= 0.50) 25 else DENSE_INTERVAL_MINUTES
-            minOf(interval, cap)
+            minOf(interval, cap).coerceAtLeast(1)
         } else interval.coerceAtLeast(1)
     }
 
@@ -1745,6 +1745,47 @@ internal fun cacheKeepaliveOptions(
     debugKeySlot = keySlot,
 )
 
+/** Full diagnostic prefix identity: system, tools, and every message hash. */
+internal fun keepaliveFullPrefixHash(
+    systemHash: String?,
+    toolsHash: String?,
+    messageHashes: List<String>,
+): String {
+    if (systemHash.isNullOrBlank() || toolsHash.isNullOrBlank() ||
+        messageHashes.isEmpty() || messageHashes.any { it.isBlank() }) return ""
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    fun part(value: String) {
+        digest.update(value.toByteArray(Charsets.UTF_8))
+        digest.update(0)
+    }
+    part("ah2-keepalive-full-prefix-v1")
+    part(systemHash)
+    part(toolsHash)
+    part(messageHashes.size.toString())
+    messageHashes.forEach(::part)
+    return digest.digest().joinToString("") { "%02x".format(it) }
+}
+
+internal fun keepalivePrefixExact(record: KeepaliveRecord): Boolean =
+    record.lastInputTokens > 0 && record.lastPrefixHash.isNotEmpty() &&
+        record.lastMismatchBucket == "none" &&
+        record.lastFirstDiffOffset < 0 && record.lastDedupedCount == 0
+
+internal fun keepaliveRecentFullPrefixMatch(
+    record: KeepaliveRecord,
+    now: Long,
+): Boolean {
+    if (record.lastPingAt <= 0 || now - record.lastPingAt >= 15 * 60_000L) {
+        return false
+    }
+    val recordedMessages = record.messageHashes.split(",")
+        .filter { it.isNotBlank() }
+    val expected = keepaliveFullPrefixHash(
+        record.systemHash, record.toolsHash, recordedMessages)
+    return expected.isNotEmpty() && record.lastPrefixHash == expected &&
+        record.lastToolsHash == record.toolsHash
+}
+
 /**
  * Hash-only identity of the exact prefix a keepalive ping must replay.
  * Recorded at schedule time so a worker that runs after process death or
@@ -2854,7 +2895,7 @@ class CacheKeepaliveManager(
             "keepaliveLastPingAppVersion=${record.lastPingAppVersionCode}",
             "keepaliveLastPrefixChars=${record.lastPrefixChars}",
             "keepaliveLastPrefixHash=${record.lastPrefixHash.take(16)}",
-            "keepalivePrefixExact=${if (record.lastInputTokens > 0 && record.lastPrefixHash.isNotEmpty()) 1 else 0}",
+            "keepalivePrefixExact=${if (keepalivePrefixExact(record)) 1 else 0}",
             "keepaliveFirstDiffOffset=${record.lastFirstDiffOffset}",
             "keepaliveMismatchBucket=${record.lastMismatchBucket.ifEmpty { "none" }}",
             "keepalivePendingSchemaCount=${record.lastPendingSchemaCount}",
@@ -2948,16 +2989,18 @@ class CacheKeepaliveManager(
                 (record.state == "scheduled" || record.state == "queued") &&
                     appVersionChanged(record) -> {
                     changed = true
-                    val recentHashMatch = record.lastPingAt > 0 &&
-                        now - record.lastPingAt < 15 * 60_000L &&
-                        record.lastPrefixHash.isNotEmpty() &&
-                        record.lastPrefixHash == record.systemHash
+                    val recentHashMatch =
+                        keepaliveRecentFullPrefixMatch(record, now)
                     record.copy(
                         state = "scheduled",
                         nextPingAt = if (recentHashMatch) {
                             record.lastPingAt + 15 * 60_000L
                         } else now,
-                        detail = "rearmed immediately after app update",
+                        detail = if (recentHashMatch) {
+                            "rearm deferred (recent hash match)"
+                        } else {
+                            "rearmed immediately after app update"
+                        },
                         consecutivePingFailures = 0,
                         appVersionCode = CachePrefixLogger.currentAppVersionCode(),
                     )
@@ -3407,10 +3450,15 @@ class CacheKeepaliveManager(
             config, cacheKeepaliveOptions(side.options,
                 registryStrip = PromptCachePolicy.effectiveCacheStrip(
                     config, side.options)))
+        val armEvidence = loadEvidence()
+        val armBudgetFraction = CacheKeepalivePolicy.budgetFraction(
+            0, CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES, 0,
+            armEvidence, now, armNoRetention)
         val interval = CacheKeepalivePolicy.nextIntervalMinutes(
             settings.cacheKeepaliveIntervalMinutes, 0, 0,
-            loadEvidence(), now, noRetention = armNoRetention,
-            prefixTokens = inputTokens)
+            armEvidence, now, noRetention = armNoRetention,
+            prefixTokens = inputTokens,
+            budgetFraction = armBudgetFraction)
         val record = KeepaliveRecord(
             sessionId = sessionId,
             generation = generation,
@@ -3450,7 +3498,7 @@ class CacheKeepaliveManager(
             detail = "waiting for idle interval",
             currentIntervalMinutes = interval,
             capFraction = CacheKeepalivePolicy.budgetFraction(
-                0, interval, 0, loadEvidence(), now, armNoRetention),
+                0, interval, 0, armEvidence, now, armNoRetention),
             appVersionCode = CachePrefixLogger.currentAppVersionCode(),
         )
         // Record + exact prefix land atomically under the lock, so a
@@ -3947,7 +3995,9 @@ class CacheKeepaliveManager(
         val pingSnapshot = CachePrefixLogger.snapshot(
             systemPrompt, tools, pingMessages,
             current.type.name + "|" + current.baseUrl + "|" + current.model)
-        val pingPrefixHash = pingSnapshot.systemHash
+        val pingPrefixHash = keepaliveFullPrefixHash(
+            pingSnapshot.systemHash, pingSnapshot.toolsHash,
+            pingSnapshot.messageHashes)
         val recordedHashes = record.messageHashes.split(",").filter { it.isNotBlank() }
         val firstDiffOffset = recordedHashes.indices.firstOrNull {
             pingSnapshot.messageHashes.getOrNull(it) != recordedHashes[it]

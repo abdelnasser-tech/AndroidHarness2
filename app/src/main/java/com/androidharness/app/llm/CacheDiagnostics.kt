@@ -404,7 +404,7 @@ data class CacheDiagnostics(
         // while overlong or signed decimals still fail closed.
         private val IDENTITY_VALUE = Regex(
             "same|changed|unknown|append\\(\\+\\d{1,6}\\)|sent|notSent|" +
-                "-?\\d{1,9}|\\d{1,3}\\.\\d{1,6}|" +
+                "-?\\d{1,9}|\\d{10,13}|[0-9a-f]{16}|\\d{1,3}\\.\\d{1,6}|" +
                 "[a-z][a-zA-Z0-9]{0,95}|\\d{1,9}->\\d{1,9}|" +
                 "\\d{1,6}:[a-zA-Z]{1,32}:chars[\\d?]{1,9}->[\\d?]{1,9}:count\\d{1,6}->\\d{1,6}"
         )

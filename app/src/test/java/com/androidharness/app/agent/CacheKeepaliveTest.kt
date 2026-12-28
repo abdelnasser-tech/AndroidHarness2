@@ -3216,4 +3216,39 @@ class CacheKeepaliveTest {
         assertEquals(25, CacheKeepalivePolicy.nextIntervalMinutes(
             25, 500, 26, none, 0L, prefixTokens = 783_016, budgetFraction = 0.50))
     }
+    @Test fun `prefix exact requires no mismatch offset or dedupe`() {
+        val exact = KeepaliveRecord(
+            sessionId = "s", lastInputTokens = 783_016,
+            lastPrefixHash = "full", lastMismatchBucket = "none",
+            lastFirstDiffOffset = -1, lastDedupedCount = 0)
+        assertTrue(keepalivePrefixExact(exact))
+        assertFalse(keepalivePrefixExact(
+            exact.copy(lastMismatchBucket = "tools")))
+        assertFalse(keepalivePrefixExact(
+            exact.copy(lastFirstDiffOffset = 0)))
+        assertFalse(keepalivePrefixExact(
+            exact.copy(lastDedupedCount = 1)))
+    }
+
+    @Test fun `recent hash match requires full system tools messages`() {
+        val now = 10_000_000L
+        val messages = listOf("m1", "m2")
+        val full = keepaliveFullPrefixHash("system", "tools", messages)
+        val record = KeepaliveRecord(
+            sessionId = "s", systemHash = "system", toolsHash = "tools",
+            messageHashes = messages.joinToString(","),
+            lastPingAt = now - 60_000L, lastPrefixHash = full,
+            lastToolsHash = "tools")
+        assertTrue(keepaliveRecentFullPrefixMatch(record, now))
+        assertFalse(keepaliveRecentFullPrefixMatch(
+            record.copy(lastToolsHash = "other-tools"), now))
+        assertFalse(keepaliveRecentFullPrefixMatch(
+            record.copy(lastPrefixHash = keepaliveFullPrefixHash(
+                "system", "other-tools", messages)), now))
+        assertFalse(keepaliveRecentFullPrefixMatch(
+            record.copy(lastPrefixHash = keepaliveFullPrefixHash(
+                "system", "tools", listOf("m1", "changed"))), now))
+        assertFalse(keepaliveRecentFullPrefixMatch(
+            record.copy(lastPrefixHash = "system"), now))
+    }
 }
