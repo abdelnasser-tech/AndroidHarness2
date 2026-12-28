@@ -100,8 +100,7 @@ class ProcessGroupsTest {
         val process = ProcessBuilder(argv)
             .redirectOutput(outFile).redirectErrorStream(true).start()
         try {
-            val pidField = process.javaClass.getDeclaredField("pid").apply { isAccessible = true }
-            val pid = pidField.getInt(process)
+            val pid = (process.javaClass.getMethod("pid").invoke(process) as Number).toInt()
             val deadline = System.currentTimeMillis() + 5_000
             while (System.currentTimeMillis() < deadline &&
                 !(childPidFile.exists() && outFile.exists() &&
