@@ -1,5 +1,9 @@
 # Changelog
 
+## 4.1-159 (versionCode 199)
+- Python nullable guard: shell Python calling str methods on nullable JSON fields (dict.get/subscript/variable from .get) gets a guard note to use (value or ""), isinstance(value, str), or filter None before .endswith/.strip/etc. AttributeError on NoneType classifies terminal with safest probe filter None and rerun read-only parse. Includes v4.1-158 filename fix.
+- Frozen prompt, tool schemas, ordering, descriptions, and routing untouched. No new settings.
+
 ## 4.1-158 (versionCode 198)
 - Filename fix: screenshot/capture tools return an indexed exact-path manifest to copy verbatim instead of reconstructing timestamped names. Missing image/file errors rank unique same prefix+slot (different timestamp) first and name the likely intended exact path, list ambiguous same-core matches without guessing, and cap directory listings at 10 entries plus omitted count. No different file is auto-read silently.
 - Frozen prompt, tool schemas, ordering, descriptions, and routing untouched. No new settings.

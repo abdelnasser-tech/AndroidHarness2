@@ -180,4 +180,13 @@ class StagedDbGuardTest {
         assertTrue(note.contains("create_function"))
         assertTrue(note.contains("offline copy only"))
     }
+
+    @Test
+    fun `attributeerror nonetype classified nullable json`() {
+        val c = ShellErrorClassifier.classify("python3 parse.py", 1, "",
+            "AttributeError: 'NoneType' object has no attribute 'endswith'")
+        assertTrue(c != null && c.kind == ShellErrorClassifier.Kind.TERMINAL)
+        assertTrue(c!!.cause.contains("nullable JSON"))
+        assertTrue(c.nextProbe.contains("filter None"))
+    }
 }

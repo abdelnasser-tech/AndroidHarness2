@@ -544,4 +544,24 @@ class ShellScriptSyntaxGuardTest {
                 ShellScriptSyntaxGuard.arithmeticGuardNote(command))
         }
     }
+
+    @Test fun pythonNullableJsonGuard() {
+        for (command in listOf(
+            "python3 - <<'PY'\nimport json\nd=json.load(open('x.json'))\nprint(d.get('name').endswith('.png'))\nPY",
+            "python3 -c \"import json,sys; d=json.load(sys.stdin); print(d['name'].strip())\"",
+            "python3 - <<'PY'\nname = row.get('name')\nprint(name.strip())\nPY",
+        )) {
+            org.junit.Assert.assertNotNull(command,
+                ShellScriptSyntaxGuard.pythonNullableNote(command))
+        }
+        for (command in listOf(
+            "python3 - <<'PY'\nname = row.get('name') or ''\nprint(name.strip())\nPY",
+            "python3 - <<'PY'\nname = row.get('name')\nif isinstance(name, str): print(name.strip())\nPY",
+            "python3 - <<'PY'\nprint((row.get('name') or '').endswith('.png'))\nPY",
+            "echo hello.strip()",
+        )) {
+            org.junit.Assert.assertNull(command,
+                ShellScriptSyntaxGuard.pythonNullableNote(command))
+        }
+    }
 }

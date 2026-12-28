@@ -85,6 +85,7 @@ internal object ShellScriptSyntaxGuard {
         arithmeticGuardWarning(command, segments)?.let { insertions += it }
         cmdlineArgv0Warning(command, segments, heredocs)?.let { insertions += it }
         sqliteTriggerWarning(command, segments)?.let { insertions += it }
+        pythonNullableWarning(command, segments)?.let { insertions += it }
         if (insertions.isEmpty()) return command
         val sb = StringBuilder(command)
         for ((offset, text) in insertions.sortedByDescending { it.first }) {
@@ -536,6 +537,58 @@ internal object ShellScriptSyntaxGuard {
             "reject non-digits before arithmetic or kill; validate PID with a numeric " +
             "case check covering empty and non-digits, e.g. " +
             "case \"\$pid\" in ''|*[!0-9]*) exit 1;; esac.]"
+    }
+
+    /**
+     * Advisory: Python JSON fields are nullable. Calling a str method
+     * directly on dict.get(...) / a subscript / a variable assigned
+     * from .get(...) crashes with AttributeError: 'NoneType' object
+     * has no attribute 'endswith' when the field is null or missing.
+     * Guard with (value or "") or isinstance(value, str) first, and
+     * filter None before iterating. A guard on the same expression
+     * silences the note.
+     */
+    internal fun pythonNullableNote(command: String): String? {
+        if (!Regex("""\bpython3?(\.\d+)?\b""").containsMatchIn(command) &&
+            ".py" !in command) return null
+        val methods = "endswith|startswith|strip|lstrip|rstrip|split|rsplit|lower|upper|replace|find|format"
+        // Chained: x.get("k").endswith( / x["k"].strip(
+        val chained = Regex("""\.get\s*\([^)]*\)\s*\.($methods)\s*\(""")
+            .containsMatchIn(command) ||
+            Regex("""\[[^\]]+\]\s*\.($methods)\s*\(""").containsMatchIn(command)
+        // Variable assigned from .get(...) then used unguarded.
+        var varHit = false
+        val assign = Regex("""(?m)^\s*([A-Za-z_]\w*)\s*=\s*[^\n]*\.get\s*\(""")
+        for (m in assign.findAll(command)) {
+            val v = m.groupValues[1]
+            val rest = command.substring(m.range.last + 1)
+            val use = Regex("""\b$v\s*\.($methods)\s*\(""").find(rest) ?: continue
+            val beforeUse = rest.substring(0, use.range.first)
+            val guarded = Regex("""\(\s*$v\s+or\s+""").containsMatchIn(rest) ||
+                Regex("""isinstance\s*\(\s*$v\s*,""").containsMatchIn(beforeUse) ||
+                Regex("""\bif\s+$v\b""").containsMatchIn(beforeUse) ||
+                Regex("""\b$v\s+is\s+not\s+None\b""").containsMatchIn(beforeUse) ||
+                Regex("""\b$v\s*=\s*\(\s*$v\s+or\s+""").containsMatchIn(beforeUse)
+            // Assignment itself with `or ""` default is guarded.
+            val assignLine = command.substring(m.range.first,
+                command.indexOf('\n', m.range.first).let { if (it < 0) command.length else it })
+            if (!guarded && !Regex("""\)\s+or\s+["']""").containsMatchIn(assignLine)) {
+                varHit = true; break
+            }
+        }
+        if (!chained && !varHit) return null
+        return "[note: Python JSON fields are nullable; guard before str methods: " +
+            "use (value or \"\").endswith(...), isinstance(value, str), or filter None " +
+            "([x for x in items if x is not None]) before .strip/.endswith/etc. " +
+            "Unguarded null crashes with AttributeError: 'NoneType' object has no attribute.]"
+    }
+
+    private fun pythonNullableWarning(
+        command: String, segments: List<Segment>,
+    ): Pair<Int, String>? {
+        val note = pythonNullableNote(command) ?: return null
+        val at = segments.firstOrNull()?.start ?: 0
+        return at to "echo '${note.replace("'", "'\\''")}' >&2; "
     }
 
     private fun arithmeticGuardWarning(

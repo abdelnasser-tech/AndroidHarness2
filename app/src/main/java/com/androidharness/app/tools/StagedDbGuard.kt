@@ -284,6 +284,11 @@ internal object ShellErrorClassifier {
                     "verify state read-only, then one bounded foreground " +
                         "shell run of the same am/appops command; do not " +
                         "retry the background route")
+            "attributeerror" in lower && "nonetype" in lower ->
+                Classified(Kind.TERMINAL,
+                    "Python nullable JSON field used unguarded (AttributeError on NoneType)",
+                    "filter None / guard with (value or \"\") or isinstance(value, str) " +
+                        "before .endswith/.strip/etc, then rerun the read-only parse")
             "database is locked" in lower || "database table is locked" in lower ||
                 "sqlite_busy" in lower ->
                 Classified(Kind.TRANSIENT, "SQLite busy lock",
