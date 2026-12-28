@@ -909,6 +909,7 @@ class RunManager(
                 // Approval filtering and MCP connection are independent given
                 // the loaded configuration; overlap them pre-dispatch.
                 val runPermissionMode = settings.settings.first().permissionMode
+                val initialCapabilityMode = settings.settings.first().capabilityMode
                 val (projectConfiguration, mcpResult) = coroutineScope {
                     val approved = async(Dispatchers.IO) {
                         if (conversation.isChat || mcp == null) loadedConfiguration
@@ -944,8 +945,11 @@ class RunManager(
                             .getOrDefault(permissionMode)
                     },
                     capabilityMode = {
+                        // Fallback is the mode this run started in, never
+                        // FULL: a settings read failure must not widen
+                        // capability past what the user had set.
                         runCatchingSuspend { settings.settings.first().capabilityMode }
-                            .getOrDefault(com.androidharness.app.data.CapabilityMode.FULL)
+                            .getOrDefault(initialCapabilityMode)
                     },
                     sessionAllowedTools = allowedTools[sid] ?: mutableSetOf(),
                     workspace = runWorkspace,
@@ -1820,8 +1824,12 @@ class RunManager(
         val active = synchronized(lock) { jobs.values.toList() }
         active.forEach { it.cancel() }
         subagents.stopAllAndJoin()
-        active.forEach { runCatchingSuspend { it.join() } }
-        successors.forEach { runCatchingSuspend { it.join() } }
+        // Cleanup joins complete even if the caller was cancelled:
+        // abandoning them leaves run finally blocks racing the next run.
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+            active.forEach { runCatchingSuspend { it.join() } }
+            successors.forEach { runCatchingSuspend { it.join() } }
+        }
     }
 
     /**
@@ -1836,7 +1844,7 @@ class RunManager(
         val job = synchronized(lock) { jobs[sessionId] }
         job?.cancel()
         subagents.stopSessionAndJoin(sessionId)
-        job?.join()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { job?.join() }
     }
 
     /** Dismisses the pending PLAN-mode plan card without executing it. */

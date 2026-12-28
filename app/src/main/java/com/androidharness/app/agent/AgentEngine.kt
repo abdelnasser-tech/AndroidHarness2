@@ -319,8 +319,10 @@ class AgentEngine(
             changedComponents = changed,
         )
     }
+    // READ_ONLY until the first capabilityMode() read lands: the
+    // initial value must never grant FULL before settings are known.
     @Volatile private var currentCapability: com.androidharness.app.data.CapabilityMode =
-        com.androidharness.app.data.CapabilityMode.FULL
+        com.androidharness.app.data.CapabilityMode.READ_ONLY
     private val memoryToolNames = com.androidharness.app.data.MemoryRepository.toolNames +
         setOf("memory_write", "memory_read", "memory_search")
 

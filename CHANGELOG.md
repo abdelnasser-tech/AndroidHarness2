@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.1-141 (versionCode 181)
+- Capability mode fallback is the mode the run started in, never FULL; AgentEngine initial capability is READ_ONLY until the first settings read lands.
+- Run cleanup joins run under NonCancellable so caller cancellation cannot abandon finally-block cleanup.
+- local_chat JNI nullptr guards: greedy sampler, NewByteArray via checked helper, NewStringUTF, and FindClass in the exception path.
+- ChatViewModel DB read failures log instead of silently defaulting.
+
 ## 4.1-140 (versionCode 180)
 - Heat: HangWatchdog no longer scans all of /proc on every 50ms shell wait poll (20Hz per command, root 73% of a core). CPU ticks sample at baseline, at most every 10s, every 2s near the idle limit, and always at expiry before a hung verdict. Root commandProgress reuses watchdog ticks instead of its own 1Hz scan; cpuDeltaTicks never scans. Code-mode streaming is paced like chat and reveal interval is 50ms, cutting markdown tail reparse.
 - Cache: recovery hint is appended before the tool result is persisted, then clamped, so sent bytes and DB bytes are identical. Previously the hint rode only the working copy and vanished on reload, mutating sent history (965 to 726 chars, 28,953 uncached). hygieneChangeLabel compares the shared prefix instead of bailing on size change.

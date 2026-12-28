@@ -40,6 +40,17 @@ void clear_model() {
     cached_model.reset();
     cached_path.clear();
 }
+void throwIllegalState(JNIEnv * env, const char * message) {
+    if (env->ExceptionCheck()) return;
+    auto cls = env->FindClass("java/lang/IllegalStateException");
+    if (cls != nullptr) env->ThrowNew(cls, message);
+}
+jbyteArray toJBytes(JNIEnv * env, const std::string & value) {
+    auto data = env->NewByteArray(value.size());
+    if (data == nullptr) return nullptr;
+    env->SetByteArrayRegion(data, 0, value.size(), reinterpret_cast<const jbyte *>(value.data()));
+    return data;
+}
 std::string jbytes(JNIEnv * env, jbyteArray data) {
     std::string value(env->GetArrayLength(data), '\0');
     env->GetByteArrayRegion(data, 0, value.size(), reinterpret_cast<jbyte *>(value.data()));
@@ -123,7 +134,7 @@ Java_com_androidharness_app_local_LocalNative_loadModel(JNIEnv * env, jobject, j
         initialize_backend();
         load_model(jbytes(env, path), bool(gpu), reinterpret_cast<LocalRequest *>(handle));
     } catch (const std::exception & e) {
-        if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), e.what());
+        throwIllegalState(env, e.what());
     }
 }
 extern "C" JNIEXPORT jbyteArray JNICALL
@@ -139,6 +150,7 @@ Java_com_androidharness_app_local_LocalNative_benchmark(JNIEnv * env, jobject, j
         auto report = [&](const char * phase, int tokens, double seconds) {
             if (aborted(request)) throw std::runtime_error("Benchmark stopped.");
             auto name = env->NewStringUTF(phase);
+            if (name == nullptr) throw std::runtime_error("Benchmark stopped.");
             bool keep = env->CallBooleanMethod(callback, progressMethod, name, tokens, seconds);
             env->DeleteLocalRef(name);
             if (env->ExceptionCheck() || !keep) throw std::runtime_error("Benchmark stopped.");
@@ -175,6 +187,7 @@ Java_com_androidharness_app_local_LocalNative_benchmark(JNIEnv * env, jobject, j
         auto promptEnd = std::chrono::steady_clock::now();
         report("prompt", int(prompt.size()), std::chrono::duration<double>(promptEnd - start).count());
         std::unique_ptr<llama_sampler, decltype(&llama_sampler_free)> sampler(llama_sampler_init_greedy(), llama_sampler_free);
+        if (!sampler) throw std::runtime_error("Could not initialize benchmark sampling.");
         int outputTokens = 0;
         std::string output;
         for (int i = 0; i < 32; ++i) {
@@ -192,8 +205,8 @@ Java_com_androidharness_app_local_LocalNative_benchmark(JNIEnv * env, jobject, j
             if (llama_decode(ctx.get(), next) != 0) throw std::runtime_error("Benchmark stopped or generation failed.");
             llama_synchronize(ctx.get());
             if (complete_utf8(output)) {
-                auto data = env->NewByteArray(output.size());
-                env->SetByteArrayRegion(data, 0, output.size(), reinterpret_cast<const jbyte *>(output.data()));
+                auto data = toJBytes(env, output);
+                if (data == nullptr) throw std::runtime_error("Benchmark stopped.");
                 bool keep = env->CallBooleanMethod(callback, outputMethod, data);
                 env->DeleteLocalRef(data);
                 if (env->ExceptionCheck() || !keep) throw std::runtime_error("Benchmark stopped.");
@@ -208,11 +221,9 @@ Java_com_androidharness_app_local_LocalNative_benchmark(JNIEnv * env, jobject, j
         const double generationSeconds = std::chrono::duration<double>(end - promptEnd).count();
         if (promptSeconds <= 0 || generationSeconds <= 0) throw std::runtime_error("Benchmark timing was unavailable.");
         const auto result = json({{"prompt_tps", prompt.size() / promptSeconds}, {"generation_tps", outputTokens / generationSeconds}, {"text", output}, {"input_tokens", prompt.size()}, {"output_tokens", outputTokens}}).dump();
-        auto bytes = env->NewByteArray(result.size());
-        env->SetByteArrayRegion(bytes, 0, result.size(), reinterpret_cast<const jbyte *>(result.data()));
-        return bytes;
+        return toJBytes(env, result);
     } catch (const std::exception & e) {
-        if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), e.what());
+        throwIllegalState(env, e.what());
         return nullptr;
     }
 }
@@ -231,8 +242,8 @@ Java_com_androidharness_app_local_LocalNative_generateChat(
         if (!eventMethod || !warningMethod) return nullptr;
         auto invoke = [&](jmethodID method, const std::string & value) {
             if (aborted(request)) throw std::runtime_error("Local generation stopped.");
-            auto data = env->NewByteArray(value.size());
-            env->SetByteArrayRegion(data, 0, value.size(), reinterpret_cast<const jbyte *>(value.data()));
+            auto data = toJBytes(env, value);
+            if (data == nullptr) throw std::runtime_error("Local generation stopped.");
             bool keep = env->CallBooleanMethod(callback, method, data);
             env->DeleteLocalRef(data);
             if (env->ExceptionCheck() || !keep) throw std::runtime_error("Local generation stopped.");
@@ -507,11 +518,9 @@ Java_com_androidharness_app_local_LocalNative_generateChat(
             cached_context = std::move(ctx); cached_tokens = tokens; cached_session = session;
             cached_context_size = contextSize; cached_threads = threads; cached_prompt_threads = promptThreads;
         }
-        auto data = env->NewByteArray(result.size());
-        env->SetByteArrayRegion(data, 0, result.size(), reinterpret_cast<const jbyte *>(result.data()));
-        return data;
+        return toJBytes(env, result);
     } catch (const std::exception & e) {
-        if (!env->ExceptionCheck()) env->ThrowNew(env->FindClass("java/lang/IllegalStateException"), e.what());
+        throwIllegalState(env, e.what());
         return nullptr;
     }
 }

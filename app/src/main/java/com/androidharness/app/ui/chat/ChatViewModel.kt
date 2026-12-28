@@ -648,7 +648,7 @@ class ChatViewModel(
             // A finished plan persists on the session row, so re-arm the
             // approval card when a chat is (re)opened after process death.
             sessionIdFlow.filterNotNull().collect { sid ->
-                val persisted = runCatchingSuspend { c.sessions.session(sid) }.getOrNull()?.pendingPlan
+                val persisted = runCatchingSuspend { c.sessions.session(sid) }.onFailure { android.util.Log.w("ChatViewModel", "pending plan DB read failed", it) }.getOrNull()?.pendingPlan
                 if (!persisted.isNullOrBlank()) c.runManager.seedPendingPlan(sid, persisted)
             }
         }
@@ -2807,7 +2807,7 @@ class ChatViewModel(
 
     suspend fun rewindPreview(turnId: String): RewindPreview? {
         val sid = sessionId ?: return null
-        val ordered = runCatchingSuspend { c.checkpoints.turnsOrdered(sid) }.getOrDefault(emptyList())
+        val ordered = runCatchingSuspend { c.checkpoints.turnsOrdered(sid) }.onFailure { android.util.Log.w("ChatViewModel", "checkpoint turns DB read failed", it) }.getOrDefault(emptyList())
         val idx = ordered.indexOfFirst { it.turnId == turnId }
         val affected = if (idx >= 0) ordered.drop(idx).map { it.turnId } else listOf(turnId)
 
@@ -2822,7 +2822,7 @@ class ChatViewModel(
         // Existed-before from the earliest checkpoint per path: false means the
         // agent created the file inside the undone window.
         val existedBefore = HashMap<String, Boolean>()
-        runCatchingSuspend { c.checkpoints.entitiesForTurns(sid, affected) }.getOrDefault(emptyList())
+        runCatchingSuspend { c.checkpoints.entitiesForTurns(sid, affected) }.onFailure { android.util.Log.w("ChatViewModel", "checkpoint entities DB read failed", it) }.getOrDefault(emptyList())
             .forEach { cp ->
                 existedBefore.putIfAbsent(
                     com.androidharness.app.workspace.normalizeRelPath(cp.relPath),
@@ -2838,7 +2838,7 @@ class ChatViewModel(
             RewindFileStat(path, acc[0], acc[1], willBeDeleted = created && existsNow, existsNow = existsNow)
         }.sortedBy { it.relPath }
 
-        val msgs = runCatchingSuspend { c.sessions.messages(sid) }.getOrDefault(emptyList())
+        val msgs = runCatchingSuspend { c.sessions.messages(sid) }.onFailure { android.util.Log.w("ChatViewModel", "messages DB read failed", it) }.getOrDefault(emptyList())
         val boundary = msgs.indexOfFirst { it.turnId == turnId && it.role != Role.USER }
         val messagesDeleted = if (boundary >= 0) msgs.size - boundary else 0
 
@@ -3138,7 +3138,7 @@ class ChatViewModel(
     // ------------------------------------------------------------------
 
     private suspend fun refreshCheckpoints(sessionId: String): Set<String> =
-        runCatchingSuspend { c.checkpoints.turnsWithCheckpoints(sessionId) }.getOrDefault(emptySet())
+        runCatchingSuspend { c.checkpoints.turnsWithCheckpoints(sessionId) }.onFailure { android.util.Log.w("ChatViewModel", "checkpoint list DB read failed", it) }.getOrDefault(emptySet())
 
     private suspend fun saveCompactionNotice(sid: String, message: ChatMessage) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable + kotlinx.coroutines.Dispatchers.IO) {

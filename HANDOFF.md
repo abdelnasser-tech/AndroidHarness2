@@ -367,6 +367,7 @@ and reports. Priority order:
 
 ## 2026-12-27 v4.1-134/135
 - v4.1-134 head f7906d6c, Release 52177566126 success, APK 52,094,439 bytes SHA-256 b822eb1010869d8915ec0fc93525ead635420bbca5941163ba2022e517a7e280.
+- v4.1-141 versionCode 181: capability fallback initial not FULL, AgentEngine initial READ_ONLY, NonCancellable cleanup joins, local_chat JNI nullptr guards sampler/FindClass/NewByteArray, ChatViewModel DB failure logging.
 - v4.1-140 versionCode 180: HangWatchdog /proc scan throttled from 20Hz to baseline/10s/2s-near-limit/expiry, commandProgress reuses ticks, Code streaming paced 50ms reveal; recovery hint before persistence commit so sent=DB bytes, hygiene label min-size; adb_pairing malloc/NewByteArray guards; runCatchingSuspend migration; FTP LAN cleartext warning; silent catch logging.
 - v4.1-139 versionCode 179: actions/cache v5 Node24, AGP legacy-flag warning suppressed (flags intentional, R8 fullMode OOM history), 115 redundant conversions removed, AutoMirrored icons, KTLC-288 explicit Unit. Stale 0-ahead branches deleted after verify; ah2-r14int (1 ahead) and ah2-pool-pollheartbeat (2 ahead) kept. Cache-safe, no frozen change.
 - v4.1-138 versionCode 178: ln cleanup single invocation, AdbClient dataLength bounds, WirelessAdb cancellation/generation, AdbShell permit/write-after-close, pairing isInitialized, START_NOT_STICKY reply, pty nullptr, Traceback line-start anchor.
