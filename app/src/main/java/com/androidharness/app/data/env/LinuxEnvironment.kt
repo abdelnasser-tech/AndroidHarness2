@@ -1708,6 +1708,32 @@ class LinuxEnvironmentManager(
      * the interactive terminal (Ctrl-C must keep working there) and not
      * for argv handed to the root service, which wraps again itself.
      */
+    data class RootBackgroundPlan(
+        val argv: Array<String>, val env: Array<String>, val note: String?,
+    )
+
+    /** Root service wraps isolation itself; never hand it a pre-wrapped argv. */
+    fun rootBackgroundPlan(command: String): RootBackgroundPlan {
+        val supportLib = File(prefix, "lib/libandroid-support.so")
+        return if (isReady && bashExecutable() != null && supportLib.isFile) {
+            RootBackgroundPlan(
+                shellProcessBuilder(command).command().toTypedArray(),
+                (processEnv() + mapOf(
+                    "HARNESS_TMP_LIB" to "$prefix/lib",
+                    "HARNESS_TMP_BIN" to "$prefix/bin",
+                )).map { "${it.key}=${it.value}" }.toTypedArray(),
+                null)
+        } else {
+            RootBackgroundPlan(
+                arrayOf("/system/bin/env", "-u", "LD_LIBRARY_PATH",
+                    "/system/bin/sh", "-c", command),
+                NON_INTERACTIVE_ENV.map { "${it.key}=${it.value}" }.toTypedArray(),
+                "[note: root background bash unavailable or libandroid-support.so missing; " +
+                    "using sanitized env -u LD_LIBRARY_PATH /system/bin/sh before any Shizuku fallback. " +
+                    "Bashisms and Linux toolchain may be unavailable.]")
+        }
+    }
+
     fun backgroundShellProcessBuilder(command: String): ProcessBuilder {
         val base = shellProcessBuilder(command)
         val setsid = when {

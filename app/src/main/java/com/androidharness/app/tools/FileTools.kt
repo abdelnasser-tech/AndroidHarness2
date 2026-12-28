@@ -378,6 +378,11 @@ class ReadFileTool : Tool {
                 // A UTF-8 BOM is encoding metadata, not content, never surface it
                 // to the model (it leaks into line 1 and breaks exact matching).
                 val raw = file.readText().removePrefix("\uFEFF")
+                if (args["offset"] == null &&
+                    path.replace('\\', '/').contains("/shared_prefs/") &&
+                    path.endsWith(".xml", ignoreCase = true)) {
+                    return@withContext ToolResult(true, SharedPrefsXml.render(raw))
+                }
                 if (raw.isEmpty()) return@withContext ToolResult(true, "(empty file)")
                 val all = splitLines(raw)
                 if (all.isEmpty()) return@withContext ToolResult(true, "(empty file)")

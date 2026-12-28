@@ -495,4 +495,13 @@ class ShellScriptSyntaxGuardTest {
             ShellScriptSyntaxGuard.withDependentChainGuard("cp a b\necho \$?\n"))
     }
 
+
+    @Test fun arithmeticAndPidGuardWarnsOnCommandSubstitutionValues() {
+        org.junit.Assert.assertNotNull(ShellScriptSyntaxGuard.arithmeticGuardNote(
+            "pid=$(pidof app); kill $pid"))
+        org.junit.Assert.assertNotNull(ShellScriptSyntaxGuard.arithmeticGuardNote(
+            "x=$(grep -c a file); echo $((x + 1))"))
+        org.junit.Assert.assertNull(ShellScriptSyntaxGuard.arithmeticGuardNote(
+            "x=3; echo $((x + 1))"))
+    }
 }

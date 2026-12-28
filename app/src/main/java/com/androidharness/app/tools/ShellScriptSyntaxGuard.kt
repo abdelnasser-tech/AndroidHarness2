@@ -82,6 +82,7 @@ internal object ShellScriptSyntaxGuard {
             selfMatchWarning(segment, tokens, command)?.let { insertions += it }
             if (tokens.isNotEmpty()) prevTokens = tokens
         }
+        arithmeticGuardWarning(command, segments)?.let { insertions += it }
         cmdlineArgv0Warning(command, segments, heredocs)?.let { insertions += it }
         sqliteTriggerWarning(command, segments)?.let { insertions += it }
         if (insertions.isEmpty()) return command
@@ -374,6 +375,34 @@ internal object ShellScriptSyntaxGuard {
      * or backgrounding lets children inherit the lock FD and hold the
      * lock past the parent. Clean scoped `flock file command` is silent.
      */
+    internal fun arithmeticGuardNote(command: String): String? {
+        val riskyVars = Regex(
+            """(?m)(?:^|[;\n])\s*([A-Za-z_][A-Za-z0-9_]*)=(?:\$\(|`)""")
+            .findAll(command).map { it.groupValues[1] }.toSet()
+        val arithmetic = Regex("""\$\(\(([^)]*)\)\)|\[\s+"?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?"?\s+-(?:eq|ne|gt|ge|lt|le)\b""")
+        val hit = arithmetic.findAll(command).any { match ->
+            val body = match.groupValues[1]
+            val testVar = match.groupValues[2]
+            testVar in riskyVars || riskyVars.any { v ->
+                Regex("""\b$v\b|\$\{?$v\b""").containsMatchIn(body)
+            } || Regex("""\$[A-Za-z_]""").containsMatchIn(body)
+        }
+        val pidRisk = Regex("""\b(?:kill|killall)\b[^;\n]*\$\{?([A-Za-z_][A-Za-z0-9_]*)""")
+            .findAll(command).any { it.groupValues[1] in riskyVars }
+        if (!hit && !pidRisk) return null
+        return "[note: arithmetic/PID guard: a command-substitution value may be empty, " +
+            "multi-line, or non-numeric. Take the first line, default empty to 0, and " +
+            "reject non-digits before arithmetic or kill; validate PID with a numeric case check.]"
+    }
+
+    private fun arithmeticGuardWarning(
+        command: String, segments: List<Segment>,
+    ): Pair<Int, String>? {
+        val note = arithmeticGuardNote(command) ?: return null
+        val at = segments.firstOrNull()?.start ?: 0
+        return at to "echo '${note.replace("'", "'\\''")}' >&2; "
+    }
+
     private fun flockWarning(segment: Segment, tokens: List<Token>, nextOp: String?): Pair<Int, String>? {
         val words = tokens.filter { !it.redirect }
         val flockIndex = words.indexOfFirst { basename(it.value) == "flock" }

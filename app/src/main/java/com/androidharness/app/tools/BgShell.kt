@@ -63,6 +63,7 @@ class ShellBackgroundTool(
                 val started = store.start(PluginBinPath.prefix(ctx, ShellPipefail.wrap(command)), cwd, ctx.sessionId)
                 val notes = StringBuilder()
                 npmNote?.let { notes.append(it).append('\n') }
+                started.note?.let { notes.append(it).append('\n') }
                 if (started.entry.source == "ROOT") notes.append("[note: running via direct root; tied to this root service/app session]\n")
                 if (started.viaShizuku) {
                     notes.append("[note: running under the privileged shell (Shizuku or Wireless ADB): survives the app being minimized or killed]\n")

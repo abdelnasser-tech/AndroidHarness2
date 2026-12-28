@@ -124,7 +124,7 @@ class BgProcessStore(
         }
     }
 
-    data class Started(val entry: BgProcessEntry, val viaShizuku: Boolean)
+    data class Started(val entry: BgProcessEntry, val viaShizuku: Boolean, val note: String? = null)
 
     /**
      * Starts [command] in [cwd]. Prefers the Shizuku-detached tier (survives
@@ -220,10 +220,10 @@ class BgProcessStore(
             rootRun = {
                 val svc = access.root.service
                 if (svc == null) null else {
-                    val pid = runCatching { svc.spawnDetached(linuxEnv.backgroundShellProcessBuilder(monitored).command().toTypedArray(),
-                        (linuxEnv.processEnv() + mapOf("HARNESS_TMP_LIB" to "${linuxEnv.prefix}/lib", "HARNESS_TMP_BIN" to "${linuxEnv.prefix}/bin"))
-                            .map { "${it.key}=${it.value}" }.toTypedArray(), cwd.path, log.path) }.getOrDefault(-1)
-                    com.androidharness.app.data.env.ShellRunResult(if (pid > 0) 0 else -1, false, pid.toString(), "Root task start failed or its result is uncertain; it was not replayed.", com.androidharness.app.data.env.ExecutionTier.ROOT, null)
+                    val plan = linuxEnv.rootBackgroundPlan(monitored)
+                    val pid = runCatching { svc.spawnDetached(plan.argv, plan.env, cwd.path, log.path) }
+                        .getOrDefault(-1)
+                    com.androidharness.app.data.env.ShellRunResult(if (pid > 0) 0 else -1, false, pid.toString(), "Root task start failed or its result is uncertain; it was not replayed.", com.androidharness.app.data.env.ExecutionTier.ROOT, plan.note)
                 }
             },
         )
@@ -233,7 +233,7 @@ class BgProcessStore(
             source, System.currentTimeMillis(), exit.path, ownerSessionId = sessionId)
         entries[id] = entry
         persist()
-        return Started(entry, source == "SHIZUKU")
+        return Started(entry, source == "SHIZUKU", result.note)
     }
 
     private suspend fun rootLiveness(pid: Int): Boolean? = withContext(Dispatchers.IO) {

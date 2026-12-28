@@ -342,4 +342,16 @@ class HangGuardTest {
         assertNull(watchdog.cpuDeltaTicks())
         assertEquals(0, scans)
     }
+
+    @Test fun processLiveTreatsZombieAndDeadAsDead() {
+        val root = java.nio.file.Files.createTempDirectory("proc").toFile()
+        listOf(10 to "Z", 11 to "X", 12 to "S").forEach { (pid, state) ->
+            val dir = java.io.File(root, pid.toString()).apply { mkdirs() }
+            java.io.File(dir, "stat").writeText("$pid (worker name) $state 1 $pid")
+        }
+        assertEquals(false, HangGuard.processLive(10, root))
+        assertEquals(false, HangGuard.processLive(11, root))
+        assertEquals(true, HangGuard.processLive(12, root))
+        assertNull(HangGuard.processLive(99, root))
+    }
 }

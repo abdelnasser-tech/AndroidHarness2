@@ -18,11 +18,11 @@ object MemoryTopics {
      * nothing survives sanitizing (blank or only punctuation).
      */
     fun sanitize(topic: String): String? =
-        topic.trim().lowercase()
+        topic.trim().lowercase(java.util.Locale.ROOT)
             .replace(Regex("[^a-z0-9_-]+"), "-")
             .trim('-')
             .takeIf { it.isNotEmpty() }
-            ?.take(48)
+            ?.take(48)?.trimEnd('-')?.takeIf { it.isNotEmpty() }
 
     fun topicPath(topic: String): String? = sanitize(topic)?.let { "$DIR/$it.md" }
 
@@ -34,6 +34,10 @@ object MemoryTopics {
      */
     fun strictTopicPath(topic: String): String? {
         val canonical = sanitize(topic) ?: return null
-        return if (topic.trim() == canonical) topicPath(canonical) else null
+        val trimmed = topic.trim()
+        return if (trimmed == canonical ||
+            trimmed.lowercase(java.util.Locale.ROOT) == canonical) {
+            topicPath(canonical)
+        } else null
     }
 }

@@ -169,9 +169,37 @@ class ImageStore(private val context: Context) {
 
     /** Resolves a persisted image reference to bytes for provider requests. */
     fun resolve(ref: com.androidharness.app.core.ImageRef): com.androidharness.app.core.ImageData? {
+        if (ref.name != File(ref.name).name) return null
         val file = File(dir, ref.name)
-        if (!file.exists()) return null
-        return com.androidharness.app.core.ImageData(ref.mime, base64(file))
+        if (!file.isFile || file.length() > 32L * 1024 * 1024) return null
+        val bytes = runCatching { file.readBytes() }.getOrNull() ?: return null
+        val validation = com.androidharness.app.core.ImagePayloadValidator
+            .validateBytes(bytes, ref.mime)
+        if (validation.valid) {
+            return com.androidharness.app.core.ImageData(
+                validation.mime,
+                android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
+        }
+        // Repair a truncated file only when Android can still decode
+        // pixels; re-encoding produces a structurally complete image.
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
+            BitmapFactory.Options().apply {
+                inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, MAX_EDGE)
+            }) ?: return null
+        return try {
+            val out = java.io.ByteArrayOutputStream()
+            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)) null else {
+                val repaired = out.toByteArray()
+                if (com.androidharness.app.core.ImagePayloadValidator
+                        .validateBytes(repaired, "image/jpeg").valid) {
+                    com.androidharness.app.core.ImageData("image/jpeg",
+                        android.util.Base64.encodeToString(repaired, android.util.Base64.NO_WRAP))
+                } else null
+            }
+        } finally { bitmap.recycle() }
     }
 
     private fun sampleSize(width: Int, height: Int, maxEdge: Int): Int {

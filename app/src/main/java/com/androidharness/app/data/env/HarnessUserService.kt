@@ -108,7 +108,8 @@ class HarnessUserService() : IHarnessService.Stub() {
     }
 
     override fun isProcessAlive(pid: Int): Boolean =
-        runCatching { android.system.Os.kill(pid, 0); true }.getOrDefault(false)
+        HangGuard.processLive(pid) ?:
+            runCatching { android.system.Os.kill(pid, 0); true }.getOrDefault(false)
 
     override fun killProcess(pid: Int): Boolean =
         runCatching {
@@ -153,10 +154,8 @@ class HarnessUserService() : IHarnessService.Stub() {
         }.getOrDefault(false)
 
     /** Live and not a zombie (a zombie leader must not burn the grace). */
-    private fun processLive(pid: Int): Boolean = runCatching {
-        val stat = File("/proc/$pid/stat").readText()
-        stat.substringAfterLast(") ").split(' ').firstOrNull() != "Z"
-    }.getOrDefault(false)
+    private fun processLive(pid: Int): Boolean =
+        HangGuard.processLive(pid) ?: false
 
     fun stopDetachedCommands(): Int = pidToLog.keys.toList().count { killProcess(it) }
 
@@ -385,7 +384,7 @@ class HarnessUserService() : IHarnessService.Stub() {
             outputBytes = state.outputChars.get(),
             lastOutputAgeMs = (System.currentTimeMillis() - state.lastOutputAt.get()).coerceAtLeast(0),
             cpuTicks = state.watchdog?.totalCpuTicks(),
-            alive = pid?.let { runCatching { android.system.Os.kill(it, 0); true }.getOrDefault(false) },
+            alive = pid?.let { isProcessAlive(it) },
         ).format()
     }
 

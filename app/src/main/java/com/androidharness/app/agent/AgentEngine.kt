@@ -2,6 +2,8 @@ package com.androidharness.app.agent
 
 import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.core.Diff
+import com.androidharness.app.core.ImagePayloadValidator
+import com.androidharness.app.core.dropInvalidImage
 import com.androidharness.app.core.Role
 import com.androidharness.app.core.ToolCallData
 import com.androidharness.app.data.CheckpointStore
@@ -589,6 +591,14 @@ class AgentEngine(
             // Assistant and at-depth worldbook entries insert ephemerally,
             // anchored to a fixed message in the history this run started
             // with, so appends never move the insertion point.
+            val (sanitizedWorking, corruptImages) =
+                ImagePayloadValidator.sanitize(working)
+            if (corruptImages.isNotEmpty()) {
+                working.clear(); working.addAll(sanitizedWorking)
+                emit(AgentEvent.Notice(
+                    "Corrupt image omitted before send: " +
+                        corruptImages.joinToString("; ") { it.render() }))
+            }
             fun providerMessages(): List<ChatMessage> =
                 providerMessages(working, worldBookPlan.ephemeral, volatileTailMessage, history.size)
             var workingForProvider: List<ChatMessage> = providerMessages()
@@ -958,6 +968,21 @@ class AgentEngine(
             // after another rejection moves no earlier boundary and
             // is far cheaper than strip-all. Bounded at four batches
             // (50 -> 25 -> 12 -> 6 -> 3) before vision fallback.
+            // Invalid-image 400 naming one input/content item: drop
+            // only that image and retry once, preserving other images
+            // and the cached prefix apart from the corrupt suffix.
+            if (!localChat && !responseStarted && failure != null) {
+                dropInvalidImage(working, failure)?.let { (dropped, diag) ->
+                    working.clear(); working.addAll(dropped)
+                    workingForProvider = providerMessages()
+                    pendingPrefix = RunLoopHelpers.pendingPrefix(sessionId, requestSystemPrompt, tools,
+                        providerMessages(), config, requestOptions, "imageEvicted") {
+                        requestIdentity(sessionId, config, requestOptions) }
+                    emit(AgentEvent.Notice(
+                        "Corrupt image omitted after provider rejection: " + diag.render()))
+                    failure = requestRound(allowRetries = !managedFallback)
+                }
+            }
             var imageCountBatches = 0
             while (!localChat && !responseStarted && failure != null &&
                 isImageCountError(failure) && imageCountBatches < 4 &&

@@ -51,6 +51,17 @@ object HangGuard {
         return false
     }
 
+    /** Z/X are dead; null when stat is unreadable so callers can fall back. */
+    fun processLive(pid: Int, procRoot: File = File("/proc")): Boolean? {
+        val line = runCatching { File(procRoot, "$pid/stat").readText() }.getOrNull()
+            ?: return null
+        val close = line.lastIndexOf(')')
+        if (close < 0) return null
+        val state = line.substring(close + 1).trim().split(Regex("\\s+"))
+            .firstOrNull() ?: return null
+        return state != "Z" && state != "X"
+    }
+
     /** Total CPU ticks of every process in group [pid], or null if unreadable. */
     fun groupCpuTicks(pid: Int, procRoot: File = File("/proc")): Long? {
         val entries = procRoot.listFiles() ?: return null

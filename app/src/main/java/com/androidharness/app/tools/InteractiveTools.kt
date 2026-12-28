@@ -76,8 +76,11 @@ class MemoryWriteTool : Tool {
         } else {
             com.androidharness.app.agent.MemoryTopics.strictTopicPath(topic)?.replaceFirst(com.androidharness.app.agent.MemoryTopics.DIR, ctx.configuration?.memory?.topics ?: com.androidharness.app.agent.MemoryTopics.DIR)
                 ?: throw ToolFailure(
-                    "Invalid topic '$topic'. Topics must already be 1-48 chars of lowercase " +
-                        "letters, digits, '-' or '_'; invalid names are refused, not renamed. " +
+                    "Invalid topic '$topic'. Valid topics are 1-48 chars of lowercase " +
+                        "letters, digits, '-' or '_' (case and surrounding spaces are normalized). " +
+                        (com.androidharness.app.agent.MemoryTopics.sanitize(topic)?.let {
+                            "Retry with topic='$it'. "
+                        } ?: "") +
                         "Omit the topic argument to write core memory.",
                 )
         }

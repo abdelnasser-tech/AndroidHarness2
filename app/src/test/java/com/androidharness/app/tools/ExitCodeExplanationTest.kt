@@ -190,6 +190,9 @@ class ExitCodeExplanationTest {
         // Single stage, clean chain, silent two-stage failure.
         assertNull(shellChainFailureNote("python3 gen.py", 1, "ValueError: x"))
         assertNull(shellChainFailureNote("ls; pwd", 0, ""))
+        assertNull(shellChainFailureNote("id; df -h; cat missing", 1, "No such file"))
+        org.junit.Assert.assertNotNull(shellChainFailureNote(
+            "dumpsys battery set level 1; cat missing", 1, "No such file"))
         assertNull(shellChainFailureNote("make; ls out", 1, ""))
         // Separators inside quotes/heredoc bodies are not stages.
         assertNull(shellChainFailureNote(

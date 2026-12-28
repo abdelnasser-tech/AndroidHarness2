@@ -44,7 +44,7 @@ class MemoryTopicsTest {
         assertNull(MemoryTopics.strictTopicPath("../../etc"))
         assertNull(MemoryTopics.strictTopicPath("a/b"))
         assertNull(MemoryTopics.strictTopicPath("GitHub Workflows"))
-        assertNull(MemoryTopics.strictTopicPath("Deployment"))
+        assertEquals(".harness/memory/deployment.md", MemoryTopics.strictTopicPath(" Deployment "))
         assertNull(MemoryTopics.strictTopicPath("-leading"))
         assertNull(MemoryTopics.strictTopicPath("?!"))
     }
