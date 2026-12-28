@@ -413,4 +413,143 @@ internal object DeviceIncidentDiagnostics {
             }
         return GpuDiagnosis(complete = true, atCeiling = atCeiling, summary = summary)
     }
+
+    /**
+     * Fossify folder-set semantics. included_folders is the
+     * restriction: absent or empty means ALL folders (no
+     * restriction), non-empty means restricted to exactly those
+     * folders. ever_shown_folders is history (folders shown at some
+     * point), never a restriction, and is reported as a count only:
+     * dumping its path list once flooded the result and buried the
+     * included_folders answer. [included] null means the key is
+     * absent from the prefs file, which is not the same evidence as
+     * a present empty set even though both mean unrestricted.
+     */
+    fun diagnoseFolderSets(
+        included: List<String>?,
+        everShownCount: Int?,
+    ): String {
+        val includedPart = when {
+            included == null ->
+                "included_folders=absent (default empty: ALL folders, " +
+                    "no restriction)"
+            included.isEmpty() ->
+                "included_folders count=0 (empty: ALL folders, " +
+                    "no restriction)"
+            else ->
+                "included_folders count=${included.size} " +
+                    "(restricted to exactly these folders): " +
+                    included.take(SharedPrefsXml.MAX_SET_VALUES_SHOWN)
+                        .joinToString(", ", "[", "") +
+                    if (included.size > SharedPrefsXml.MAX_SET_VALUES_SHOWN)
+                        ", ... omitted " +
+                            "${included.size - SharedPrefsXml.MAX_SET_VALUES_SHOWN}" +
+                            " of ${included.size} values]"
+                    else "]"
+        }
+        val everPart = if (everShownCount == null)
+            "ever_shown_folders=absent"
+        else
+            "ever_shown_folders count=$everShownCount (history only, " +
+                "counts only, not a restriction)"
+        return "$includedPart; $everPart"
+    }
+
+    /**
+     * Read-only SharedPrefs folder-set probe. A <set> element's own
+     * text is only pretty-print whitespace: values live in its
+     * <string> children, so the probe reads child text, never the
+     * set element text (reading the element text once read a
+     * populated included_folders as empty, flipping restricted to
+     * all). ever_shown_folders prints its count only.
+     */
+    fun sharedPrefsFolderSetsScript(prefsPath: String): String = listOf(
+        "echo 'folder_sets=sharedprefs_set_string_children ever_shown_count_only'",
+        "python3 - ${shq(prefsPath)} <<'PY'",
+        """
+        import sys, xml.etree.ElementTree as ET
+        root = ET.parse(sys.argv[1]).getroot()
+        def set_values(name):
+            el = root.find("set[@name='%s']" % name)
+            if el is None:
+                return None
+            # Values are the <string> children; el.text is whitespace.
+            return [c.text or '' for c in el if c.tag == 'string']
+        included = set_values('included_folders')
+        ever = set_values('ever_shown_folders')
+        if included is None:
+            print('included_folders=absent (default empty: ALL folders, no restriction)')
+        elif not included:
+            print('included_folders count=0 (empty: ALL folders, no restriction)')
+        else:
+            print('included_folders count=%d (restricted to exactly these folders)' % len(included))
+            for v in included[:20]:
+                print('included_folder=' + v)
+            if len(included) > 20:
+                print('included_folders omitted=%d of %d' % (len(included) - 20, len(included)))
+        if ever is None:
+            print('ever_shown_folders=absent')
+        else:
+            print('ever_shown_folders count=%d (history only, counts only, not a restriction)' % len(ever))
+        """.trimIndent(),
+        "PY",
+    ).joinToString("\n")
+
+    /** Longest single sleep chunk in a sampling wait. */
+    const val MAX_SLEEP_CHUNK_SEC = 60
+
+    /**
+     * Split a sampling wait into chunks of at most
+     * [MAX_SLEEP_CHUNK_SEC] seconds summing to [totalSec]. One long
+     * silent sleep produces no output and no CPU, so the hang guard
+     * kills it as hung well before its timeout; chunked sleeps with
+     * an advancing progress line between chunks prove the wait is
+     * alive sampling, not a deadlock.
+     */
+    fun chunkedSleepChunks(
+        totalSec: Int,
+        chunkSec: Int = MAX_SLEEP_CHUNK_SEC,
+    ): List<Int> {
+        require(totalSec >= 0) { "totalSec must be >= 0" }
+        val chunk = chunkSec.coerceIn(1, MAX_SLEEP_CHUNK_SEC)
+        val chunks = mutableListOf<Int>()
+        var remaining = totalSec
+        while (remaining > 0) {
+            val next = minOf(chunk, remaining)
+            chunks += next
+            remaining -= next
+        }
+        return chunks
+    }
+
+    /**
+     * Sampling wait as <=60s sleep chunks, each preceded by the
+     * sample command and an advancing `progress: elapsed/total`
+     * line (the fraction the hang guard credits). No single sleep
+     * exceeds [MAX_SLEEP_CHUNK_SEC], however long the total wait.
+     */
+    fun chunkedSleepSamplingScript(
+        totalSec: Int,
+        sampleCommand: String = "echo \"wall=$(date +%s) uptime=$(cat /proc/uptime)\"",
+        chunkSec: Int = MAX_SLEEP_CHUNK_SEC,
+    ): String {
+        val chunk = chunkSec.coerceIn(1, MAX_SLEEP_CHUNK_SEC)
+        return """
+            echo 'sleep_sampling=chunked_le_${MAX_SLEEP_CHUNK_SEC}s progress_each_chunk'
+            total=$totalSec
+            chunk_max=$chunk
+            elapsed=0
+            while [ "${'$'}elapsed" -lt "${'$'}total" ]; do
+              echo "progress: ${'$'}elapsed/${'$'}total"
+              $sampleCommand
+              remaining=${'$'}((total - elapsed))
+              chunk=${'$'}remaining
+              [ "${'$'}chunk" -gt "${'$'}chunk_max" ] && chunk=${'$'}chunk_max
+              sleep "${'$'}chunk"
+              elapsed=${'$'}((elapsed + chunk))
+            done
+            echo "progress: ${'$'}total/${'$'}total"
+            $sampleCommand
+        """.trimIndent()
+    }
 }

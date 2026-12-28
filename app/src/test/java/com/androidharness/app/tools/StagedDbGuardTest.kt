@@ -90,6 +90,44 @@ class StagedDbGuardTest {
     }
 
     @Test
+    fun `background am appops binder failure routes to foreground fallback`() {
+        for ((command, output) in listOf(
+            "am force-stop org.fossify.gallery" to
+                "Error: Failed transaction (2147483646)",
+            "appops set org.fossify.gallery MANAGE_EXTERNAL_STORAGE allow" to
+                "java.lang.SecurityException: android.os.DeadObjectException",
+            "/system/bin/am start -n org.fossify.gallery/.MainActivity" to
+                "android.os.TransactionTooLargeException: data parcel size",
+            "appops get org.fossify.gallery" to
+                "Binder transaction failed",
+        )) {
+            val note = ShellErrorClassifier.binderTransactionNote(
+                command, output, background = true)
+            assertNotNull(command, note)
+            assertTrue(note!!, note.contains("route guard"))
+            assertTrue(note, note.contains("background route"))
+            assertTrue(note, note.contains("foreground shell fallback"))
+            assertTrue(note, note.contains("proves nothing"))
+            // Foreground classification is transient with the same
+            // fallback, not the generic provider-respawn story.
+            val classified = ShellErrorClassifier.classify(command, 1, "", output)!!
+            assertEquals(ShellErrorClassifier.Kind.TRANSIENT, classified.kind)
+            assertTrue(classified.cause, classified.cause.contains("binder"))
+            assertTrue(classified.nextProbe,
+                classified.nextProbe.contains("foreground"))
+        }
+        // Not am/appops, or no binder signature: no route guard.
+        assertNull(ShellErrorClassifier.binderTransactionNote(
+            "content query --uri content://media/external/file",
+            "DeadObjectException", background = true))
+        assertNull(ShellErrorClassifier.binderTransactionNote(
+            "am force-stop org.fossify.gallery",
+            "Error: package not found", background = true))
+        assertNull(ShellErrorClassifier.binderTransactionNote(
+            "echo camera", "Failed transaction", background = true))
+    }
+
+    @Test
     fun `metadata restore uses exact saved chown chmod chcon`() {
         val meta = StagedDbGuard.FileMeta(10311, 10311, "0660",
             "u:object_r:privapp_data_file:s0:c55,c257,c512,c768")

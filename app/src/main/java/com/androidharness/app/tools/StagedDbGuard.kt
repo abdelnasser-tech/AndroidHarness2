@@ -227,11 +227,63 @@ internal object ShellErrorClassifier {
             "fix the child stage or chain stages with && so the failure propagates]"
     }
 
+    private val binderTransactionSignatures = listOf(
+        "failed transaction", "deadobjectexception",
+        "transactiontoolargeexception", "binder transaction failed",
+        "android.os.deadobject", "remoteexception",
+    )
+
+    /** am/appops as a command word (bare or /system/bin/am), not a substring. */
+    private val amAppopsWord =
+        Regex("""(?:^|[\s;&|(])(?:\S+/)?(am|appops)(?=\s|$)""")
+
+    /**
+     * Background am/appops binder route guard. A Failed transaction /
+     * DeadObject / TransactionTooLarge from am or appops, above all
+     * from a background job, is a route failure: the binder call did
+     * not complete, so it proves nothing about the target package,
+     * the op, or whether a mutation landed. Retrying the same
+     * background route repeats it; the fallback is one bounded
+     * foreground shell run, verifying state first when the original
+     * command could mutate (am force-stop, appops set). Returns the
+     * diagnostic note, or null when the signature does not match.
+     */
+    fun binderTransactionNote(
+        command: String,
+        output: String,
+        background: Boolean,
+    ): String? {
+        val tool = amAppopsWord.find(command.lowercase())
+            ?.groupValues?.get(1) ?: return null
+        val lower = output.lowercase()
+        val signature = binderTransactionSignatures.firstOrNull { it in lower }
+            ?: return null
+        val route = if (background) "background" else "shell"
+        return "[route guard: $tool failed with a binder transaction " +
+            "error ($signature) on the $route route; the call did not " +
+            "complete, so this proves nothing about the target package " +
+            "or op state and a mutating $tool command may or may not " +
+            "have landed. Do not retry the same " +
+            (if (background) "background route; " else "route unchanged; ") +
+            "verify current state read-only, then run one bounded " +
+            "foreground shell fallback (same access tier) if still needed]"
+    }
+
     fun classify(command: String, exitCode: Int, stdout: String, stderr: String): Classified? {
         val text = (stdout + "\n" + stderr)
         val lower = text.lowercase()
         val cmdLower = command.lowercase()
         return when {
+            // Before the generic DeadObject/provider branch: an
+            // am/appops binder failure is a route failure with a
+            // foreground fallback, not a respawning provider.
+            binderTransactionNote(command, text, background = false) != null ->
+                Classified(Kind.TRANSIENT,
+                    "binder transaction failure on the am/appops route " +
+                        "(call did not complete; target state unproven)",
+                    "verify state read-only, then one bounded foreground " +
+                        "shell run of the same am/appops command; do not " +
+                        "retry the background route")
             "database is locked" in lower || "database table is locked" in lower ||
                 "sqlite_busy" in lower ->
                 Classified(Kind.TRANSIENT, "SQLite busy lock",

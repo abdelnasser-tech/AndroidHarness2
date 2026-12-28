@@ -215,4 +215,78 @@ class DeviceIncidentDiagnosticsTest {
         assertTrue(skill.contains("GPU max semantics"))
         assertTrue(skill.contains("thermal_pwrlevel is inverse"))
     }
+
+    @Test fun folderSetsEmptyIsAllRestrictedIsExactEverShownCountOnly() {
+        // Absent and empty both mean all folders, labeled distinctly.
+        val absent = DeviceIncidentDiagnostics.diagnoseFolderSets(null, 1234)
+        assertTrue(absent, absent.contains("included_folders=absent"))
+        assertTrue(absent, absent.contains("ALL folders"))
+        assertTrue(absent, absent.contains("ever_shown_folders count=1234"))
+        assertTrue(absent, absent.contains("not a restriction"))
+        val empty = DeviceIncidentDiagnostics.diagnoseFolderSets(emptyList(), 0)
+        assertTrue(empty, empty.contains("count=0 (empty: ALL folders"))
+        // Non-empty is restricted to exactly those folders.
+        val restricted = DeviceIncidentDiagnostics.diagnoseFolderSets(
+            listOf("/storage/emulated/0/DCIM"), null)
+        assertTrue(restricted, restricted.contains("restricted to exactly"))
+        assertTrue(restricted, restricted.contains("/storage/emulated/0/DCIM"))
+        assertTrue(restricted, restricted.contains("ever_shown_folders=absent"))
+        // Large restricted list caps with exact omitted count.
+        val large = DeviceIncidentDiagnostics.diagnoseFolderSets(
+            (1..35).map { "/f$it" }, 999)
+        assertTrue(large, large.contains("omitted 15 of 35"))
+        assertFalse(large, large.contains("/f21"))
+        assertTrue(large, large.contains("ever_shown_folders count=999"))
+    }
+
+    @Test fun sharedPrefsFolderSetsScriptReadsStringChildrenCountsEverShown() {
+        val script = DeviceIncidentDiagnostics.sharedPrefsFolderSetsScript(
+            "/data/user/0/org.fossify.gallery/shared_prefs/prefs.xml")
+        // String children, never the set element text.
+        assertTrue(script.contains("c.text"))
+        assertTrue(script.contains("c.tag == 'string'"))
+        assertTrue(script.contains("el.text is whitespace"))
+        assertFalse(script.contains("print(el.text"))
+        assertTrue(script.contains("included_folders=absent"))
+        assertTrue(script.contains("ALL folders, no restriction"))
+        assertTrue(script.contains("restricted to exactly these folders"))
+        // ever_shown: count line only, no per-value print.
+        assertTrue(script.contains("ever_shown_folders count=%d"))
+        assertFalse(script.contains("ever_shown_folder="))
+        assertTrue(script.lines().any { it == "PY" })
+        val skill = skill()
+        assertTrue(skill.contains("included_folders"))
+        assertTrue(skill.contains("ALL folders (no restriction)"))
+        assertTrue(skill.contains("ever_shown_folders"))
+        assertTrue(skill.contains("count\nonly") ||
+            skill.contains("counts only"))
+        assertTrue(skill.contains("<string>` children"))
+    }
+
+    @Test fun chunkedSleepSamplingNeverSleepsOver60s() {
+        assertEquals(listOf(60, 60, 60), DeviceIncidentDiagnostics
+            .chunkedSleepChunks(180))
+        assertEquals(listOf(60, 60, 30), DeviceIncidentDiagnostics
+            .chunkedSleepChunks(150))
+        assertEquals(emptyList<Int>(), DeviceIncidentDiagnostics
+            .chunkedSleepChunks(0))
+        // Oversized chunk request is clamped to 60, sum preserved.
+        val clamped = DeviceIncidentDiagnostics.chunkedSleepChunks(600, 300)
+        assertTrue(clamped.all { it <= 60 })
+        assertEquals(600, clamped.sum())
+        val script = DeviceIncidentDiagnostics
+            .chunkedSleepSamplingScript(600, "pidof org.fossify.gallery")
+        assertTrue(script.contains("chunk_max=60"))
+        assertTrue(script.contains("progress: \$elapsed/\$total"))
+        assertTrue(script.contains("pidof org.fossify.gallery"))
+        assertTrue(script.contains("sleep \"\$chunk\""))
+        // No literal long sleep anywhere in the template.
+        assertFalse(Regex("""sleep\s+(\d+)""").findAll(script)
+            .any { it.groupValues[1].toInt() > 60 })
+        val skill = skill()
+        assertTrue(skill.contains("chunks of at most 60s"))
+        assertTrue(skill.contains("progress: elapsed/total"))
+        assertTrue(skill.contains("Failed transaction"))
+        assertTrue(skill.contains("foreground shell fallback"))
+    }
 }

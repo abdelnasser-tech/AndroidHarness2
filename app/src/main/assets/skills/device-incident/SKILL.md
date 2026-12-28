@@ -213,3 +213,73 @@ done
 dumpsys thermalservice | grep -i -E 'thermal status|status:|skin|battery' | head -n 40
 dumpsys battery | grep -E 'level:|temperature:|status:' | head -n 10
 ```
+
+### Fossify folder sets: included vs ever_shown
+SharedPrefs `<set>` values live in the `<string>` children, never in
+the set element's own text (pretty-print whitespace). Reading the
+element text reads a populated set as empty. `included_folders` is
+the restriction: absent or empty means ALL folders (no restriction),
+non-empty means restricted to exactly those folders.
+`ever_shown_folders` is history, not a restriction: report its count
+only, never dump its path list.
+
+```sh
+python3 - /data/user/0/<pkg>/shared_prefs/<prefs>.xml <<'PY'
+import sys, xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+def set_values(name):
+    el = root.find("set[@name='%s']" % name)
+    if el is None:
+        return None
+    # Values are the <string> children; el.text is whitespace.
+    return [c.text or '' for c in el if c.tag == 'string']
+included = set_values('included_folders')
+ever = set_values('ever_shown_folders')
+if included is None:
+    print('included_folders=absent (default empty: ALL folders, no restriction)')
+elif not included:
+    print('included_folders count=0 (empty: ALL folders, no restriction)')
+else:
+    print('included_folders count=%d (restricted to exactly these folders)' % len(included))
+    for v in included[:20]:
+        print('included_folder=' + v)
+    if len(included) > 20:
+        print('included_folders omitted=%d of %d' % (len(included) - 20, len(included)))
+if ever is None:
+    print('ever_shown_folders=absent')
+else:
+    print('ever_shown_folders count=%d (history only, counts only, not a restriction)' % len(ever))
+PY
+```
+
+### Background am/appops binder failure: foreground fallback
+`Failed transaction`, DeadObjectException, or
+TransactionTooLargeException from `am`/`appops`, above all from a
+background job, is a binder route failure: the call did not
+complete, so it proves nothing about the target package or op, and a
+mutating command may or may not have landed. Do not retry the same
+background route. Verify current state read-only, then run one
+bounded foreground shell fallback at the same access tier if still
+needed.
+
+### Sleep sampling: chunks of at most 60s
+One long silent sleep has no output and no CPU, so the hang guard
+kills it as hung. Split sampling waits into sleep chunks of at most
+60s, sample between chunks, and print an advancing
+`progress: elapsed/total` line each chunk. For waits that do not
+need in-shell sampling, use shell_background plus one bg_list wait.
+
+```sh
+total=600
+elapsed=0
+while [ "$elapsed" -lt "$total" ]; do
+  echo "progress: $elapsed/$total"
+  echo "wall=$(date +%s) uptime=$(cat /proc/uptime)"
+  remaining=$((total - elapsed))
+  chunk=$remaining
+  [ "$chunk" -gt 60 ] && chunk=60
+  sleep "$chunk"
+  elapsed=$((elapsed + chunk))
+done
+echo "progress: $total/$total"
+```

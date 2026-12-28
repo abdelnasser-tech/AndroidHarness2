@@ -137,6 +137,11 @@ class ShellTool(
                 "(total timeout was ${timeoutSec}s); output below is what was written before the kill. " +
                 "Do not retry unchanged: add substantial progress output (short heartbeats alone do not reset it), " +
                 "use one shorter bounded check, " +
+                (longSleepSeconds(rawCommand)?.let {
+                    "split the ${it}s sleep sampling into chunks of at most 60s " +
+                        "with an advancing progress: elapsed/total line and the " +
+                        "sample between chunks, "
+                } ?: "") +
                 "or run it with shell_background and wait once with bg_list wait_seconds]\n")
             else if (res.timedOut) sb.append(if (res.tier == ExecutionTier.TERMUX_SSH)
                 "[SSH channel closed after ${timeoutSec}s timeout; inspect Termux before retrying modifying commands]\n"
@@ -315,6 +320,27 @@ internal fun shellOutputTruncated(
         "anything is absent from this output; verify with an exact count/grep.$tailNote]\n" +
         text.substring(tailStart)
 }
+
+/**
+ * Longest single `sleep` over 60s in a command, in seconds, or null.
+ * One long silent sleep is exactly what the hang guard kills; the
+ * fix named in the hang note is <=60s chunks with advancing
+ * progress between samples, not a longer timeout.
+ */
+internal fun longSleepSeconds(command: String): Int? =
+    Regex("""\bsleep\s+(\d+(?:\.\d+)?)([smh])?\b""")
+        .findAll(command)
+        .map { match ->
+            val value = match.groupValues[1].toDouble()
+            val factor = when (match.groupValues[2]) {
+                "m" -> 60.0
+                "h" -> 3600.0
+                else -> 1.0
+            }
+            (value * factor).toInt()
+        }
+        .filter { it > 60 }
+        .maxOrNull()
 
 /** Loud clamp: a silently coerced timeout misleads long-command planning. */
 internal fun shellTimeoutNote(requested: Int?): String? = when {

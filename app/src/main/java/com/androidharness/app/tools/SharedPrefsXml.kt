@@ -6,6 +6,17 @@ import javax.xml.parsers.DocumentBuilderFactory
 import org.xml.sax.InputSource
 
 internal object SharedPrefsXml {
+    /**
+     * Set values shown verbatim before the remainder collapses to a
+     * count. A Fossify ever_shown_folders history set can hold
+     * thousands of paths; dumping it whole once flooded the tool
+     * result and buried the included_folders value that mattered.
+     */
+    const val MAX_SET_VALUES_SHOWN = 20
+
+    /** History set: count only, never the path list (see above). */
+    const val COUNT_ONLY_SET = "ever_shown_folders"
+
     data class Entry(val name: String, val type: String, val value: String)
     sealed interface Result {
         data class Parsed(val entries: List<Entry>) : Result
@@ -38,13 +49,18 @@ internal object SharedPrefsXml {
                 val value = when (node.tagName) {
                     "string" -> node.textContent.orEmpty()
                     "set" -> {
+                        // Values live in the <string> children, never
+                        // in the <set> element's own text (that is
+                        // only pretty-print whitespace). Reading the
+                        // set element text once read a populated
+                        // included_folders as empty.
                         val values = mutableListOf<String>()
                         val setChildren = node.childNodes
                         for (j in 0 until setChildren.length) {
                             val child = setChildren.item(j) as? Element ?: continue
                             if (child.tagName == "string") values += child.textContent.orEmpty()
                         }
-                        values.joinToString(", ", "[", "]")
+                        renderSetValues(name, values)
                     }
                     "int", "long", "float", "boolean" -> node.getAttribute("value")
                     else -> continue
@@ -56,6 +72,23 @@ internal object SharedPrefsXml {
         } catch (e: Exception) {
             Result.Fallback(text, e.javaClass.simpleName)
         }
+    }
+
+    /**
+     * ever_shown_folders is history, not a restriction: count only,
+     * no path list at any size. Any other set shows at most
+     * [MAX_SET_VALUES_SHOWN] values plus the exact omitted count, so
+     * absence beyond the shown prefix is never claimed silently.
+     */
+    fun renderSetValues(name: String, values: List<String>): String = when {
+        name == COUNT_ONLY_SET ->
+            "count=${values.size} (values omitted: history set, counts only)"
+        values.size <= MAX_SET_VALUES_SHOWN ->
+            values.joinToString(", ", "[", "]")
+        else ->
+            values.take(MAX_SET_VALUES_SHOWN).joinToString(", ", "[", "") +
+                ", ... omitted ${values.size - MAX_SET_VALUES_SHOWN} of " +
+                "${values.size} values]"
     }
 
     fun render(text: String): String = when (val result = parse(text)) {

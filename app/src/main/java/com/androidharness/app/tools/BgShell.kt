@@ -269,10 +269,17 @@ class BgListTool(
                     sb.append("  log: ${e.logPath} (${logBytes / 1_000_000} MB${if (alive) ", growing while it runs" else ""})\n")
                 }
                 val allocation = tailAllocations[index]
-                if (allocation > 0) {
-                    val log = store.tail(e, allocation)
-                    if (log.isNotBlank()) sb.append(log.trimEnd()).append('\n')
+                // Background am/appops binder failure is a route
+                // failure, not target-state proof: name the foreground
+                // fallback instead of a same-route retry. Checked even
+                // on a status-only listing (allocation 0).
+                val log = store.tail(e, maxOf(allocation, 4000))
+                if (allocation > 0 && log.isNotBlank()) {
+                    sb.append(log.takeLast(allocation).trimEnd()).append('\n')
                 }
+                ShellErrorClassifier.binderTransactionNote(
+                    e.command, log, background = true)
+                    ?.let { sb.append(it).append('\n') }
             }
             // Listing many jobs is a successful list even when some failed;
             // asking for one job that failed, is unverified, or ended

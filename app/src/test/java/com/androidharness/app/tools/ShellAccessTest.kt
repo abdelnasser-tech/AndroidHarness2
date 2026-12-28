@@ -67,6 +67,15 @@ class ShellAccessTest {
         assertEquals(null, shellTimeoutNote(null))
     }
 
+    @Test fun `long sleep over 60s is named for chunked sampling`() {
+        assertEquals(600, longSleepSeconds("sleep 600; pidof x"))
+        assertEquals(300, longSleepSeconds("sleep 5m"))
+        assertEquals(120, longSleepSeconds("sleep 30; sleep 120"))
+        assertEquals(null, longSleepSeconds("sleep 60"))
+        assertEquals(null, longSleepSeconds("sleep 30; echo done"))
+        assertEquals(null, longSleepSeconds("pidof x"))
+    }
+
     @Test fun `capture-capped shell output does not claim an exact total`() {
         // Capture dropped everything past its own cap, so the
         // captured length is a floor, not the total.
