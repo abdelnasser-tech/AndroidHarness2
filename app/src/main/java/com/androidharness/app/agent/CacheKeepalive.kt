@@ -506,6 +506,7 @@ internal object CacheKeepalivePolicy {
         protectionIntervalMinutes: Int = 0,
         noRetention: Boolean = false,
         prefixTokens: Int = 0,
+        budgetFraction: Double = 1.0,
     ): Int {
         if (protectionIntervalMinutes > 0) return minOf(
             protectionIntervalMinutes, evidenceCapMinutes(evidence, now))
@@ -526,7 +527,11 @@ internal object CacheKeepalivePolicy {
         // cached pings, so auto spacing never stretches past 15m.
         // Cost caps still bind in the pre-fire gate.
         return if (prefixTokens >= LARGE_PREFIX_TOKENS) {
-            minOf(interval, DENSE_INTERVAL_MINUTES)
+            // Budget-aware: at cap fraction <=0.50, 15m front-loads
+            // spend then cliffs when forward budget exhausts; 25m
+            // spreads the same budget across the idle window.
+            val cap = if (budgetFraction <= 0.50) 25 else DENSE_INTERVAL_MINUTES
+            minOf(interval, cap)
         } else interval.coerceAtLeast(1)
     }
 
@@ -2215,6 +2220,13 @@ internal data class KeepaliveRecord(
     val lastPingAppVersionCode: Int = 0,
     val lastPrefixChars: Int = 0,
     val lastPrefixHash: String = "",
+    val lastFirstDiffOffset: Int = -1,
+    val lastMismatchBucket: String = "",
+    val lastPendingSchemaCount: Int = 0,
+    val lastToolsHash: String = "",
+    val lastPingStartedAt: Long = 0L,
+    val lastPingFinishedAt: Long = 0L,
+    val lastProviderRequestId: String = "",
 ) {
     fun status(): CacheKeepaliveStatus = CacheKeepaliveStatus(
         state = state, sessionId = sessionId, model = model, pingsSent = pingsSent,
@@ -2266,6 +2278,13 @@ internal data class KeepaliveRecord(
         put("lastPingAppVersionCode", lastPingAppVersionCode)
         put("lastPrefixChars", lastPrefixChars)
         put("lastPrefixHash", lastPrefixHash)
+        put("lastFirstDiffOffset", lastFirstDiffOffset)
+        put("lastMismatchBucket", lastMismatchBucket)
+        put("lastPendingSchemaCount", lastPendingSchemaCount)
+        put("lastToolsHash", lastToolsHash)
+        put("lastPingStartedAt", lastPingStartedAt)
+        put("lastPingFinishedAt", lastPingFinishedAt)
+        put("lastProviderRequestId", lastProviderRequestId)
     }
     companion object {
         fun fromJson(o: org.json.JSONObject): KeepaliveRecord? {
@@ -2333,6 +2352,13 @@ internal data class KeepaliveRecord(
                 lastPingAppVersionCode = o.optInt("lastPingAppVersionCode").coerceAtLeast(0),
                 lastPrefixChars = o.optInt("lastPrefixChars").coerceAtLeast(0),
                 lastPrefixHash = raw("lastPrefixHash"),
+                lastFirstDiffOffset = o.optInt("lastFirstDiffOffset", -1),
+                lastMismatchBucket = raw("lastMismatchBucket"),
+                lastPendingSchemaCount = o.optInt("lastPendingSchemaCount").coerceAtLeast(0),
+                lastToolsHash = raw("lastToolsHash"),
+                lastPingStartedAt = o.optLong("lastPingStartedAt").coerceAtLeast(0L),
+                lastPingFinishedAt = o.optLong("lastPingFinishedAt").coerceAtLeast(0L),
+                lastProviderRequestId = raw("lastProviderRequestId"),
             )
         }
     }
@@ -2829,6 +2855,13 @@ class CacheKeepaliveManager(
             "keepaliveLastPrefixChars=${record.lastPrefixChars}",
             "keepaliveLastPrefixHash=${record.lastPrefixHash.take(16)}",
             "keepalivePrefixExact=${if (record.lastInputTokens > 0 && record.lastPrefixHash.isNotEmpty()) 1 else 0}",
+            "keepaliveFirstDiffOffset=${record.lastFirstDiffOffset}",
+            "keepaliveMismatchBucket=${record.lastMismatchBucket.ifEmpty { "none" }}",
+            "keepalivePendingSchemaCount=${record.lastPendingSchemaCount}",
+            "keepaliveToolsHash=${record.lastToolsHash.take(16)}",
+            "keepaliveLastPingStartedAt=${record.lastPingStartedAt}",
+            "keepaliveLastPingFinishedAt=${record.lastPingFinishedAt}",
+            "keepaliveProviderRequestId=${record.lastProviderRequestId.ifEmpty { "unavailable" }}",
             "keepaliveNextMin=${if (record.nextPingAt > now) ((record.nextPingAt - now + 59_999L) / 60_000L).toInt() else if (record.nextPingAt > 0) ((record.nextPingAt - now) / 60_000L).toInt() else -1}",
             // A ping past its time in any live state means background
             // work has not run or not finished (Doze, force-stop, no
@@ -2915,9 +2948,15 @@ class CacheKeepaliveManager(
                 (record.state == "scheduled" || record.state == "queued") &&
                     appVersionChanged(record) -> {
                     changed = true
+                    val recentHashMatch = record.lastPingAt > 0 &&
+                        now - record.lastPingAt < 15 * 60_000L &&
+                        record.lastPrefixHash.isNotEmpty() &&
+                        record.lastPrefixHash == record.systemHash
                     record.copy(
                         state = "scheduled",
-                        nextPingAt = now,
+                        nextPingAt = if (recentHashMatch) {
+                            record.lastPingAt + 15 * 60_000L
+                        } else now,
                         detail = "rearmed immediately after app update",
                         consecutivePingFailures = 0,
                         appVersionCode = CachePrefixLogger.currentAppVersionCode(),
@@ -3905,9 +3944,24 @@ class CacheKeepaliveManager(
         val pingPrefixChars = systemPrompt.length +
             pingMessages.sumOf { it.text.length } +
             tools.sumOf { it.name.length + it.description.length }
-        val pingPrefixHash = CachePrefixLogger.snapshot(
+        val pingSnapshot = CachePrefixLogger.snapshot(
             systemPrompt, tools, pingMessages,
-            current.type.name + "|" + current.baseUrl + "|" + current.model).systemHash
+            current.type.name + "|" + current.baseUrl + "|" + current.model)
+        val pingPrefixHash = pingSnapshot.systemHash
+        val recordedHashes = record.messageHashes.split(",").filter { it.isNotBlank() }
+        val firstDiffOffset = recordedHashes.indices.firstOrNull {
+            pingSnapshot.messageHashes.getOrNull(it) != recordedHashes[it]
+        } ?: -1
+        val mismatchBucket = when {
+            pingSnapshot.systemHash != record.systemHash && !record.systemHash.isNullOrBlank() -> "system"
+            record.toolsHash != null && !CachePrefixLogger.toolsHashMatches(record.toolsHash, pingSnapshot) -> "tools"
+            firstDiffOffset >= 0 -> "msg"
+            else -> "none"
+        }
+        // Pending schema list lives in AgentEngine, not reachable
+        // from keepalive worker; -1 = unavailable, tools hash below
+        // still identifies the exact frozen tool set pinged.
+        val pendingSchemaCount = -1
         record = record.copy(
             state = "pinging", nextPingAt = 0L,
             pingStartedAt = System.currentTimeMillis(),
@@ -4245,7 +4299,8 @@ class CacheKeepaliveManager(
         val nextInterval = CacheKeepalivePolicy.nextIntervalMinutes(
             settings.cacheKeepaliveIntervalMinutes, idleElapsedMinutes,
             fullHitStreak, evidence, pingFinishedAt, protectInterval, noRetention,
-            prefixTokens = observed.inputTokens)
+            prefixTokens = observed.inputTokens,
+            budgetFraction = record.capFraction.takeIf { it > 0 } ?: 0.50)
         val pingDetail = keepalivePingDetail(
             status.pingsSent + 1, idleGapMinutes, hit, dedupedCount, recoveredDuplicate,
             nextIntervalMinutes = nextInterval,
@@ -4322,6 +4377,13 @@ class CacheKeepaliveManager(
             lastPingAppVersionCode = CachePrefixLogger.currentAppVersionCode(),
             lastPrefixChars = pingPrefixChars,
             lastPrefixHash = pingPrefixHash,
+            lastFirstDiffOffset = firstDiffOffset,
+            lastMismatchBucket = mismatchBucket,
+            lastPendingSchemaCount = pendingSchemaCount,
+            lastToolsHash = pingSnapshot.toolsHash,
+            lastPingStartedAt = record.pingStartedAt,
+            lastPingFinishedAt = pingFinishedAt,
+            lastProviderRequestId = "",
             // Session-persisted working strip: survives even if the
             // shared registry entry expires mid-idle-period.
             cacheStrip = maxOf(record.cacheStrip, options.cacheStrip),

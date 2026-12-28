@@ -60,6 +60,10 @@ class StagedDbGuardTest {
         assertNotNull(ShellErrorClassifier.maskedChildFailure(0,"python_rc=1","","python3 x.py"))
         assertNotNull(ShellErrorClassifier.maskedChildFailure(0,
             "dot_export_rc=1\nGATE_BASELINE_DONE", "", "export; echo dot_export_rc=\$?"))
+        for (label in listOf("dot_delete_rc","pidof_kill_rc","appop_set_rc","probe_write_rc")) {
+            assertNotNull(ShellErrorClassifier.maskedChildFailure(0,
+                "$label=1\nFREEZE_DONE", "", "x; echo $label=\$?"))
+        }
         assertTrue(StagedDbGuard.packageEnabledRestoreCommands("com.x",0)[0].contains("default-state"))
         assertTrue(StagedDbGuard.packageEnabledRestoreCommands("com.x",4)[0].contains("disable-until-used"))
         assertFalse(StagedDbGuard.recountProtocolComplete(true,true,false,false))

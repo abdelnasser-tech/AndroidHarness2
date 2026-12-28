@@ -257,4 +257,12 @@ class ExitCodeExplanationTest {
         assertTrue(note.contains("before decoding"))
         assertTrue(note.contains("logcat -d -t"))
     }
+
+    @Test fun findWriteFlagsAreNotReadOnly() {
+        for (flag in listOf("-delete", "-exec rm {} \\", "-execdir rm {} \\",
+            "-ok rm {} \\", "-fprintf /tmp/out %p", "-fls /tmp/out")) {
+            assertFalse(flag, shellStageReadOnlyOrHarmless("find /tmp/x $flag"))
+        }
+        assertTrue(shellStageReadOnlyOrHarmless("find /tmp/x -name '*.jpg' -print"))
+    }
 }

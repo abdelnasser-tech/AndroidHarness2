@@ -3213,5 +3213,7 @@ class CacheKeepaliveTest {
         // User sparse spacing stays exact.
         assertEquals(45, CacheKeepalivePolicy.nextIntervalMinutes(
             45, 500, 26, none, 0L, prefixTokens = 783_016))
+        assertEquals(25, CacheKeepalivePolicy.nextIntervalMinutes(
+            25, 500, 26, none, 0L, prefixTokens = 783_016, budgetFraction = 0.50))
     }
 }
