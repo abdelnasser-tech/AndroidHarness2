@@ -37,6 +37,24 @@ internal fun exitCodeExplanation(code: Int): String? = when (code) {
     else -> null
 }
 
+
+/**
+ * Harness advisory lines echoed into stderr ([note: ...] from
+ * preflight guards, [stderr warning: ...], [chain note: ...]) are
+ * not command output. Classifiers must never scan them: the Python
+ * nullable note contains "AttributeError: 'NoneType'..." verbatim,
+ * so scanning raw stderr self-triggered masked-failure and
+ * deterministic-error classification on clean exit-0 commands.
+ */
+internal fun stripHarnessAdvisoryLines(stderr: String): String =
+    stderr.lineSequence().filterNot { line ->
+        val t = line.trimStart()
+        t.startsWith("[note:") || t.startsWith("[stderr warning:") ||
+            t.startsWith("[chain note:") || t.startsWith("[hang guard:") ||
+            t.startsWith("[path typo steer]") || t.startsWith("[error class:") ||
+            t.startsWith("[structured error:") || t.startsWith("[route guard:")
+    }.joinToString("\n")
+
 private val grepFamily = setOf("grep", "egrep", "fgrep", "rg", "ripgrep", "ag", "ack")
 private val sshFamily = setOf("ssh", "scp", "sftp", "rsync")
 
@@ -55,6 +73,7 @@ internal fun exitCodeExplanation(
     stderr: String,
     cwd: String? = null,
 ): String? {
+    val stderr = stripHarnessAdvisoryLines(stderr)
     // Bad interpreter / permission on a script (device: gh invoked
     // by relative path): the shebang interpreter is missing or not
     // executable in this tier, or the file sits on noexec shared
@@ -450,7 +469,8 @@ internal fun shellExitNoMatchInformational(
     stderr: String,
     timedOut: Boolean,
 ): Boolean {
-    if (timedOut || (exitCode != 1 && exitCode != 2) || stderr.isNotBlank()) return false
+    if (timedOut || (exitCode != 1 && exitCode != 2) ||
+        stripHarnessAdvisoryLines(stderr).isNotBlank()) return false
     val stage = finalShellStage(command) ?: return false
     if (stage.negated || stage.stderrRedirected) return false
     val informational = when {
@@ -552,6 +572,7 @@ internal fun shellChainFailureNote(
     exitCode: Int,
     stderr: String,
 ): String? {
+    val stderr = stripHarnessAdvisoryLines(stderr)
     val (rawParts, separators) =
         splitShellTopLevelWithSeparators(stripHeredocs(command), pipeline = false)
     // Keep only non-blank stages, remembering the separator that

@@ -559,6 +559,8 @@ class ShellScriptSyntaxGuardTest {
             "python3 - <<'PY'\nname = row.get('name')\nif isinstance(name, str): print(name.strip())\nPY",
             "python3 - <<'PY'\nprint((row.get('name') or '').endswith('.png'))\nPY",
             "echo hello.strip()",
+            // Chained .get with a non-null default is guarded.
+            "python3 - <<'PY'\nprint(row.get('name', '').strip())\nPY",
         )) {
             org.junit.Assert.assertNull(command,
                 ShellScriptSyntaxGuard.pythonNullableNote(command))

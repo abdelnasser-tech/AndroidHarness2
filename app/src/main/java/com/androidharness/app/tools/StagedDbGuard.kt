@@ -213,7 +213,7 @@ internal object ShellErrorClassifier {
     fun maskedChildFailure(wrapperExitCode: Int, stdout: String, stderr: String,
         command: String = ""): String? {
         if (wrapperExitCode != 0) return null
-        val m = childRc.findAll(stdout + "\n" + stderr).firstOrNull { hit ->
+        val m = childRc.findAll(stdout + "\n" + stripHarnessAdvisoryLines(stderr)).firstOrNull { hit ->
             val label = hit.groupValues[1].lowercase()
             val expectedProbe = label in setOf(
                 "pm_path_rc", "dot_pm_path_rc", "appop_rc", "pidof_rc", "probe_rc") &&
@@ -290,11 +290,23 @@ internal object ShellErrorClassifier {
             }.getOrDefault(emptyList())
         },
     ): String? {
-        val text = stdout + "\n" + stderr
-        val missing = Regex(
+        val text = stdout + "\n" + stripHarnessAdvisoryLines(stderr)
+        val quoted = Regex(
             """(?:FileNotFoundError|No such file or directory)[:\s]*(?:\[Errno 2\]\s*No such file or directory:\s*)?['"]([^'"]+)['"]""",
         ).find(text)?.groupValues?.get(1)?.trim()?.takeIf { it.contains('/') }
+        // Bash forms, unquoted: "cd: ../oaf-diag-work: No such file
+        // or directory" (optionally "bash: line 3: cd: ...") and
+        // generic "<path>: No such file or directory".
+        val cdMatch = Regex(
+            """(?:^|\n)(?:\S*bash:\s*line\s+\d+:\s*)?cd:\s*([^\s:]+):\s*No such file or directory""",
+        ).find(text)
+        val generic = Regex(
+            """(?:^|\n)(?:[^:\n]*:\s*)?([^\s:'"]+/[^\s:'"]*):\s*No such file or directory""",
+        ).find(text)?.groupValues?.get(1)?.trim()
+        val missing = quoted ?: cdMatch?.groupValues?.get(1)?.trim()
+            ?.takeIf { it.contains('/') } ?: generic?.takeIf { it.contains('/') }
             ?: return null
+        val failedCd = cdMatch != null && quoted == null
         val segments = missing.split('/').filter { it.isNotEmpty() }
         if (segments.isEmpty()) return null
         val absolute = missing.startsWith("/")
@@ -311,6 +323,13 @@ internal object ShellErrorClassifier {
             val varLeaf = varSegments.lastOrNull() ?: continue
             for ((index, segment) in segments.withIndex()) {
                 if (segment == varLeaf) continue
+                // Parent prefix must match the variable value: an
+                // unrelated variable with a similar leaf is not a
+                // candidate for this missing path.
+                val missingParent = segments.take(index)
+                    .filter { it != "." && it != ".." }
+                val varParent = varSegments.dropLast(1)
+                if (missingParent != varParent) continue
                 val distance = MissingPath.editDistance(
                     segment.lowercase(), varLeaf.lowercase(), 2)
                 if (distance in 1..2) {
@@ -325,6 +344,14 @@ internal object ShellErrorClassifier {
         // Existing siblings of the first missing component.
         var prefix = if (absolute) "" else "."
         for ((index, segment) in segments.withIndex()) {
+            if (segment == "." || segment == "..") {
+                prefix = when {
+                    prefix.isEmpty() -> if (absolute) "" else segment
+                    prefix == "." -> segment
+                    else -> "$prefix/$segment"
+                }
+                continue
+            }
             val parent = if (prefix.isEmpty()) "/" else prefix
             val siblings = listSiblings(parent)
             if (segment in siblings) {
@@ -357,15 +384,20 @@ internal object ShellErrorClassifier {
             " Reuse the variable already defined in this command " +
                 "(\$$it, via os.environ[\"$it\"] in Python) instead of retyping the path."
         } ?: ""
-        return "[path typo steer] $missing does not exist. $lead$reuse " +
+        val wrongDir = if (failedCd)
+            " The leading cd failed, so later relative stages ran in the " +
+                "wrong directory and their output may be about the wrong repo; " +
+                "rerun with absolute paths."
+        else ""
+        return "[path typo steer] $missing does not exist. $lead$reuse$wrongDir " +
             "Suggestion only: nothing was auto-substituted, auto-read, or auto-retried. " +
-            "Chain with set -e or && so a trailing command cannot mask the traceback exit code."
+            "Chain with set -e or && so a trailing command cannot mask the failure exit code."
     }
 
     private const val MAX_TYPO_CANDIDATES = 10
 
     fun classify(command: String, exitCode: Int, stdout: String, stderr: String): Classified? {
-        val text = (stdout + "\n" + stderr)
+        val text = (stdout + "\n" + stripHarnessAdvisoryLines(stderr))
         val lower = text.lowercase()
         val cmdLower = command.lowercase()
         return when {

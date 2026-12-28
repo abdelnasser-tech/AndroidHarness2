@@ -236,4 +236,58 @@ class StagedDbGuardTest {
         assertTrue(ambiguous.contains("/data/ZNodez/note.md"))
         assertFalse(ambiguous.contains("Likely intended"))
     }
+
+    @Test
+    fun `bash cd typo suggests sibling even masked wrong directory`() {
+        val note = ShellErrorClassifier.fileNotFoundTypoNote(
+            "cd ../oaf-diag-work; git log --oneline -3; sha256sum x.apk",
+            "19153d6 Obsidian Android Fixes 2.79",
+            "bash: line 3: cd: ../oaf-diag-work: No such file or directory",
+            listSiblings = { parent ->
+                if (parent == "..") listOf("oaf-fix-work", "oaf-diag-wor", "other")
+                else emptyList()
+            },
+        )
+        assertTrue(note != null && note.contains("../oaf-diag-wor"))
+        assertTrue(note!!.contains("wrong directory"))
+        assertTrue(note.contains("absolute paths"))
+        assertTrue(note.contains("nothing was auto-substituted"))
+    }
+
+    @Test
+    fun `bash unrelated missing cd silent`() {
+        val note = ShellErrorClassifier.fileNotFoundTypoNote(
+            "cd ../qwertyuiop; date", "Mon Dec 28 2026",
+            "bash: line 1: cd: ../qwertyuiop: No such file or directory",
+            listSiblings = { listOf("oaf-fix-work", "other") },
+        )
+        assertNull(note)
+    }
+
+    @Test
+    fun `typo variable parent prefix must match`() {
+        // Similar leaf, wrong parent: not a candidate.
+        val note = ShellErrorClassifier.fileNotFoundTypoNote(
+            "OTHER=/elsewhere/place/ZNotes; python3 x.py; date", "",
+            "FileNotFoundError: [Errno 2] No such file or directory: " +
+                "'/storage/emulated/0/ZNodes/note.md'",
+            listSiblings = { parent ->
+                if (parent == "/storage/emulated/0") listOf("Download")
+                else listOf("storage")
+            },
+        )
+        assertNull(note)
+    }
+
+    @Test
+    fun `typo beyond ten candidates silent`() {
+        val many = (0..10).map { "ZNote$it" }
+        val note = ShellErrorClassifier.fileNotFoundTypoNote(
+            "python3 x.py", "",
+            "FileNotFoundError: [Errno 2] No such file or directory: " +
+                "'/data/ZNotes/note.md'",
+            listSiblings = { parent -> if (parent == "/data") many else listOf("data") },
+        )
+        assertNull(note)
+    }
 }

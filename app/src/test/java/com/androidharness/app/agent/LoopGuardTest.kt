@@ -909,4 +909,67 @@ class LoopGuardTest {
         assertFalse(verdict.reason == LoopGuardReason.HYPOTHESIS_THRASH)
         assertEquals(0, guard.hypothesisSteerCount)
     }
+
+    @Test fun identicalRepeatEditIsNotNewHypothesis() {
+        val guard = LoopGuard()
+        round(guard, edit("src/Renderer.kt", "a"), ok("edited a"))
+        round(guard, edit("src/Renderer.kt", "a"), ok("edited a again"))
+        val verdict = round(guard, edit("src/Renderer.kt", "a"), ok("edited a thrice"))
+        assertFalse(verdict.reason == LoopGuardReason.HYPOTHESIS_THRASH)
+        round(guard, edit("src/Renderer.kt", "b"), ok("edited b"))
+        val steer = round(guard, edit("src/Renderer.kt", "c"), ok("edited c"))
+        assertEquals(LoopGuardReason.HYPOTHESIS_THRASH, steer.reason)
+    }
+
+    @Test fun neutralDiagnosticDoesNotResetThrashStrikes() {
+        val guard = LoopGuard()
+        round(guard, edit("src/Renderer.kt", "a"), ok("edited a"))
+        round(guard, verifyShell("grep -n clip src/Renderer.kt"), err("still clipped"))
+        round(guard, edit("src/Renderer.kt", "b"), ok("edited b"))
+        // Neutral diagnostic data: no success, no failure marker.
+        round(guard, verifyShell("grep -n width src/Renderer.kt"),
+            ok("width 411.429 offset 31.8"))
+        val steer = round(guard, edit("src/Renderer.kt", "c"), ok("edited c"))
+        assertEquals(LoopGuardReason.HYPOTHESIS_THRASH, steer.reason)
+    }
+
+    @Test fun researchCompletionScopedPerKeyAndRequiresOk() {
+        val guard = LoopGuard()
+        // Steer target A (2 failed hypotheses).
+        round(guard, edit("src/Alpha.kt", "a"), ok("edited Alpha a"))
+        round(guard, verifyShell("grep -n x src/Alpha.kt"), err("still failing alpha"))
+        round(guard, edit("src/Alpha.kt", "b"), ok("edited Alpha b"))
+        assertEquals(LoopGuardReason.HYPOTHESIS_THRASH,
+            round(guard, verifyShell("grep -n y src/Alpha.kt"),
+                err("still failing alpha")).reason)
+        // Steer target B (third-party, 1 failed hypothesis).
+        round(guard, edit("ZNotes/.obsidian/snippets/x.css", "a"), ok("edited css"))
+        assertEquals(LoopGuardReason.HYPOTHESIS_THRASH,
+            round(guard, call("read_screen", "{}"),
+                ok("caption still clipped")).reason)
+        // Failed fetch completes nothing.
+        round(guard, call("web_search", "{\"query\":\"alpha clip\"}"),
+            ok("search results"))
+        round(guard, call("web_fetch", "{\"url\":\"https://example.com/a\"}"),
+            err("fetch failed"))
+        assertEquals(0, guard.hypothesisResearchCompletedCount)
+        // Successful fetch completes exactly one key, not both.
+        round(guard, call("web_fetch", "{\"url\":\"https://example.com/a\"}"),
+            ok("fetched source page"))
+        assertEquals(1, guard.hypothesisResearchCompletedCount)
+        // Second research round completes the second key.
+        round(guard, call("web_search", "{\"query\":\"css clip\"}"),
+            ok("search results"))
+        round(guard, call("web_fetch", "{\"url\":\"https://example.com/b\"}"),
+            ok("fetched source page"))
+        assertEquals(2, guard.hypothesisResearchCompletedCount)
+    }
+
+    @Test fun thirdPartyMarkerInContentOnlyDoesNotTriggerOneFail() {
+        val guard = LoopGuard()
+        round(guard, edit("src/Notes.kt", "obsidian snippet codemirror"), ok("edited notes"))
+        val verdict = round(guard, verifyShell("grep -n x src/Notes.kt"),
+            err("still failing notes"))
+        assertFalse(verdict.reason == LoopGuardReason.HYPOTHESIS_THRASH)
+    }
 }

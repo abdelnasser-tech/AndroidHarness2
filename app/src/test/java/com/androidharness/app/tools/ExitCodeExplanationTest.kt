@@ -327,4 +327,40 @@ class ExitCodeExplanationTest {
                 shellChainFailureNote(command, 0, stderr))
         }
     }
+
+    @Test fun advisoryOnlyStderrStaysClean() {
+        val advisory = "[note: Python JSON fields are nullable; guard before str " +
+            "methods. Unguarded null crashes with AttributeError: 'NoneType' " +
+            "object has no attribute.]"
+        // Advisory-only stderr at exit 0: no chain note, no footer,
+        // result stays ok. The note contains AttributeError verbatim.
+        assertNull(shellChainFailureNote(
+            "python3 parse.py; echo done; date", 0, advisory))
+        assertNull(stderrErrorFooter(0, advisory))
+        assertTrue(shellResultOk(false, 0, false, false, false, false, advisory))
+        assertNull(ShellErrorClassifier.classify(
+            "python3 parse.py", 0, "ok", advisory))
+        assertNull(ShellErrorClassifier.maskedChildFailure(
+            0, "ok", advisory, "python3 parse.py"))
+    }
+
+    @Test fun realFailurePlusAdvisoryStillFlags() {
+        val advisory = "[note: Python JSON fields are nullable; " +
+            "AttributeError: 'NoneType' object has no attribute.]"
+        val real = advisory + "\nTraceback (most recent call last):\n" +
+            "AttributeError: 'NoneType' object has no attribute 'strip'"
+        assertTrue(shellChainFailureNote(
+            "python3 parse.py; echo done; date", 0, real) != null)
+        assertTrue(stderrErrorFooter(0, real) != null)
+        assertFalse(shellResultOk(false, 0, false, false, false, false, real))
+        val c = ShellErrorClassifier.classify("python3 parse.py", 1, "", real)
+        assertTrue(c != null && c.kind == ShellErrorClassifier.Kind.TERMINAL)
+    }
+
+    @Test fun maskedGrepChainStillFlags() {
+        val note = shellChainFailureNote(
+            "grep -n clip missing.txt; echo done; date", 0,
+            "grep: missing.txt: No such file or directory")
+        assertTrue(note != null && note.contains("masked"))
+    }
 }

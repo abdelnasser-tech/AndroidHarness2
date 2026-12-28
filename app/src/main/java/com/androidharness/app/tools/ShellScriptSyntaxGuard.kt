@@ -553,8 +553,10 @@ internal object ShellScriptSyntaxGuard {
             ".py" !in command) return null
         val methods = "endswith|startswith|strip|lstrip|rstrip|split|rsplit|lower|upper|replace|find|format"
         // Chained: x.get("k").endswith( / x["k"].strip(
-        val chained = Regex("""\.get\s*\([^)]*\)\s*\.($methods)\s*\(""")
-            .containsMatchIn(command) ||
+        // Chained .get with a non-null default (.get("k", "")) is
+        // guarded; only a bare .get("k").method( counts.
+        val chained = Regex("""\.get\s*\(([^)]*)\)\s*\.($methods)\s*\(""")
+            .findAll(command).any { "," !in it.groupValues[1] } ||
             Regex("""\[[^\]]+\]\s*\.($methods)\s*\(""").containsMatchIn(command)
         // Variable assigned from .get(...) then used unguarded.
         var varHit = false

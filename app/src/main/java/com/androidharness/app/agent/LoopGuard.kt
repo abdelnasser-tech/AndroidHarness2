@@ -218,6 +218,9 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
     /** Research steers fired this turn; the final report names it. */
     var hypothesisSteerCount: Int = 0
         private set
+    /** Steered keys whose research completed this turn. */
+    val hypothesisResearchCompletedCount: Int
+        get() = thrashCompleted.size
 
     fun reset() {
         synchronized(this) {
@@ -582,12 +585,15 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         for (call in calls) {
             val result = results[call.id]
             val args = parseArgs(call.argumentsJson)
-            when (call.name) {
-                "web_search" -> thrashByTarget.values.forEach {
-                    if (it.steered) it.researchSearch = true
-                }
-                "web_fetch", "browser_read" -> thrashByTarget.values.forEach {
-                    if (it.steered) it.researchFetch = true
+            // Research completion is scoped to one steered key (the
+            // oldest incomplete), never all keys at once, and only a
+            // successful result counts: a failed fetch proves nothing
+            // was read. Two steered targets need two research rounds.
+            if (result?.ok == true) {
+                val scoped = thrashByTarget.values.firstOrNull { it.steered }
+                when (call.name) {
+                    "web_search" -> scoped?.researchSearch = true
+                    "web_fetch", "browser_read" -> scoped?.researchFetch = true
                 }
             }
             // Research done (search plus at least one fetched source
@@ -619,7 +625,7 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
                 state.lastEditSignature = signature
                 state.edits += 1
                 state.awaitingVerify = true
-                if (isThirdPartyTarget(key, call.argumentsJson)) state.thirdParty = true
+                if (isThirdPartyTarget(key)) state.thirdParty = true
                 lastEditTarget = key
                 if (!state.steered && state.edits >= THRASH_EDIT_THRESHOLD) {
                     state.steered = true
@@ -698,10 +704,10 @@ class LoopGuard(private val config: LoopGuardConfig = LoopGuardConfig()) {
         return null
     }
 
-    private fun isThirdPartyTarget(key: String, argumentsJson: String): Boolean {
-        val haystack = key + " " + argumentsJson.lowercase()
-        return THIRD_PARTY_MARKERS.any { it in haystack }
-    }
+    private fun isThirdPartyTarget(key: String): Boolean =
+        // Target path only: mentioning obsidian/snippet in edit
+        // content of an unrelated file must not trigger 1-fail.
+        THIRD_PARTY_MARKERS.any { it in key }
 
     private fun isTrivialLocalBug(key: String, command: String, output: String): Boolean {
         if (!TRIVIAL_LOCAL_ERROR.containsMatchIn(output)) return false

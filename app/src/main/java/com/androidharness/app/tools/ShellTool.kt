@@ -399,6 +399,7 @@ internal fun shellResultOk(
     maskedChainFailure: Boolean,
     stderr: String,
 ): Boolean {
+    val stderr = stripHarnessAdvisoryLines(stderr)
     val hardCrash = exitCode == 0 &&
         (stderr.lineSequence().any { it.startsWith("Traceback (most recent call last)") } ||
             "CANNOT LINK" in stderr)
@@ -407,6 +408,7 @@ internal fun shellResultOk(
 }
 
 internal fun stderrErrorFooter(exitCode: Int, stderr: String): String? {
+    val stderr = stripHarnessAdvisoryLines(stderr)
     if (exitCode != 0 || stderr.isBlank()) return null
     // Traceback anchors at line start so prose mentioning the word
     // does not false-warn; other markers stay substring.
