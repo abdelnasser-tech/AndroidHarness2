@@ -70,3 +70,11 @@ with the reason.
    - For system DBs or protected files: read-only probe first (`ls -laZ`, `uid:gid`, `chmod`, mount namespace view, optional `-wal`/`-shm`, `.nomedia`), offline copy edit, `PRAGMA integrity_check`, exact row-count diff, saved rollback backup + SHA-256, and explicit user go-ahead before swapping live.
    - For MediaStore: index rows only. Never use `content delete` (Android deletes the real file).
    - For SQLite files containing `_INSERT`/`_UPDATE`/`_DELETE` triggers: check `sqlite_master` first; note Python `sqlite3` supports no-op `create_function` hooks while stock `sqlite3` CLI does not.
+
+## Freeze-test protocol gates (v4.1-153)
+- Expected-nonzero probes (pm path/appops/pidof absent package) are data, not deterministic failure, when baseline succeeds. Name probe rc vars clearly.
+- Independent read-only recount stages need no chain warning; dependent stages use && or set -e subshell.
+- DB swap: stop owner, confirm absent, abort on respawn before WAL/SHM removal or placement. Never swap under live provider.
+- Package freeze: save exact enabled state (0 default,1 enabled,4 disabled-until-used), restore exact state and verify, not blanket pm enable.
+- Recount protocol: restart, +60s, +10m required unless early row return explicitly makes timers moot.
+- Blocked todo: recheck gate against latest evidence and refresh status/reason same round.

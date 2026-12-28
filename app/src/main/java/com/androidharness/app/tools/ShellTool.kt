@@ -189,7 +189,7 @@ class ShellTool(
             // classified failure names transient vs terminal plus the
             // safest next read-only probe. Result tail only.
             val maskedChild = if (res.timedOut) null else
-                ShellErrorClassifier.maskedChildFailure(res.exitCode, out, err)
+                ShellErrorClassifier.maskedChildFailure(res.exitCode, out, err, rawCommand)
             if (maskedChild != null) sb.append(maskedChild).append('\n')
             val classified = if (res.timedOut || sigpipeTruncated || noMatch) null else
                 ShellErrorClassifier.classify(

@@ -34,6 +34,10 @@ object TodoPrompt {
                 append("with todo_write, restating a carried item only if it is still relevant; ")
                 append("a carried item you omit is dropped. Do not re-add completed history.\n")
             }
+            if (items.any { it.status == TodoItem.Status.BLOCKED }) {
+                append("Blocked items: recheck the stated gate/blocker against latest tool evidence; ")
+                append("if it passed or changed, update status/reason in same round, never leave stale blocked.\n")
+            }
             if (roundsWithoutUpdate >= 3 && items.any { it.status.open }) {
                 // No round count in the text: a number that increments every
                 // round rewrites the system prompt tail and breaks the

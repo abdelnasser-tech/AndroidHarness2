@@ -350,6 +350,14 @@ internal fun shellChainFailureNote(
         }
     }
     if (stages.size < 2) return null
+    // Independent read-only recount/probe stages are not dependent:
+    // an expected absent-package probe must not turn a successful
+    // baseline into a chain-masking warning.
+    if (exitCode == 0 && stages.all { stage ->
+            shellStageReadOnlyOrHarmless(stage) ||
+            Regex("^\\s*(echo|printf|content\\s+query|dumpsys|pidof|for|do|done|case|esac|if|then|fi|head|grep|find|date|cat)\\b")
+                .containsMatchIn(stage)
+        }) return null
     if (joinedBy.none { it == ";" || it == "\n" || it == "&" }) return null
     // Already fail-fast, or the caller captures the status itself.
     if (Regex("""\bset\s+-[A-Za-z]*e""").containsMatchIn(stages.first())) return null

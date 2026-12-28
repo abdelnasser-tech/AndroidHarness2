@@ -53,6 +53,19 @@ class StagedDbGuardTest {
         assertNull(ShellErrorClassifier.maskedChildFailure(1, "python_rc=1", ""))
     }
 
+    @Test fun `expected probe rc and helpers v153`() {
+        assertNull(ShellErrorClassifier.maskedChildFailure(0,
+            "pm_path_rc=1\nGATE_BASELINE_DONE", "Error: No UID for com.dot.gallery",
+            "pm path com.dot.gallery; echo pm_path_rc=\$?"))
+        assertNotNull(ShellErrorClassifier.maskedChildFailure(0,"python_rc=1","","python3 x.py"))
+        assertTrue(StagedDbGuard.packageEnabledRestoreCommands("com.x",0)[0].contains("default-state"))
+        assertTrue(StagedDbGuard.packageEnabledRestoreCommands("com.x",4)[0].contains("disable-until-used"))
+        assertFalse(StagedDbGuard.recountProtocolComplete(true,true,false,false))
+        assertTrue(StagedDbGuard.recountProtocolComplete(true,false,false,true))
+        val swap=StagedDbGuard.renameSwapCommands("/x/external.db","/tmp/s.db",
+            StagedDbGuard.FileMeta(1,1,"0660","ctx"),true,"com.google.android.providers.media.module")
+        assertTrue(swap[0].contains("ABORT_OWNER_RESPAWNED"))
+    }
     @Test
     fun `transient vs terminal classification`() {
         assertEquals(ShellErrorClassifier.Kind.TRANSIENT,

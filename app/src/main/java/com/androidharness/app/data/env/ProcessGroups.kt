@@ -191,7 +191,10 @@ internal fun signalProcessGroup(pid: Int, signal: Int) {
  * TERM-responsive command returns immediately instead of burning the
  * whole grace waiting for a reap only the caller can do.
  */
-internal fun killProcessGroup(pid: Int, graceMs: Long = KillEscalation.DEFAULT_GRACE_MS) {
+data class PgidReapStatus(val pid: Int, val neededKill: Boolean, val groupLiveAfter: Boolean) {
+    fun note(): String = "[pgid reap: pid=$pid needed_sigkill=$neededKill group_live_after=$groupLiveAfter]"
+}
+internal fun killProcessGroup(pid: Int, graceMs: Long = KillEscalation.DEFAULT_GRACE_MS): PgidReapStatus {
     val neededKill = KillEscalation.terminate(
         graceMs = graceMs.coerceIn(300L, 500L),
         signalAll = { signal -> signalProcessGroup(pid, signal) },
@@ -206,4 +209,5 @@ internal fun killProcessGroup(pid: Int, graceMs: Long = KillEscalation.DEFAULT_G
             Thread.sleep(25L)
         }
     }
+    return PgidReapStatus(pid, neededKill, HangGuard.groupHasLive(pid))
 }

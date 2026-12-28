@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.1-153 (versionCode 193)
+- Background root shell SIGINT: monitored command traps INT in outer and subshell, root background route uses background isolation builder, pgid reap returns status (needed SIGKILL, group live after).
+- Structured errors: expected-nonzero pm_path/appop/pidof probe rc no longer false deterministic failure when baseline succeeds; absent package classified terminal expected probe. Independent read-only recount chains suppress chain-masking warning; dependent stages still warn.
+- Swap/package helpers: rename-swap owner stop/confirm absent/abort respawn before WAL/SHM or placement; exact package enabled-state restore 0/1/2/3/4 with verify; recount protocol helper requires restart/+60s/+10m unless early return moot.
+- Todo blocked hygiene: recheck gate/blocker against latest evidence and refresh stale blocked status/reason.
+- Frozen prompt, tool schemas, ordering, descriptions, routing untouched. No new settings.
+
 ## 4.1-152 (versionCode 192)
 - Staged DB guard helpers: Android 17 mount/SELinux read-only probe (target pid/uid/gid, mountinfo slice, /proc/1/root/data/user/<id> vs local path, ls -laZ context, mode, optional -wal/-shm; classic zygote remains, zygote_next is gated native isolated services, never setenforce 0), exact chown/chmod/chcon restore with restorecon only when no saved label exists, and a same-filesystem rename-swap sequence (.bak-swap retained until post-restart recount and logcat pass, stale -wal/-shm removed only after verified offline checkpoint) with a rollback sequence.
 - 4-check staged SQLite verifier: staged size > 0 with explicit ratio vs source, integrity_check ok, sqlite_master table count and expected names match source, target and non-target before/after row counts logged with non-target drift failing. An empty 0-table DB that passes integrity_check is rejected. Custom _INSERT/_UPDATE/_DELETE trigger naming for any DB, Python sqlite3 no-op create_function hooks offline-copy only, stock CLI cannot register them.

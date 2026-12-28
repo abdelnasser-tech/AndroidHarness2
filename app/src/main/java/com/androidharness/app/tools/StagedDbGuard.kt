@@ -73,8 +73,16 @@ internal object StagedDbGuard {
         stagedPath: String,
         meta: FileMeta,
         checkpointVerified: Boolean,
+        ownerPackage: String? = null,
     ): List<String> {
         val cmds = mutableListOf<String>()
+        if (!ownerPackage.isNullOrBlank()) {
+            // Race gate: owner must be absent before sidecar removal or
+            // placement; abort if it respawns. Never swap under a live
+            // provider holding the old inode/WAL.
+            cmds += "p=\$(pidof ${shq(ownerPackage)}); [ -n \"\$p\" ] && kill \$p; sleep 3; " +
+                "pidof ${shq(ownerPackage)} && { echo ABORT_OWNER_RESPAWNED; exit 93; } || echo owner_absent"
+        }
         cmds += "mv ${shq(livePath)} ${shq("$livePath.bak-swap")}"
         cmds += "mv ${shq(stagedPath)} ${shq(livePath)}"
         if (checkpointVerified) {
@@ -151,6 +159,22 @@ internal object StagedDbGuard {
             "_INSERT" in u || "_UPDATE" in u || "_DELETE" in u
         }
 
+    /** Exact package enabled-state restore (0 default,1 enabled,4 disabled-until-used). */
+    fun packageEnabledRestoreCommands(pkg: String, state: Int, userId: Int = 0): List<String> =
+        listOf(when (state) {
+            0 -> "pm default-state --user $userId ${shq(pkg)}"
+            1 -> "pm enable --user $userId ${shq(pkg)}"
+            2 -> "pm disable --user $userId ${shq(pkg)}"
+            3 -> "pm disable-user --user $userId ${shq(pkg)}"
+            4 -> "pm disable-until-used --user $userId ${shq(pkg)}"
+            else -> "echo unknown_enabled_state=$state for ${shq(pkg)}"
+        }, "dumpsys package ${shq(pkg)} | grep -m1 'enabled='")
+
+    /** Recount protocol cannot complete missing timers unless early return moot. */
+    fun recountProtocolComplete(atRestart: Boolean, plus60: Boolean, plus10m: Boolean,
+        earlyReturnMoot: Boolean): Boolean =
+        atRestart && (earlyReturnMoot || (plus60 && plus10m))
+
     fun triggerNote(dbPath: String, triggerNames: List<String>): String {
         val hits = customTriggerNames(triggerNames)
         return "[note: SQLite trigger guard for $dbPath: triggers referencing " +
@@ -186,9 +210,18 @@ internal object ShellErrorClassifier {
      * that echo `python_rc=1` / `stage_rc=2` and then exit 0 are
      * failures, named with the child label and code.
      */
-    fun maskedChildFailure(wrapperExitCode: Int, stdout: String, stderr: String): String? {
+    fun maskedChildFailure(wrapperExitCode: Int, stdout: String, stderr: String,
+        command: String = ""): String? {
         if (wrapperExitCode != 0) return null
-        val m = childRc.find(stdout + "\n" + stderr) ?: return null
+        val m = childRc.findAll(stdout + "\n" + stderr).firstOrNull { hit ->
+            val label = hit.groupValues[1].lowercase()
+            val expectedProbe = listOf("pm_path", "appop", "pidof", "probe", "dot_")
+                .any { it in label } &&
+                (label in command.lowercase() || "expected_nonzero" in command.lowercase() ||
+                    "gate_baseline_done" in stdout.lowercase() ||
+                    "freeze_done" in stdout.lowercase())
+            !expectedProbe
+        } ?: return null
         return "[structured error: wrapper exit 0 masked child failure " +
             "${m.groupValues[1]}=${m.groupValues[2]}; treat as failure, " +
             "fix the child stage or chain stages with && so the failure propagates]"
@@ -224,6 +257,9 @@ internal object ShellErrorClassifier {
                 ("/proc/1/root" in cmdLower || "/data/user/" in cmdLower || "/data/data/" in cmdLower) ->
                 Classified(Kind.TERMINAL, "path missing in this mount namespace view",
                     "read-only mountinfo comparison for target pid vs init namespace")
+            "no uid for" in lower ->
+                Classified(Kind.TERMINAL, "package absent for this user (expected probe result)",
+                    "verify exact package name read-only with pm list packages; do not retry absent name")
             exitCode != 0 ->
                 Classified(Kind.UNKNOWN, "exit code $exitCode with no classified signature",
                     "one bounded read-only check of the exact failing stage before retrying")
