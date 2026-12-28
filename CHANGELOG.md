@@ -1,5 +1,8 @@
 # Changelog
 
+## 4.1-142 (versionCode 182)
+- local_chat jbytes guards: null byte array and negative length throw instead of crashing in GetArrayLength; isModelCached returns false on invalid path bytes. Greedy sampler null check before sampling retained from 4.1-141.
+
 ## 4.1-141 (versionCode 181)
 - Capability mode fallback is the mode the run started in, never FULL; AgentEngine initial capability is READ_ONLY until the first settings read lands.
 - Run cleanup joins run under NonCancellable so caller cancellation cannot abandon finally-block cleanup.

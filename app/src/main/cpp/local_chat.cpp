@@ -52,8 +52,11 @@ jbyteArray toJBytes(JNIEnv * env, const std::string & value) {
     return data;
 }
 std::string jbytes(JNIEnv * env, jbyteArray data) {
-    std::string value(env->GetArrayLength(data), '\0');
-    env->GetByteArrayRegion(data, 0, value.size(), reinterpret_cast<jbyte *>(value.data()));
+    if (data == nullptr) throw std::runtime_error("Missing byte array argument.");
+    const jsize length = env->GetArrayLength(data);
+    if (length < 0) throw std::runtime_error("Invalid byte array length.");
+    std::string value(static_cast<size_t>(length), '\0');
+    if (length > 0) env->GetByteArrayRegion(data, 0, length, reinterpret_cast<jbyte *>(value.data()));
     return value;
 }
 bool aborted(void * p) { return static_cast<LocalRequest *>(p)->cancelled.load(); }
@@ -120,7 +123,11 @@ Java_com_androidharness_app_local_LocalNative_releaseCachedModel(JNIEnv *, jobje
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_androidharness_app_local_LocalNative_isModelCached(JNIEnv * env, jobject, jbyteArray path) {
     std::lock_guard<std::mutex> lock(model_mutex);
-    return cached_model && cached_path == jbytes(env, path);
+    try {
+        return cached_model && cached_path == jbytes(env, path);
+    } catch (const std::exception &) {
+        return false;
+    }
 }
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_androidharness_app_local_LocalNative_cachedModelPath(JNIEnv * env, jobject) {
