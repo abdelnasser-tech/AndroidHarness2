@@ -31,6 +31,7 @@ object WebResourceExtractor {
      * Strips explicit preview directives from text so they don't display as raw markdown markup.
      */
     fun stripDirectives(text: String): String {
+        if (!text.contains("::web-preview")) return text
         return text.replace(explicitPreviewDirectiveRegex, "").trimEnd()
     }
 

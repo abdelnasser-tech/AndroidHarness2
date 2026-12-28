@@ -192,9 +192,16 @@ internal fun Modifier.swapEntrance(key: Any, direction: Int): Modifier {
 /** Small spinning cookie used to mark running chats. */
 @Composable
 internal fun SpinningCookie(color: Color, modifier: Modifier = Modifier, size: Dp = 12.dp) {
-    val spin by rememberInfiniteTransition(label = "cookie").animateFloat(
-        0f, 360f, infiniteRepeatable(tween(2400, easing = LinearEasing)), label = "cookie spin",
-    )
+    // Stepped rotation: running-chat markers must not keep the sidebar
+    // redrawing at display rate while a turn streams.
+    var step by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(200)
+            step = (step + 1) % 12
+        }
+    }
+    val spin = step * 30f
     Box(modifier.size(size).graphicsLayer { rotationZ = spin }.background(color, MaterialShapes.Cookie9Sided.toShape()))
 }
 

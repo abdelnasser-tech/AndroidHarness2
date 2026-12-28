@@ -51,6 +51,10 @@ data class FollowUpSuggestions(val text: String, val items: List<String>) {
 
         /** Hides a complete or still-streaming follow-up block from the visible answer. */
         fun stripForDisplay(raw: String): String {
+            // Fast path: the marker cannot exist without the sentinel, so
+            // streaming text avoids splitting the full answer into lines
+            // on every paced reveal.
+            if (!raw.contains("::")) return raw
             val lines = raw.lines()
             var fenced = false
             for ((index, line) in lines.withIndex()) {

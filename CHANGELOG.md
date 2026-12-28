@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1-146 (versionCode 186)
+- Continuous redraw fix: device gfxinfo showed about 128 fps during an active turn. Blinking cursor is now a discrete 500 ms toggle, activity glyph and status logo run on stepped 125 ms clocks, inline activity pulse toggles at 500 ms, sidebar running cookie steps every 200 ms, dot loading steps every 180 ms, stream fade redraws at the 50 ms paced cadence instead of every frame, and unread badge plus loading skeleton plus activity shimmer are static. No infinite transition remains in those active-turn components.
+- Markdown streaming fast paths: follow-up strip returns immediately without the :: sentinel instead of splitting the full answer into lines per reveal, preview directive strip checks its sentinel first, table delimiter regex is hoisted, and the stream tracker verifies append-only growth with head and tail anchors instead of comparing the full previous text. Finalized blocks stay cached, only the trailing tail reparses.
+- Text and thinking deltas remain coalesced in RunManager at 64 ms with immediate flush on commit, tool start, retry, error, and finish from 4.1-145. Frozen prompt, tool schemas, and routing untouched.
+
 ## 4.1-145 (versionCode 185)
 - App CPU heat: SSE text and thinking deltas are coalesced for 64 ms before publishing UI state, down from 16 ms. Per-delta activity publishes are removed because the coalesced flush already publishes activity; thinking timing only copies state on a real transition. Flush length math no longer concatenates the full streaming strings.
 - Chat recomposition no longer rescans all messages for the final-answer check or counts lines over the full latest reply on every streaming update. The line count runs only for the visible away-from-bottom badge and is memoized by reply identity and length.

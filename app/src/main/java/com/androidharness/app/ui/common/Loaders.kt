@@ -23,7 +23,11 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
@@ -47,37 +51,16 @@ fun DotLoading(
     color: Color = MaterialTheme.colorScheme.primary,
     dotSize: Dp = 4.dp,
 ) {
-    val transition = rememberInfiniteTransition(label = "dot loading")
-    val alpha0 by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 520, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-            initialStartOffset = StartOffset(0),
-        ),
-        label = "dot 0",
-    )
-    val alpha1 by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 520, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-            initialStartOffset = StartOffset(140),
-        ),
-        label = "dot 1",
-    )
-    val alpha2 by transition.animateFloat(
-        initialValue = 0.25f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 520, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-            initialStartOffset = StartOffset(280),
-        ),
-        label = "dot 2",
-    )
+    var phase by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(180)
+            phase = (phase + 1) % 3
+        }
+    }
+    val alpha0 = if (phase == 0) 1f else 0.25f
+    val alpha1 = if (phase == 1) 1f else 0.25f
+    val alpha2 = if (phase == 2) 1f else 0.25f
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(3.dp),

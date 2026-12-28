@@ -810,74 +810,27 @@ private fun ChatActivityGlyph(name: String?, live: Boolean, motion: Boolean) {
     var blinkAlpha = 1f
     var lookX = 0f
     if (animated) {
-        // lucide-animated (MIT) loops: sparkles hop then blink, search lifts and settles,
-        // code nudges side to side, and the reading eyes scan a line then blink.
-        val transition = rememberInfiniteTransition(label = "Chat activity orbit")
-        angle = transition.animateFloat(0f, 360f, infiniteRepeatable(tween(2200, easing = LinearEasing)), label = "Chat orbit rotation").value
-        sparkleHop = transition.animateFloat(0f, 0f, infiniteRepeatable(keyframes {
-            durationMillis = 3000
-            0f at 150
-            -1f at 420
-            0f at 700
-        }), label = "Chat sparkle hop").value
-        starBlink = transition.animateFloat(1f, 1f, infiniteRepeatable(keyframes {
-            durationMillis = 3000
-            1f at 1150
-            0.15f at 1300
-            1f at 1500
-        }), label = "Chat star blink").value
-        searchX = transition.animateFloat(0f, 0f, infiniteRepeatable(keyframes {
-            durationMillis = 3000
-            0f at 300
-            -3f at 480
-            0f at 760
-        }), label = "Chat search drift").value
-        searchY = transition.animateFloat(0f, 0f, infiniteRepeatable(keyframes {
-            durationMillis = 3000
-            0f at 260
-            -4f at 420
-            0f at 700
-        }), label = "Chat search lift").value
-        codeX = transition.animateFloat(0f, 0f, infiniteRepeatable(keyframes {
-            durationMillis = 3000
-            0f at 150
-            2f at 400
-            0f at 650
-            -2f at 900
-            0f at 1150
-        }), label = "Chat code nudge").value
-        codeTilt = transition.animateFloat(0f, 0f, infiniteRepeatable(keyframes {
-            durationMillis = 3000
-            0f at 150
-            -8f at 400
-            0f at 650
-            8f at 900
-            0f at 1150
-        }), label = "Chat code tilt").value
-        // Lucide Animated eye blink: squashes to 0.1 over 0.4s with an opacity dip.
-        blink = transition.animateFloat(1f, 1f, infiniteRepeatable(keyframes {
-            durationMillis = 4200
-            1f at 3000
-            0.1f at 3140
-            1f at 3280
-        }), label = "Chat eye blink").value
-        blinkAlpha = transition.animateFloat(1f, 1f, infiniteRepeatable(keyframes {
-            durationMillis = 4200
-            1f at 3000
-            0.3f at 3140
-            1f at 3280
-        }), label = "Chat eye blink alpha").value
-        // The pupils sweep left to right before the blink, like reading a line.
-        lookX = transition.animateFloat(0f, 0f, infiniteRepeatable(keyframes {
-            durationMillis = 4200
-            0f at 400
-            -1.2f at 650
-            -1.2f at 950
-            0f at 1150
-            1.2f at 1400
-            1.2f at 1900
-            0f at 2200
-        }), label = "Chat eye scan").value
+        // Stepped activity clock, 8 updates per second. The previous set of
+        // infinite transitions redrew this glyph at display rate for the
+        // whole active turn, one of the continuous-redraw sources behind
+        // the 128 fps frame count on device.
+        var tick by remember { mutableIntStateOf(0) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                kotlinx.coroutines.delay(125)
+                tick = (tick + 1) % 48
+            }
+        }
+        angle = (tick * 45f) % 360f
+        sparkleHop = if (tick % 8 in 2..3) -1f else 0f
+        starBlink = if (tick % 16 == 8) 0.15f else 1f
+        searchX = if (tick % 8 in 2..4) -3f else 0f
+        searchY = if (tick % 8 in 2..4) -4f else 0f
+        codeX = when (tick % 8) { 2 -> 2f; 5 -> -2f; else -> 0f }
+        codeTilt = when (tick % 8) { 2 -> -8f; 5 -> 8f; else -> 0f }
+        blink = if (tick % 32 == 24) 0.1f else 1f
+        blinkAlpha = if (tick % 32 == 24) 0.3f else 1f
+        lookX = when (tick % 32) { in 4..12 -> -1.2f; in 16..24 -> 1.2f; else -> 0f }
     }
     Box(Modifier.size(28.dp).background(scheme.surfaceContainerHigh.copy(alpha = .65f), CircleShape), contentAlignment = Alignment.Center) {
         if (live) Canvas(Modifier.fillMaxSize()) {
@@ -962,9 +915,9 @@ internal fun ChatShimmerText(text: String, running: Boolean, style: androidx.com
         )
         return
     }
-    val transition = rememberInfiniteTransition(label = "Chat activity")
-    val x by transition.animateFloat(-180f, 650f,
-        infiniteRepeatable(tween(1600, easing = LinearEasing), RepeatMode.Restart), label = "Chat text shimmer")
+    // Static gradient. The shimmer tween redrew the status line at
+    // display rate for the whole active turn.
+    val x = 120f
     Text(
         text,
         style = style.copy(brush = Brush.linearGradient(

@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextLayoutResult
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
 /** True inside the live (still streaming) part of an answer. */
@@ -82,7 +83,13 @@ internal fun rememberStreamFade(length: Int): StreamFadeState? {
     val state = remember { StreamFadeState() }
     state.observe(length)
     LaunchedEffect(length) {
-        while (state.fading) withFrameMillis { state.frame = it }
+        // Stepped fade: redraw at the paced reveal cadence, not every
+        // display frame. A 120 Hz frame loop here kept the whole window
+        // redrawing for the full fade after every chunk.
+        while (state.fading) {
+            state.frame = SystemClock.uptimeMillis()
+            delay(50)
+        }
         state.settle()
         state.frame = SystemClock.uptimeMillis()
     }

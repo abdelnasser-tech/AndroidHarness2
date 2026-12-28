@@ -3883,18 +3883,9 @@ private fun ScrollToBottomFab(
         exit = fadeOut(fastEffectsSpec()) + scaleOut(targetScale = 0.85f, animationSpec = fastEffectsSpec()),
         modifier = modifier,
     ) {
-        val pulse = if (unread) {
-            val transition = rememberInfiniteTransition(label = "unread pulse")
-            transition.animateFloat(
-                initialValue = 1f,
-                targetValue = 1.12f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(700),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-                label = "unread pulse scale",
-            ).value
-        } else 1f
+        // Static emphasis instead of an infinite pulse: the badge state
+        // already signals unread, and the tween redrew at display rate.
+        val pulse = if (unread) 1.12f else 1f
         HarnessGlassSurface(
             onClick = onJump,
             chrome = true,
@@ -4047,16 +4038,8 @@ private fun CostDialog(
 @Composable
 private fun ChatLoadingSkeleton(modifier: Modifier = Modifier) {
     val uiContext = androidx.compose.ui.platform.LocalContext.current
-    val transition = rememberInfiniteTransition(label = "skeletonShimmer")
-    val translateAnim = transition.animateFloat(
-        initialValue = -300f,
-        targetValue = 900f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "shimmerTranslate",
-    )
+    // Static skeleton brush. The shimmer tween kept redrawing even when
+    // the skeleton was only briefly visible.
 
     val scheme = MaterialTheme.colorScheme
     val shimmerColors = listOf(
@@ -4066,8 +4049,8 @@ private fun ChatLoadingSkeleton(modifier: Modifier = Modifier) {
     )
     val shimmerBrush = androidx.compose.ui.graphics.Brush.linearGradient(
         colors = shimmerColors,
-        start = androidx.compose.ui.geometry.Offset(translateAnim.value, translateAnim.value),
-        end = androidx.compose.ui.geometry.Offset(translateAnim.value + 300f, translateAnim.value + 300f),
+        start = androidx.compose.ui.geometry.Offset(0f, 0f),
+        end = androidx.compose.ui.geometry.Offset(300f, 300f),
     )
 
     Column(

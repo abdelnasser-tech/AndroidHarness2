@@ -4,7 +4,9 @@ package com.androidharness.app.ui.chat
 internal class MarkdownStreamTracker {
     data class Window(val stableEnd: Int, val openFenceStart: Int?, val fenceBodyStart: Int?, val revision: Int)
     private var revision = 0
-    private var previous = ""
+    private var previousLength = 0
+    private var previousHead = ""
+    private var previousTail = ""
     private var scanned = 0
     private var stableEnd = 0
     private var fenceLength = 0
@@ -13,7 +15,10 @@ internal class MarkdownStreamTracker {
     private var math: String? = null
 
     fun update(text: String): Window {
-        if (!text.startsWith(previous)) {
+        val appendOnly = text.length >= previousLength &&
+            (previousLength == 0 || (text.startsWith(previousHead) &&
+                text.regionMatches(previousLength - previousTail.length, previousTail, 0, previousTail.length)))
+        if (!appendOnly) {
             revision++
             scanned = 0; stableEnd = 0; fenceLength = 0; fenceStart = null; bodyStart = null; math = null
         }
@@ -34,7 +39,9 @@ internal class MarkdownStreamTracker {
             }
             scanned = end + 1
         }
-        previous = text
+        previousLength = text.length
+        previousHead = text.take(256)
+        previousTail = text.takeLast(256)
         // A closing delimiter is already complete before its trailing newline arrives.
         // Do not include that delimiter in the live code Copy action.
         var pos = scanned

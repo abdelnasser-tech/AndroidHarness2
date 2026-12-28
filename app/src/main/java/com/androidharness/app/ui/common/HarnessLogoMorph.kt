@@ -96,9 +96,19 @@ fun HarnessActivityLogo(
     }
     val slots = remember(from, to) { slotsBetween(from, to) }
     val paths = remember { List(3) { Path() } }
-    val clock: State<Float> = if (animate) rememberInfiniteTransition(label = "logo idle").animateFloat(
-        0f, 1f, infiniteRepeatable(tween(IDLE_PERIOD_MS, easing = LinearEasing), RepeatMode.Restart), label = "logo idle clock",
-    ) else remember { mutableFloatStateOf(0f) }
+    // Stepped idle clock, 8 updates per second. The infinite transition
+    // redrew the status bar at display rate for the whole active turn.
+    val clockState = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(animate) {
+        if (!animate) { clockState.floatValue = 0f; return@LaunchedEffect }
+        var step = 0
+        while (true) {
+            kotlinx.coroutines.delay(125)
+            step = (step + 1) % (IDLE_PERIOD_MS / 125)
+            clockState.floatValue = step * 125f / IDLE_PERIOD_MS
+        }
+    }
+    val clock: State<Float> = clockState
     Canvas(modifier) {
         val p = progress.value
         val t = clock.value

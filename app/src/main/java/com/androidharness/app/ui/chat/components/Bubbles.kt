@@ -349,13 +349,16 @@ fun WebPreviewActionChip(
 
 @Composable
 private fun BlinkingCursor(modifier: Modifier = Modifier) {
-    val transition = rememberInfiniteTransition(label = "cursor")
-    val cursorAlpha by transition.animateFloat(
-        initialValue = 0.15f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(animation = tween(480), repeatMode = RepeatMode.Reverse),
-        label = "cursor alpha",
-    )
+    // Discrete 500 ms toggle. The infinite tween redrew at display rate
+    // for the whole active turn; a cursor blink needs two frames a second.
+    var on by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(500)
+            on = !on
+        }
+    }
+    val cursorAlpha = if (on) 1f else 0.15f
     Text(
         "▏",
         style = MaterialTheme.typography.bodyMedium,

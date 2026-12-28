@@ -35,7 +35,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -91,11 +95,15 @@ internal fun InlineActivityRow(
         WorkState.Running -> scheme.primary
         else -> scheme.onSurfaceVariant
     }
-    val breathe = if (working) {
-        val pulse by rememberInfiniteTransition(label = "activity icon").animateFloat(0.45f, 1f,
-            infiniteRepeatable(tween(700, easing = LinearEasing), RepeatMode.Reverse), label = "activity icon pulse")
-        pulse
-    } else 1f
+    var pulseOn by remember { mutableStateOf(true) }
+    LaunchedEffect(working) {
+        if (!working) { pulseOn = true; return@LaunchedEffect }
+        while (true) {
+            kotlinx.coroutines.delay(500)
+            pulseOn = !pulseOn
+        }
+    }
+    val breathe = if (working && !pulseOn) 0.45f else 1f
     val turn by animateFloatAsState(if (expanded) 180f else 0f, bouncySpec(), label = "activity chevron")
     val status = when (state) {
         WorkState.Failed -> context.getString(R.string.ui_failed_64)
