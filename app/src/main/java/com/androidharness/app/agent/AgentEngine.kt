@@ -1243,74 +1243,81 @@ class AgentEngine(
             }
             if (finalGuardsAndCommit()) continue
 
-            when {
-                failure != null -> {
-                    emit(AgentEvent.Error(failure!!, recoverable = recoverableFailure))
-                    break
-                }
-                nudge != Nudge.NONE -> continue
-                // A message sent during the final answer keeps the task going in this turn.
-                calls.isEmpty() && takeSteering() -> continue
-                calls.isEmpty() && hooksActive && runContext.stopRequested.get() == null && run {
-                    // Claude Code's Stop hook: a block keeps the agent working with the hook's reason as feedback.
-                    val stop = hook(com.androidharness.app.config.HookEvents.STOP, kotlinx.serialization.json.buildJsonObject {
-                        put("stop_hook_active", stopHookActive); put("message", text.toString())
-                    })
-                    earlyNotices.forEach { emit(AgentEvent.Notice(it)) }; earlyNotices.clear()
-                    val reason = stop.keepGoing ?: return@run false
-                    stopHookActive = true
-                    emit(AgentEvent.Notice("Continuing because of a plugin hook. $reason"))
-                    pendingNudgeTail = "\n\nStop hook feedback:\n$reason"
-                    true
-                } -> continue
-                // Bounded L1 verify-on-stop: one automatic continuation per
-                // user turn when finishing right after an unverified failed
-                // shell/edit or thermal/clock clamp. Ephemeral tail only;
-                // the Recheck needed card is the fallback after this cap.
-                calls.isEmpty() && !conversation.isChat && run {
-                    if (runContext.stopRequested.get() != null ||
-                        loopStage == LoopGuardStage.ANSWER_ONLY ||
-                        loopStage == LoopGuardStage.STOP) false
-                    else {
-                        val tail = HarnessTailCommitter.verifyOnStopTail(
-                            working,
-                            com.androidharness.app.tools.SearchControls.maxIntelligenceNudge,
-                            l1VerifyOnStopUsed,
-                        ) ?: return@run false
-                        l1VerifyOnStopUsed = true
-                        pendingNudgeTail = tail
-                        true
+            // Local suspend function: separate bytecode from run().
+            // 0 = finished, 1 = continue, 2 = error break, 3 = execute calls.
+            suspend fun endOfTurnDecision(): Int {
+                when {
+                    failure != null -> {
+                        emit(AgentEvent.Error(failure!!, recoverable = recoverableFailure))
+                        return 2
                     }
-                } -> continue
-                // End-of-turn send-back: at most one ephemeral-tail nudge.
-                // Status-only final with no prior report, empty ending with
-                // open items, or substantive final that left open items
-                // (silent hygiene reconciliation only; the delivered report
-                // stands and no second final is allowed). A suppressed
-                // status extra above is finished, not nudged. Steering
-                // above wins (the user spoke) and a stop request skips it.
-                // Tail only, never frozen: history bytes and the cached
-                // prefix never change.
-                calls.isEmpty() && !conversation.isChat && !suppressStatusExtra && run {
-                    if (!TodoClosure.shouldNudgeFinal(todoItems, todoClosureNudges,
-                            userStopped = runContext.stopRequested.get() != null,
-                            answerOnly = loopStage == LoopGuardStage.ANSWER_ONLY ||
-                                loopStage == LoopGuardStage.STOP,
-                            todoToolAvailable = roundRegistry.get("todo_write") != null,
-                            finalText = text.toString(), userRequest = userRequest,
-                            priorSubstantiveReport = hadPriorSubstantiveReport)) false
-                    else {
-                        pendingNudgeTail = "\n\n" + TodoClosure.nudgeText(todoItems, todoClosureNudges,
-                            text.toString(), userRequest, hadPriorSubstantiveReport)
-                        todoClosureNudges++
+                    nudge != Nudge.NONE -> return 1
+                    // A message sent during the final answer keeps the task going in this turn.
+                    calls.isEmpty() && takeSteering() -> return 1
+                    calls.isEmpty() && hooksActive && runContext.stopRequested.get() == null && run {
+                        // Claude Code's Stop hook: a block keeps the agent working with the hook's reason as feedback.
+                        val stop = hook(com.androidharness.app.config.HookEvents.STOP, kotlinx.serialization.json.buildJsonObject {
+                            put("stop_hook_active", stopHookActive); put("message", text.toString())
+                        })
+                        earlyNotices.forEach { emit(AgentEvent.Notice(it)) }; earlyNotices.clear()
+                        val reason = stop.keepGoing ?: return@run false
+                        stopHookActive = true
+                        emit(AgentEvent.Notice("Continuing because of a plugin hook. $reason"))
+                        pendingNudgeTail = "\n\nStop hook feedback:\n$reason"
                         true
+                    } -> return 1
+                    // Bounded L1 verify-on-stop: one automatic continuation per
+                    // user turn when finishing right after an unverified failed
+                    // shell/edit or thermal/clock clamp. Ephemeral tail only;
+                    // the Recheck needed card is the fallback after this cap.
+                    calls.isEmpty() && !conversation.isChat && run {
+                        if (runContext.stopRequested.get() != null ||
+                            loopStage == LoopGuardStage.ANSWER_ONLY ||
+                            loopStage == LoopGuardStage.STOP) false
+                        else {
+                            val tail = HarnessTailCommitter.verifyOnStopTail(
+                                working,
+                                com.androidharness.app.tools.SearchControls.maxIntelligenceNudge,
+                                l1VerifyOnStopUsed,
+                            ) ?: return@run false
+                            l1VerifyOnStopUsed = true
+                            pendingNudgeTail = tail
+                            true
+                        }
+                    } -> return 1
+                    // End-of-turn send-back: at most one ephemeral-tail nudge.
+                    // Status-only final with no prior report, empty ending with
+                    // open items, or substantive final that left open items
+                    // (silent hygiene reconciliation only; the delivered report
+                    // stands and no second final is allowed). A suppressed
+                    // status extra above is finished, not nudged. Steering
+                    // above wins (the user spoke) and a stop request skips it.
+                    // Tail only, never frozen: history bytes and the cached
+                    // prefix never change.
+                    calls.isEmpty() && !conversation.isChat && !suppressStatusExtra && run {
+                        if (!TodoClosure.shouldNudgeFinal(todoItems, todoClosureNudges,
+                                userStopped = runContext.stopRequested.get() != null,
+                                answerOnly = loopStage == LoopGuardStage.ANSWER_ONLY ||
+                                    loopStage == LoopGuardStage.STOP,
+                                todoToolAvailable = roundRegistry.get("todo_write") != null,
+                                finalText = text.toString(), userRequest = userRequest,
+                                priorSubstantiveReport = hadPriorSubstantiveReport)) false
+                        else {
+                            pendingNudgeTail = "\n\n" + TodoClosure.nudgeText(todoItems, todoClosureNudges,
+                                text.toString(), userRequest, hadPriorSubstantiveReport)
+                            todoClosureNudges++
+                            true
+                        }
+                    } -> return 1
+                    calls.isEmpty() -> {
+                        emit(AgentEvent.Finished(emptyAnswerReason(text.toString(), thinking.toString(), lastFinishReason, reasoningTokens)))
+                        return 0
                     }
-                } -> continue
-                calls.isEmpty() -> {
-                    emit(AgentEvent.Finished(emptyAnswerReason(text.toString(), thinking.toString(), lastFinishReason, reasoningTokens)))
-                    break
                 }
+                return 3
             }
+            when (endOfTurnDecision()) { 0, 2 -> break; 1 -> continue }
+
 
             // Local suspend function: separate bytecode from the run
             // coroutine, which sits at the JVM 64 KB method limit.
