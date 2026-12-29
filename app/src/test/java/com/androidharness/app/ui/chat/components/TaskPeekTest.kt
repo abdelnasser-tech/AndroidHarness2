@@ -154,8 +154,10 @@ class TaskDisplayStatusTest {
             taskDisplayStatus(Status.IN_PROGRESS, busy = false))
         assertEquals(Status.IN_PROGRESS,
             taskDisplayStatus(Status.IN_PROGRESS, busy = true))
+        assertEquals(Status.DEFERRED, taskDisplayStatus(Status.BLOCKED, busy = false))
+        assertEquals(Status.BLOCKED, taskDisplayStatus(Status.BLOCKED, busy = true))
         for (status in Status.entries) {
-            if (status != Status.IN_PROGRESS) {
+            if (status != Status.IN_PROGRESS && status != Status.BLOCKED) {
                 assertEquals(status, taskDisplayStatus(status, busy = false))
             }
         }
@@ -163,5 +165,31 @@ class TaskDisplayStatusTest {
         assertEquals(2, screenshot.count { it.status == Status.COMPLETED })
         assertEquals(4, screenshot.size)
         assertEquals(Status.IN_PROGRESS, screenshot[2].status)
+    }
+}
+
+class TaskParkedPresentationTest {
+    @Test fun parkedWaitingUsesCompletedWorkCountNotRawZeroOfThree() {
+        val parked = (1..3).map {
+            TodoItem("Gate $it", Status.BLOCKED, "waiting", "user", "approve",
+                blockedTurnsCarried = 1, completedWorkCount = 29)
+        }
+        val calm = taskCountPresentation(parked, busy = false)
+        assertTrue(calm.parkedWaiting)
+        assertEquals(29, calm.done)
+        assertEquals(32, calm.total)
+        assertEquals(29, calm.archivedCompleted)
+        val busy = taskCountPresentation(parked, busy = true)
+        assertFalse(busy.parkedWaiting)
+        assertEquals(0, busy.done)
+        assertEquals(3, busy.total)
+    }
+
+    @Test fun parkedDetailShowsReasonOwnerAndNextAction() {
+        val gate = TodoItem("Gate", Status.BLOCKED, "waiting approval", "user", "approve")
+        assertEquals("waiting approval · user · Next: approve",
+            taskParkedDetail(gate, "Next"))
+        assertTrue(taskOwnerIsUser("user"))
+        assertFalse(taskOwnerIsUser("external service"))
     }
 }

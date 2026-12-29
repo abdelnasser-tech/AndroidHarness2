@@ -178,9 +178,48 @@ internal object TodoPanel {
     }
 }
 
-/** Row presentation status: in_progress reads stopped/stale when no run is busy. */
+/**
+ * Row presentation status when no run is busy: in_progress is stopped and
+ * blocked is calm waiting/paused, not a red alarm after the turn ended.
+ * Stored status is unchanged; only presentation downgrades.
+ */
 internal fun taskDisplayStatus(status: TodoItem.Status, busy: Boolean): TodoItem.Status =
-    if (!busy && status == TodoItem.Status.IN_PROGRESS) TodoItem.Status.DEFERRED else status
+    if (!busy && (status == TodoItem.Status.IN_PROGRESS ||
+            status == TodoItem.Status.BLOCKED)) TodoItem.Status.DEFERRED else status
+
+/** Counts for the pill ring/header, including archived completed work. */
+internal data class TaskCountPresentation(
+    val done: Int,
+    val total: Int,
+    val archivedCompleted: Int,
+    val parkedWaiting: Boolean,
+)
+
+internal fun taskCountPresentation(todos: List<TodoItem>, busy: Boolean): TaskCountPresentation {
+    val activeDone = todos.count { it.status == TodoItem.Status.COMPLETED }
+    val archived = todos.maxOfOrNull { it.completedWorkCount } ?: 0
+    val parkedWaiting = !busy && todos.isNotEmpty() && activeDone == 0 &&
+        todos.all { it.status.parked } && archived > 0
+    return if (parkedWaiting) {
+        TaskCountPresentation(
+            done = archived,
+            total = archived + todos.size,
+            archivedCompleted = archived,
+            parkedWaiting = true,
+        )
+    } else {
+        TaskCountPresentation(activeDone, todos.size, archived, false)
+    }
+}
+
+/** Secondary row line for parked work: reason, owner, and next action. */
+internal fun taskParkedDetail(todo: TodoItem, nextLabel: String): String =
+    listOf(todo.reason, todo.owner,
+        todo.nextAction.takeIf { it.isNotBlank() }?.let { "$nextLabel: $it" }.orEmpty())
+        .filter { it.isNotBlank() }.joinToString(" · ")
+
+internal fun taskOwnerIsUser(owner: String): Boolean =
+    owner.trim().lowercase() in setOf("user", "you", "me", "the user")
 
 /**
  * The agent's task list as a draggable floating pill above the composer. It
@@ -271,8 +310,14 @@ internal fun FloatingTaskDock(sessionKey: String?, todos: List<TodoItem>, busy: 
     val allCompleted = stringResource(R.string.ui_all_tasks_completed)
     val blockedCount = shownTodos.count { it.status == TodoItem.Status.BLOCKED }
     val deferredCount = shownTodos.count { it.status == TodoItem.Status.DEFERRED }
+    val counts = taskCountPresentation(shownTodos, busy)
+    val waitingLabel = stringResource(R.string.ui_waiting)
+    val completedEarlierLabel = stringResource(
+        R.string.ui_todo_completed_count, counts.archivedCompleted)
     val settledLabel = when {
         allDone -> allCompleted
+        counts.parkedWaiting -> "$completedEarlierLabel · $waitingLabel"
+        !busy && blockedCount > 0 -> waitingLabel
         blockedCount > 0 -> stringResource(R.string.ui_todo_blocked_count, blockedCount)
         deferredCount > 0 -> stringResource(R.string.ui_todo_deferred_count, deferredCount)
         else -> allCompleted
@@ -394,17 +439,34 @@ internal fun FloatingTaskPill(
     val scheme = MaterialTheme.colorScheme
     val success = LocalStatusColors.current.success
     val density = LocalDensity.current
-    val done = todos.count { it.status == TodoItem.Status.COMPLETED }
-    val allDone = done == todos.size
+    val activeDone = todos.count { it.status == TodoItem.Status.COMPLETED }
+    val allDone = activeDone == todos.size
     val blocked = todos.count { it.status == TodoItem.Status.BLOCKED }
     val deferred = todos.count { it.status == TodoItem.Status.DEFERRED }
+    val counts = taskCountPresentation(todos, busy)
+    val done = counts.done
+    val total = counts.total
+    val waitingLabel = stringResource(R.string.ui_waiting)
     val parkedSuffix = buildString {
-        if (blocked > 0) append(", ").append(stringResource(R.string.ui_todo_blocked_count, blocked))
+        if (!busy && blocked > 0) append(", ").append(waitingLabel)
+        else if (blocked > 0) append(", ").append(stringResource(R.string.ui_todo_blocked_count, blocked))
         if (deferred > 0) append(", ").append(stringResource(R.string.ui_todo_deferred_count, deferred))
     }
-    val summary = stringResource(R.string.ui_of_completed, done.toString(), todos.size.toString()) + parkedSuffix
-    val headerSummary = stringResource(R.string.task_list_header_count, done, todos.size) + parkedSuffix
-    val progress by animateFloatAsState(done.toFloat() / todos.size, expressiveSpatialSpec(), label = "Task ring progress")
+    val summary = if (counts.parkedWaiting) {
+        stringResource(R.string.ui_todo_completed_count, counts.archivedCompleted) +
+            " · " + waitingLabel
+    } else {
+        stringResource(R.string.ui_of_completed, done.toString(), total.toString()) + parkedSuffix
+    }
+    val headerSummary = if (counts.parkedWaiting) {
+        stringResource(R.string.ui_todo_completed_count, counts.archivedCompleted) +
+            " · " + waitingLabel
+    } else {
+        stringResource(R.string.task_list_header_count, done, total) + parkedSuffix
+    }
+    val progress by animateFloatAsState(
+        if (total == 0) 0f else done.toFloat() / total,
+        expressiveSpatialSpec(), label = "Task ring progress")
     val dragStart by rememberUpdatedState(onDragStart)
     val dragMove by rememberUpdatedState(onDrag)
     val dragEnd by rememberUpdatedState(onDragEnd)
@@ -529,7 +591,7 @@ internal fun FloatingTaskPill(
                 shape = shape, color = scheme.surfaceContainerHighest, shadowElevation = elevation) {
                 Row(Modifier.padding(start = 5.dp, end = 14.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TaskRing(progress, done, todos.size, allDone, finishedTask, bump)
+                    TaskRing(progress, done, total, allDone, finishedTask, bump)
                     AnimatedContent(label, Modifier.weight(1f), label = "Task pill label", transitionSpec = {
                         (slideInVertically(expressiveDefaultSpatialSpec()) { it } + fadeIn(expressiveEffectsSpec())) togetherWith
                             (slideOutVertically(expressiveEffectsSpec()) { -it } + fadeOut(tween(90))) using
@@ -645,15 +707,24 @@ private fun TaskRow(todo: TodoItem, index: Int, first: Boolean, last: Boolean, c
     val scheme = MaterialTheme.colorScheme
     val success = LocalStatusColors.current.success
     val displayStatus = taskDisplayStatus(todo.status, busy)
-    val stale = displayStatus != todo.status
-    val status = if (stale) stringResource(R.string.goal_state_stopped)
-        else stringResource(when (todo.status) {
-        TodoItem.Status.COMPLETED -> R.string.ui_completed
-        TodoItem.Status.IN_PROGRESS -> R.string.ui_in_progress
-        TodoItem.Status.PENDING -> R.string.ui_pending
-        TodoItem.Status.BLOCKED -> R.string.ui_blocked
-        TodoItem.Status.DEFERRED -> R.string.ui_deferred
-    })
+    val calmBlocked = !busy && todo.status == TodoItem.Status.BLOCKED
+    val stale = displayStatus != todo.status && !calmBlocked
+    val status = when {
+        stale -> stringResource(R.string.goal_state_stopped)
+        calmBlocked && taskOwnerIsUser(todo.owner) ->
+            stringResource(R.string.ui_waiting_for_your_answer)
+        calmBlocked -> stringResource(R.string.ui_paused)
+        else -> stringResource(when (todo.status) {
+            TodoItem.Status.COMPLETED -> R.string.ui_completed
+            TodoItem.Status.IN_PROGRESS -> R.string.ui_in_progress
+            TodoItem.Status.PENDING -> R.string.ui_pending
+            TodoItem.Status.BLOCKED -> R.string.ui_blocked
+            TodoItem.Status.DEFERRED -> R.string.ui_deferred
+        })
+    }
+    val parkedDetail = if (todo.status.parked) {
+        taskParkedDetail(todo, stringResource(R.string.ui_next))
+    } else ""
     val base = when (displayStatus) {
         TodoItem.Status.IN_PROGRESS -> scheme.secondaryContainer
         TodoItem.Status.BLOCKED -> scheme.tertiaryContainer
@@ -696,7 +767,9 @@ private fun TaskRow(todo: TodoItem, index: Int, first: Boolean, last: Boolean, c
                 bottomStart = if (last) 14.dp else 5.dp, bottomEnd = if (last) 14.dp else 5.dp))
             .background(glow.value)
             .padding(start = TaskUiSizes.ROW_START, end = 10.dp, top = 6.dp, bottom = 6.dp)
-            .semantics(mergeDescendants = true) { stateDescription = status },
+            .semantics(mergeDescendants = true) {
+                stateDescription = if (parkedDetail.isBlank()) status else "$status. $parkedDetail"
+            },
     ) {
         // Fixed 24dp status slot for every state, glyph centered in it, so
         // the icon column and the text column never move between rows or
@@ -724,17 +797,23 @@ private fun TaskRow(todo: TodoItem, index: Int, first: Boolean, last: Boolean, c
                 }
             }
         }
-        Text(todo.content, style = MaterialTheme.typography.bodySmall,
-            fontWeight = if (displayStatus == TodoItem.Status.IN_PROGRESS) FontWeight.Medium else FontWeight.Normal,
-            textDecoration = if (todo.status == TodoItem.Status.COMPLETED) TextDecoration.LineThrough else null,
-            color = when (displayStatus) {
-                TodoItem.Status.COMPLETED -> scheme.onSurfaceVariant
-                TodoItem.Status.IN_PROGRESS -> scheme.onSecondaryContainer
-                TodoItem.Status.PENDING -> scheme.onSurface
-                TodoItem.Status.BLOCKED -> scheme.onTertiaryContainer
-                TodoItem.Status.DEFERRED -> scheme.onSurfaceVariant
-            },
-            maxLines = 4, overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f))
+        Column(Modifier.weight(1f)) {
+            Text(todo.content, style = MaterialTheme.typography.bodySmall,
+                fontWeight = if (displayStatus == TodoItem.Status.IN_PROGRESS) FontWeight.Medium else FontWeight.Normal,
+                textDecoration = if (todo.status == TodoItem.Status.COMPLETED) TextDecoration.LineThrough else null,
+                color = when (displayStatus) {
+                    TodoItem.Status.COMPLETED -> scheme.onSurfaceVariant
+                    TodoItem.Status.IN_PROGRESS -> scheme.onSecondaryContainer
+                    TodoItem.Status.PENDING -> scheme.onSurface
+                    TodoItem.Status.BLOCKED -> scheme.onTertiaryContainer
+                    TodoItem.Status.DEFERRED -> scheme.onSurfaceVariant
+                },
+                maxLines = 4, overflow = TextOverflow.Ellipsis)
+            if (parkedDetail.isNotBlank()) {
+                Text(parkedDetail, style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }

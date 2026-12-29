@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1-165 (versionCode 205)
+- Task pill lifecycle: blocked items persist blockedTurnsCarried, updatedAt, and completedWorkCount with legacy JSON defaults. A carried complete blocked item gets one fresh turn to be reasserted; omission drops it, turn end or the next boundary downgrades an abandoned carried item to deferred, resumed/completed clears carry and gate metadata, normalized duplicates collapse, and todo_write is session-scoped without stealing the visible pill.
+- Calm parked presentation: when no run is busy, blocked rows render as waiting/paused with the Pause glyph and onSurfaceVariant instead of the red blocked treatment; owner=user reads waiting for your answer. Task rows show reason, owner, and next action as a secondary line. Parked-only lists with completedWorkCount show completed-work waiting wording and ring counts such as 29/32 instead of raw 0/3.
+- Frozen prompt, tool schemas, ordering, descriptions, and routing untouched. No new settings.
+
 ## 4.1-164 (versionCode 204)
 - Verification sticky health: pgrep/pidof//proc/service check/dumpsys thermal/battery/siop/keepalive/watchdog/daemon/study-guard/FIX_FAILED/VERIFY_FAILED failures stay red through unrelated successes and the 10-green fallback; only exact rerun or relevant same-target success clears. ctl.restart, svc, and subprocess.run are mutating. noteGreenSuccess requires relevant pending/current identity.
 - Expected-probe liveness exclusion: ps/pgrep/service/dumpsys piped to grep exit 1 is not an expected empty probe; text/file grep, diff, and cmp probes unchanged. Captured probe output is scoped to first-stage or rc/no-match-only output.

@@ -881,7 +881,7 @@ class TodoWriteTool(
         if (nonCompleted > TodoStore.MAX_ACTIVE_ITEMS) throw ToolFailure(
             "Task list has $nonCompleted active items; the cap is ${TodoStore.MAX_ACTIVE_ITEMS}. " +
                 "Consolidate milestones for the current request instead of stacking history.")
-        val stored = store.setAll(items)
+        val stored = store.setAll(items, ctx.sessionId)
         val archived = items.size - stored.size
         return ToolResult(true, "Task list updated (${TodoPrompt.summary(stored)})." +
             if (archived > 0) " Archived $archived oldest completed item(s) past the ${TodoStore.MAX_ACTIVE_ITEMS} item cap." else "")
