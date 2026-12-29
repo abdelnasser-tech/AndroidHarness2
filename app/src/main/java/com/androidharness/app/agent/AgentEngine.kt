@@ -1244,11 +1244,7 @@ class AgentEngine(
                         pendingNudgeTail = "\n\n" + ANSWER_NUDGE
                     }
                     Nudge.RESEARCH, Nudge.IMAGE -> {
-                        if (nudge == Nudge.RESEARCH) researchNudges++ else {
-                            imageNudges++
-                            com.androidharness.app.tools.researchTiming(
-                                "image frequency ALWAYS: nudge $imageNudges, final had no image")
-                        }
+                        if (nudge == Nudge.RESEARCH) researchNudges++ else logImageNudge(++imageNudges)
                         // The model sees its draft in the tail, so it can
                         // extend it instead of writing the whole answer again,
                         // without committing a discarded draft to history.
@@ -1356,16 +1352,7 @@ class AgentEngine(
                     stopAnswerOnlyIgnored(loopGuard, text.toString(), thinking.toString(), calls) { emit(it) }
                     return true
                 }
-                if (noImages) {
-                    for (i in calls.indices) {
-                        val stripped = com.androidharness.app.core.ImageToolPolicy.stripImagesArg(calls[i].name, calls[i].argumentsJson)
-                        if (stripped != null) {
-                            com.androidharness.app.tools.researchTiming(
-                                "image frequency NONE: stripped images=true from ${calls[i].name}")
-                            calls[i] = calls[i].copy(argumentsJson = stripped)
-                        }
-                    }
-                }
+                if (noImages) stripNoneImages(calls)
                 val results = LinkedHashMap<String, ToolResult>()
                 val effectiveBlockedTools = SelfAwarenessGuard.effectiveBlockedTools(
                     calls, blockedTools, guardState)
@@ -2000,6 +1987,22 @@ class AgentEngine(
     private enum class Nudge { NONE, ANSWER, RESEARCH, IMAGE }
 
     /** Which nudge, if any, a finished model round gets instead of being committed as the answer. */
+    /** NONE enforcement, outside run() which sits at the JVM method limit. */
+    private fun stripNoneImages(calls: MutableList<ToolCallData>) {
+        for (i in calls.indices) {
+            val stripped = com.androidharness.app.core.ImageToolPolicy
+                .stripImagesArg(calls[i].name, calls[i].argumentsJson) ?: continue
+            com.androidharness.app.tools.researchTiming(
+                "image frequency NONE: stripped images=true from ${calls[i].name}")
+            calls[i] = calls[i].copy(argumentsJson = stripped)
+        }
+    }
+
+    private fun logImageNudge(count: Int) {
+        com.androidharness.app.tools.researchTiming(
+            "image frequency ALWAYS: nudge $count, final had no image")
+    }
+
     private fun nudgeFor(
         failed: Boolean,
         text: CharSequence,
