@@ -1985,7 +1985,7 @@ class AgentEngine(
     /** Which nudge, if any, a finished model round gets instead of being committed as the answer. */
     /** Bit 1 = ALWAYS, bit 2 = NONE; outside run() at the JVM method limit. */
     private fun imageFrequencyFlags(
-        conversation: com.androidharness.app.data.Conversation,
+        conversation: com.androidharness.app.data.ConversationConfig,
         chatImageFrequency: com.androidharness.app.data.ImageFrequency,
     ): Int {
         if (!conversation.isChat) return 0
