@@ -484,12 +484,9 @@ class AgentEngine(
         var imageNudges = 0
         var imageReminders = 0
         var turnFoundImage = false
-        val effectiveImageFrequency = com.androidharness.app.core.ChatExperience
-            .effectiveImageFrequency(conversation.imageFrequency, chatImageFrequency)
-        val alwaysImages = conversation.isChat &&
-            effectiveImageFrequency == com.androidharness.app.data.ImageFrequency.ALWAYS
-        val noImages = conversation.isChat &&
-            effectiveImageFrequency == com.androidharness.app.data.ImageFrequency.NONE
+        val imageFlags = imageFrequencyFlags(conversation, chatImageFrequency)
+        val alwaysImages = imageFlags and 1 != 0
+        val noImages = imageFlags and 2 != 0
         val firstChatAnswer = history.count { it.role == Role.USER } <= 1
         var roundsWithoutTodoUpdate = 0
         var todoClosureNudges = 0
@@ -1178,11 +1175,11 @@ class AgentEngine(
                 // Status-only text beside only a final todo_write is the same
                 // extra: blank it, keep the call, never show list closure as
                 // another final after the substantive report.
-                suppressStatusExtra = failure == null && nudge == Nudge.NONE && !conversation.isChat &&
-                    calls.all { it.name == "todo_write" } && TodoClosure.shouldSuppressStatusOnlyExtra(
-                        todoItems, text.toString(), userRequest, hadPriorSubstantiveReport)
-                if (failure == null && nudge == Nudge.NONE && TodoClosure.isSubstantiveReport(
-                        text.toString(), calls.all { it.name == "todo_write" })) priorSubstantiveReport = true
+                val closureFlags = todoClosureFlags(failure == null && nudge == Nudge.NONE,
+                    conversation.isChat, calls, todoItems, text.toString(), userRequest,
+                    hadPriorSubstantiveReport)
+                suppressStatusExtra = closureFlags and 1 != 0
+                if (closureFlags and 2 != 0) priorSubstantiveReport = true
                 // Deterministic bounded-choice card: a confident parse, or a
                 // repeated list after one uncertain reprompt, becomes an
                 // ask_user call in the harness. The numbered draft is
@@ -1352,7 +1349,6 @@ class AgentEngine(
                     stopAnswerOnlyIgnored(loopGuard, text.toString(), thinking.toString(), calls) { emit(it) }
                     return true
                 }
-                if (noImages) stripNoneImages(calls)
                 val results = LinkedHashMap<String, ToolResult>()
                 val effectiveBlockedTools = SelfAwarenessGuard.effectiveBlockedTools(
                     calls, blockedTools, guardState)
@@ -1367,7 +1363,7 @@ class AgentEngine(
                 )) {
                     executeCalls(calls, results, deterministicFailures, toolCallCache, effectiveMode, sessionAllowedTools, execWorkspace,
                         sessionId, turnId, mode, requestOptions, config, apiKey, roundRegistry, resolveSubagentModel, subagentRuns,
-                        blockedTools = effectiveBlockedTools,
+                        blockedTools = effectiveBlockedTools, noImages = noImages,
                         emit = { emit(it) },
                         // Side questions see each finished result while the rest still run.
                         publishResults = { publishSide(working + calls.mapNotNull { call -> results[call.id]?.let { toolMessage(call, it) } }) },
@@ -1987,6 +1983,35 @@ class AgentEngine(
     private enum class Nudge { NONE, ANSWER, RESEARCH, IMAGE }
 
     /** Which nudge, if any, a finished model round gets instead of being committed as the answer. */
+    /** Bit 1 = ALWAYS, bit 2 = NONE; outside run() at the JVM method limit. */
+    private fun imageFrequencyFlags(
+        conversation: com.androidharness.app.data.Conversation,
+        chatImageFrequency: com.androidharness.app.data.ImageFrequency,
+    ): Int {
+        if (!conversation.isChat) return 0
+        return when (com.androidharness.app.core.ChatExperience
+            .effectiveImageFrequency(conversation.imageFrequency, chatImageFrequency)) {
+            com.androidharness.app.data.ImageFrequency.ALWAYS -> 1
+            com.androidharness.app.data.ImageFrequency.NONE -> 2
+            else -> 0
+        }
+    }
+
+    /** Bit 1 = suppress status extra, bit 2 = substantive report seen. */
+    private fun todoClosureFlags(
+        cleanFinal: Boolean, isChat: Boolean, calls: List<ToolCallData>,
+        todoItems: List<TodoItem>, text: String, userRequest: String,
+        hadPriorSubstantiveReport: Boolean,
+    ): Int {
+        if (!cleanFinal) return 0
+        val onlyTodo = calls.all { it.name == "todo_write" }
+        var flags = 0
+        if (!isChat && onlyTodo && TodoClosure.shouldSuppressStatusOnlyExtra(
+                todoItems, text, userRequest, hadPriorSubstantiveReport)) flags = flags or 1
+        if (TodoClosure.isSubstantiveReport(text, onlyTodo)) flags = flags or 2
+        return flags
+    }
+
     /** NONE enforcement, outside run() which sits at the JVM method limit. */
     private fun stripNoneImages(calls: MutableList<ToolCallData>) {
         for (i in calls.indices) {
@@ -2402,9 +2427,11 @@ class AgentEngine(
         resolveSubagentModel: (suspend (String) -> SubagentModelResolution)?,
         subagentRuns: SubagentRuns?,
         blockedTools: Map<String, String> = emptyMap(),
+        noImages: Boolean = false,
         emit: suspend (AgentEvent) -> Unit,
         publishResults: () -> Unit,
     ) {
+        if (noImages) (calls as? MutableList<ToolCallData>)?.let { stripNoneImages(it) }
         ToolBatchRunner.run(
             calls = calls,
             results = results,
