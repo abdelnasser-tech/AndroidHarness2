@@ -883,11 +883,11 @@
     <string name="chat_image_frequency_default">Default</string>
     <string name="chat_image_frequency_more">More often</string>
     <string name="chat_image_frequency_always">Always</string>
-    <string name="chat_image_frequency_none_desc">Never add pictures. Answers use text and links.</string>
-    <string name="chat_image_frequency_less_desc">Only when you ask, or when words are not enough.</string>
+    <string name="chat_image_frequency_none_desc">Enforced: never add pictures, and image fetching is stripped. Answers use text and links.</string>
+    <string name="chat_image_frequency_less_desc">Guidance: only when you ask, or when words are not enough.</string>
     <string name="chat_image_frequency_default_desc">Let the assistant decide when pictures help.</string>
-    <string name="chat_image_frequency_more_desc">Lean toward pictures for visual subjects.</string>
-    <string name="chat_image_frequency_always_desc">Add a relevant picture whenever one is available.</string>
+    <string name="chat_image_frequency_more_desc">Guidance: lean toward pictures for visual subjects.</string>
+    <string name="chat_image_frequency_always_desc">Enforced: an answer without a picture is sent back once to find one.</string>
     <string name="settings_image_frequency">Image frequency</string>
     <string name="settings_image_frequency_desc">How often the assistant adds pictures in Chat.</string>
     <string name="chat_answered_by">Answered by %1$s</string>

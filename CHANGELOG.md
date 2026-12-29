@@ -3,6 +3,7 @@
 ## 4.1-166 (versionCode 206)
 - Backups exclude all media: image, video, and audio files by extension and magic bytes from chat images, workspace, plugins, and skills, plus embedded media data URIs in chat and payload text. Chat image references remain as placeholders; plugins containing media are left out whole so restore digest checks cannot break.
 - Backup hard cap is decimal: final file at most 100,000,000 bytes including encryption overhead, sizes displayed in decimal MB matching file managers. Skip summary groups excluded media count and size. No retry loop, partial files deleted.
+- Folded Gemini spec (v166 unpublished): skipped chat images deduped, decimal fit/plugin caps, daily-backup update forces includeImages false. Browser default WebView UA captured so Desktop cannot stick, clean UA gated to Google hosts, navigation diagnostics drop URL query. SerpApi engine diagnostic without query or key. Google AI Mode settle logs elapsed and exit reason. Image frequency NONE strips images=true from web_fetch/browser_read before execution with a diagnostic; ALWAYS reminder and nudge log diagnostics. Settings copy separates guidance (Search more, Less/More) from enforced Always/No, trio cap is per engine not fanout. Rejected: fanout, hard forced search, frozen changes. Deferred: embedded base64 size accounting, MIN_FREE.
 - Frozen prompt, tool schemas, ordering, descriptions, and routing untouched. No new settings; the backup images option is removed because media is always excluded.
 
 ## 4.1-165 (versionCode 205)

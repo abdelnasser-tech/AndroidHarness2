@@ -584,7 +584,7 @@ private fun SearchControlsCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
          Text(
-    "Auto is a fallback chain, not fanout: providers are tried in ranked order until one answers. Search more only nudges the agent to search proactively.",
+    "Auto is a fallback chain, not fanout: providers are tried in ranked order until one answers, and the trio cap limits results per engine, it does not fan out. Search more is guidance only: it nudges the agent to search proactively, it does not force a search.",
     style = MaterialTheme.typography.bodySmall,
     color = MaterialTheme.colorScheme.onSurfaceVariant,
 )

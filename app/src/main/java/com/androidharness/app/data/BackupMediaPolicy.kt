@@ -38,6 +38,16 @@ object BackupMediaPolicy {
             ascii(0, "FORM") || head.decodeToString().trimStart().startsWith("<svg", true)
     }
 
+    /** Counts each skipped chat image once, however many messages reference it. */
+    class SkippedImageCounter {
+        private val seenSkippedImages = mutableSetOf<String>()
+        var count = 0; private set
+        var bytes = 0L; private set
+        fun add(name: String, sizeBytes: Long) {
+            if (seenSkippedImages.add(name)) { count++; bytes += sizeBytes.coerceAtLeast(0) }
+        }
+    }
+
     data class Stripped(val text: String, val count: Int, val bytes: Long)
 
     /** Replaces embedded media data URIs with a plain placeholder. */

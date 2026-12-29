@@ -120,10 +120,10 @@ class DailyBackupTest {
         )
         assertEquals("Manual backup complete", content.title)
         assertTrue(content.text.contains("Download/AndroidHarness2/backups/"))
-        assertTrue(content.text.contains("12.0 MB"))
+        assertTrue(content.text.contains("12.6 MB"))
         assertTrue(content.text.contains("2:54 PM"))
         assertTrue(content.bigText.contains("Destination:"))
-        assertTrue(content.bigText.contains("Size: 12.0 MB"))
+        assertTrue(content.bigText.contains("Size: 12.6 MB"))
     }
 
     @Test fun `destination selection by sdk and folder`() {

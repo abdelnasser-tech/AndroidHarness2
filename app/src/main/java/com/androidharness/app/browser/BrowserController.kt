@@ -194,6 +194,32 @@ internal data class BrowserPageCapture(val image: com.androidharness.app.core.Im
  * of returning a snapshot that only looks successful, and waits for page
  * loads and smooth-scroll animations to settle before reading state.
  */
+/** Pure UA and navigation-diagnostic decisions, unit-tested without a WebView. */
+internal object BrowserUaPolicy {
+    const val DESKTOP_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    const val AGENT_SUFFIX = " AndroidHarnessAgent/1.0"
+
+    /** Base is always the captured default WebView UA, never the current
+     *  (possibly Desktop) UA, so switching modes cannot stick on Desktop.
+     *  Clean UA applies only on Google hosts; elsewhere the agent suffix stays. */
+    fun resolve(mode: Int, defaultWebViewUa: String, isGoogle: Boolean, cleanGoogleUa: Boolean): String {
+        val baseUa = defaultWebViewUa.removeSuffix(AGENT_SUFFIX).trim()
+        return when (mode) {
+            1 -> DESKTOP_UA
+            2 -> (baseUa + AGENT_SUFFIX).trim()
+            else -> if (isGoogle && cleanGoogleUa) baseUa else (baseUa + AGENT_SUFFIX).trim()
+        }
+    }
+
+    fun isGoogleHost(host: String): Boolean {
+        val h = host.lowercase()
+        return h == "google.com" || h.endsWith(".google.com")
+    }
+
+    /** Navigation diagnostic detail: path only, never the URL query or fragment. */
+    fun navDetail(url: String): String = url.substringBefore('?').substringBefore('#').take(120)
+}
+
 class BrowserController(
     private val appContext: Context,
     private val imageStore: ImageStore,
@@ -366,6 +392,9 @@ class BrowserController(
     val isAgentControlling: StateFlow<Boolean> = _isAgentControlling
     private var controlIdleJob: Job? = null
 
+    /** Default WebView UA captured before any mode switch rewrites it. */
+    @Volatile private var defaultWebViewUa: String = ""
+
     /** How long the "agent is controlling" banner stays up after the last action. */
     private val controlIdleResetMs = 10_000L
 
@@ -460,6 +489,7 @@ class BrowserController(
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
             settings.allowContentAccess = false
+            defaultWebViewUa = settings.userAgentString.orEmpty()
             settings.userAgentString = "${settings.userAgentString} AndroidHarnessAgent/1.0"
             // Ensure headless webview has layout bounds for screenshots/rendering
             layout(0, 0, 1080, 1920)
@@ -757,7 +787,7 @@ class BrowserController(
      * like a normal site.
      */
     suspend fun navigate(url: String, workspace: WorkspaceFs?): BrowserState {
-        val detail = url.take(120)
+        val detail = BrowserUaPolicy.navDetail(url)
         track("navigate", detail)
         try {
             currentWorkspace = workspace
@@ -812,16 +842,24 @@ class BrowserController(
                         android.webkit.CookieManager.getInstance()
                             .setAcceptThirdPartyCookies(wv, com.androidharness.app.tools.SearchControls.browserThirdPartyCookies)
                     }
-                    val currentUa = wv.settings.userAgentString.orEmpty()
-val baseUa = currentUa.replace(" AndroidHarnessAgent/1.0", "").trim()
-val host = target.toHttpUrlOrNull()?.host?.lowercase().orEmpty()
-val isGoogle = host == "google.com" || host.endsWith(".google.com")
-                    val uaMode = com.androidharness.app.tools.SearchControls.browserUaMode
-                    wv.settings.userAgentString = when (uaMode) {
-                        1 -> "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
-                        2 -> "$baseUa AndroidHarnessAgent/1.0".trim()
-                        else -> if (com.androidharness.app.tools.SearchControls.browserCleanGoogleUa) baseUa else "$baseUa AndroidHarnessAgent/1.0".trim()
+                    val host = target.toHttpUrlOrNull()?.host?.lowercase().orEmpty()
+                    val isGoogle = BrowserUaPolicy.isGoogleHost(host)
+                    // Capture once from a non-Desktop, non-agent UA (bound
+                    // preview WebView); the headless one captures at creation.
+                    if (defaultWebViewUa.isBlank()) {
+                        val currentUa = wv.settings.userAgentString.orEmpty()
+                        if (currentUa.isNotBlank() && currentUa != BrowserUaPolicy.DESKTOP_UA) {
+                            defaultWebViewUa = currentUa.removeSuffix(BrowserUaPolicy.AGENT_SUFFIX).trim()
+                        }
                     }
+                    val baseUa = defaultWebViewUa.ifBlank {
+                        wv.settings.userAgentString.orEmpty().removeSuffix(BrowserUaPolicy.AGENT_SUFFIX).trim()
+                    }
+                    wv.settings.userAgentString = BrowserUaPolicy.resolve(
+                        com.androidharness.app.tools.SearchControls.browserUaMode,
+                        baseUa, isGoogle,
+                        com.androidharness.app.tools.SearchControls.browserCleanGoogleUa,
+                    )
                     wv.loadUrl(LocalPortProbe.normalizeLocalUrl(target))
                 }
             }
@@ -1200,7 +1238,7 @@ val isGoogle = host == "google.com" || host.endsWith(".google.com")
             val wv = getOrCreateWebView()
             (wv.url.orEmpty() to wv.title.orEmpty())
         }
-        track("url", url.take(80))
+        track("url", BrowserUaPolicy.navDetail(url).take(80))
         return url to title
     }
 

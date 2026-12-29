@@ -278,25 +278,33 @@ class BrowserReadTool(
                     path == "/aimode" || path == "/ai")
         }
 
-        private suspend fun awaitGoogleAiModeSettle(controller: BrowserController) {
-            val maxMs = SearchControls.browserAiModeSettleMs; if (maxMs <= 0) return
+        internal data class AiSettleResult(val elapsedMs: Long, val exitReason: String, val lastLen: Int)
+
+        private suspend fun awaitGoogleAiModeSettle(controller: BrowserController): AiSettleResult {
+            val startedNs = System.nanoTime()
+            fun elapsed() = (System.nanoTime() - startedNs) / 1_000_000
+            val maxMs = SearchControls.browserAiModeSettleMs
+            if (maxMs <= 0) return AiSettleResult(0, "disabled", -1)
             var lastLen = -1
             var stableTicks = 0
+            var probeErrors = 0
             val maxTicks = (maxMs / 600L).toInt().coerceAtLeast(1)
             for (i in 0 until maxTicks) {
                 kotlinx.coroutines.delay(600L)
                 val probe = runCatching {
                     controller.evalUser("return (document.body ? document.body.innerText.trim().length : 0)")
                         .value?.trim()?.toIntOrNull()
-                }.getOrNull() ?: continue
+                }.getOrNull()
+                if (probe == null) { probeErrors++; continue }
                 if (probe > 250 && probe == lastLen) {
                     stableTicks++
-                    if (stableTicks >= 2) return
+                    if (stableTicks >= 2) return AiSettleResult(elapsed(), "stable", lastLen)
                 } else {
                     stableTicks = 0
                     lastLen = probe
                 }
             }
+            return AiSettleResult(elapsed(), if (probeErrors > 0 && lastLen < 0) "probe_error" else "timeout", lastLen)
         }
     }
 
@@ -320,7 +328,8 @@ class BrowserReadTool(
             ResearchHttp.page(url) { ResearchHttp.policy.access(requireNotNull(url.toHttpUrlOrNull()), "rendered-browser") {
             val state = controller.navigate(url, ctx.workspace)
             if (isGoogleAiModeUrl(url)) {
-                awaitGoogleAiModeSettle(controller)
+                val settle = awaitGoogleAiModeSettle(controller)
+                researchTiming("browser_read ai settle elapsedMs=${settle.elapsedMs} exit=${settle.exitReason} lastLen=${settle.lastLen}")
             }
             // A public URL that redirects into localhost/LAN was never
             // approved as a local read: refuse its content. (The GET itself

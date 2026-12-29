@@ -5,6 +5,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okio.Buffer
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -93,6 +94,15 @@ class SearchApiBackendsTest {
         val results = SerpApiSearchParser.parse("""{"organic_results":[{"position":1,"title":"T","link":"https://t.example","snippet":"S"}]}""")
         assertEquals(listOf(WebSearchResult("T", "https://t.example", "S")), results)
         assertEquals(emptyList<WebSearchResult>(), SerpApiSearchParser.parse("""{"error":"Invalid API key."}"""))
+    }
+
+    @Test fun `serp engine diagnostic names engine without query or key`() {
+        assertEquals("google", serpEngineName(false))
+        assertEquals("google_ai_mode", serpEngineName(true))
+        val diagnostic = serpEngineDiagnostic(true, autoMode = true, freshness = null)
+        assertTrue(diagnostic.contains("engine=google_ai_mode"))
+        assertTrue(diagnostic.contains("auto=true"))
+        assertFalse(diagnostic.contains("secret"))
     }
 
     @Test fun `linkup asks for search results and skips images`() {

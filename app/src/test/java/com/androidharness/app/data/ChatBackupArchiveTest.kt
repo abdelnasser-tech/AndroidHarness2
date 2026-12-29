@@ -112,6 +112,21 @@ class ChatBackupArchiveTest {
         assertTrue(copy.answerVersions.isEmpty())
     }
 
+    @Test fun `old backup with media entries still restores`() = runBlocking {
+        // Pre-v166 backups carry image entries; restore must keep reading them.
+        val manifest = BackupManifest(exportedAt = 7, chats = listOf(BackupChatInfo("a", "Chat a", 1, 2, 1)))
+        val bytes = archive {
+            manifest(manifest)
+            chat(chat("a", message("m1", "[{\"name\":\"pic.jpg\",\"mime\":\"image/jpeg\"}]")))
+            image("pic.jpg", original = false, ByteArrayInputStream("preview".toByteArray()))
+            image("pic.jpg", original = true, ByteArrayInputStream("original".toByteArray()))
+        }
+        val seen = Collected()
+        ChatBackupArchive.read(ByteArrayInputStream(bytes), seen)
+        assertEquals(1, seen.chats.size)
+        assertEquals(mapOf("pic.jpg" to "preview", "originals/pic.jpg" to "original"), seen.images)
+    }
+
     @Test fun `older single-file backups still stream-decode`() {
         val legacy = ChatBackupFile(exportedAt = 5, sessions = listOf(BackupSession("old", "Old chat", 1, 2, messages = listOf(message("m")))))
         val decoded = ChatBackupCodec.decode(ByteArrayInputStream(ChatBackupCodec.encode(legacy).toByteArray()))

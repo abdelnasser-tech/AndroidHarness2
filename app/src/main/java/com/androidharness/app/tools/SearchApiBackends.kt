@@ -143,8 +143,9 @@ internal class SerpApiBackend(keys: List<String>) : KeyedSearchBackend(keys) {
 
     override fun request(key: String, query: String, count: Int, options: SearchOptions): Request {
         val useAiMode = SearchControls.useSerpApiAiMode(query, googleRange(options.freshness) != null)
+        researchTiming(serpEngineDiagnostic(useAiMode, SearchControls.serpApiAutoMode, options.freshness))
         val url = "https://serpapi.com/search.json".toHttpUrl().newBuilder()
-            .addQueryParameter("engine", if (useAiMode) "google_ai_mode" else "google")
+            .addQueryParameter("engine", serpEngineName(useAiMode))
             .addQueryParameter("q", query)
             .addQueryParameter("api_key", key)
         lowerOption(options.country)?.let { url.addQueryParameter("gl", it) }
@@ -155,6 +156,12 @@ internal class SerpApiBackend(keys: List<String>) : KeyedSearchBackend(keys) {
 
     override fun parse(body: String) = SerpApiSearchParser.parse(body)
 }
+
+/** Engine actually sent to SerpApi; diagnostic carries no query and no key. */
+internal fun serpEngineName(useAiMode: Boolean): String = if (useAiMode) "google_ai_mode" else "google"
+
+internal fun serpEngineDiagnostic(useAiMode: Boolean, autoMode: Boolean, freshness: String?): String =
+    "serpapi engine=${serpEngineName(useAiMode)} aiMode=$useAiMode auto=$autoMode freshness=${freshness ?: "none"}"
 
 internal object SerpApiSearchParser {
     fun parse(body: String): List<WebSearchResult> {

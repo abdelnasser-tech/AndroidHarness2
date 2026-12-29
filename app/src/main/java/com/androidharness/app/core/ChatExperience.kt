@@ -178,3 +178,22 @@ In Chat, the presentation choice above means the clearest layout for a phone rea
             "use their actual content, then answer with inline citations."
     }
 }
+
+
+/** Enforced half of image frequency: NONE strips images=true before execution. */
+object ImageToolPolicy {
+    private val imageTools = setOf("web_fetch", "browser_read")
+
+    /** Rewritten arguments with images=false, or null when nothing changes. */
+    fun stripImagesArg(toolName: String, argumentsJson: String): String? {
+        if (toolName !in imageTools) return null
+        val args = runCatching {
+            kotlinx.serialization.json.Json.parseToJsonElement(argumentsJson)
+                as? kotlinx.serialization.json.JsonObject
+        }.getOrNull() ?: return null
+        val images = args["images"] as? kotlinx.serialization.json.JsonPrimitive ?: return null
+        if (images.content != "true") return null
+        return kotlinx.serialization.json.JsonObject(
+            args + ("images" to kotlinx.serialization.json.JsonPrimitive(false))).toString()
+    }
+}

@@ -284,6 +284,7 @@ class ChatBackupManager(
             file.isFile && runCatching { file.inputStream().use { it.read() }; true }.getOrDefault(false)
         var mediaSkippedCount = 0
         var mediaSkippedBytes = 0L
+        val skippedImages = BackupMediaPolicy.SkippedImageCounter()
         fun mediaExcluded(relative: String, file: File): Boolean =
             BackupMediaPolicy.isMediaFile(relative, file).also {
                 if (it) { mediaSkippedCount++; mediaSkippedBytes += file.length() }
@@ -327,9 +328,9 @@ class ChatBackupManager(
         var messages = 0
         var images = 0
         val fitSkipped = mutableListOf<Pair<String, Long>>()
-        fun fits(file: File, perFileCap: Long = 16L * 1024 * 1024): Boolean =
+        fun fits(file: File, perFileCap: Long = 16_000_000L): Boolean =
             file.length() <= perFileCap &&
-                capped.bytesWritten + file.length() + 8192 <= BackupArchiveCap.MAX_BYTES - 1024L * 1024
+                capped.bytesWritten + file.length() + 8192 <= BackupArchiveCap.MAX_BYTES - 1_000_000L
         ChatBackupArchive.Writer(out).use { archive ->
             archive.manifest(manifest)
                         sessions.forEachIndexed { index, session ->
@@ -341,9 +342,8 @@ class ChatBackupManager(
                 // references stay in imagesJson as placeholders.
                 rows.forEach { row ->
                     ChatBackupArchive.imageNames(row.imagesJson).forEach { name ->
-                        mediaSkippedCount++
-                        mediaSkippedBytes += File(imagesDir, name).length() +
-                            File(File(imagesDir, "originals"), name).length()
+                        skippedImages.add(name, File(imagesDir, name).length() +
+                            File(File(imagesDir, "originals"), name).length())
                     }
                 }
                 val backupSession = session.toBackup(
@@ -399,8 +399,8 @@ class ChatBackupManager(
                     .forEach { group ->
                         val groupBytes = group.sumOf { it.second.length() }
                         val projected = capped.bytesWritten + groupBytes + group.size * 8192L
-                        if (groupBytes > 8L * 1024 * 1024 || pluginBytes + groupBytes > 12L * 1024 * 1024 ||
-                            projected > BackupArchiveCap.MAX_BYTES - 1024L * 1024) {
+                        if (groupBytes > 8_000_000L || pluginBytes + groupBytes > 12_000_000L ||
+                            projected > BackupArchiveCap.MAX_BYTES - 1_000_000L) {
                             group.forEach { fitSkipped += "plugins-files/${it.first}" to it.second.length() }
                         } else {
                             group.forEach { (relative, file) ->
@@ -419,8 +419,10 @@ class ChatBackupManager(
                 }
             }
         }
-        val skippedCount = (everything?.skippedCount ?: 0) + unreadable.size + fitSkipped.size + mediaSkippedCount
-        val skippedBytes = (everything?.skippedBytes ?: 0L) + unreadableBytes + fitSkipped.sumOf { it.second } + mediaSkippedBytes
+        val totalMediaSkippedCount = mediaSkippedCount + skippedImages.count
+        val totalMediaSkippedBytes = mediaSkippedBytes + skippedImages.bytes
+        val skippedCount = (everything?.skippedCount ?: 0) + unreadable.size + fitSkipped.size + totalMediaSkippedCount
+        val skippedBytes = (everything?.skippedBytes ?: 0L) + unreadableBytes + fitSkipped.sumOf { it.second } + totalMediaSkippedBytes
         return ExportResult(
             sessions = sessions.size,
             messages = messages,
@@ -434,8 +436,8 @@ class ChatBackupManager(
             skippedSummary = if (skippedCount > 0) {
                 "Skipped $skippedCount item(s) totaling " +
                     "${BackupArchiveCap.formatBytes(skippedBytes)} ($skippedBytes bytes). " +
-                    (if (mediaSkippedCount > 0) "Media excluded: $mediaSkippedCount item(s), " +
-                        "${BackupArchiveCap.formatBytes(mediaSkippedBytes)}. " else "") +
+                    (if (totalMediaSkippedCount > 0) "Media excluded: $totalMediaSkippedCount item(s), " +
+                        "${BackupArchiveCap.formatBytes(totalMediaSkippedBytes)}. " else "") +
                     (fitSkipped.sortedByDescending { it.second }.take(5)
                         .joinToString(", ", prefix = "Largest skipped to fit: ") {
                             "${it.first} (${BackupArchiveCap.formatBytes(it.second)})"

@@ -3,6 +3,7 @@ package com.androidharness.app.data
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -50,5 +51,20 @@ class BackupMediaPolicyTest {
         assertEquals("104.0 MB", BackupArchiveCap.formatBytes(104_000_000L))
         assertEquals("99.5 MB", BackupArchiveCap.formatBytes(99_500_000L))
         BackupArchiveCap.requireWithinCap(100_000_000L)
+        try {
+            BackupArchiveCap.requireWithinCap(100_000_001L)
+            fail("one byte over the decimal cap must fail")
+        } catch (expected: Exception) {
+            assertTrue(expected.message!!.contains("100 MB"))
+        }
+    }
+
+    @Test fun `duplicate skipped image references count once`() {
+        val counter = BackupMediaPolicy.SkippedImageCounter()
+        counter.add("a.jpg", 1_000)
+        counter.add("a.jpg", 1_000)
+        counter.add("b.jpg", 500)
+        assertEquals(2, counter.count)
+        assertEquals(1_500L, counter.bytes)
     }
 }

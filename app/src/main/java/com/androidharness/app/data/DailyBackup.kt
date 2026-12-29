@@ -438,6 +438,8 @@ class DailyBackupStore(context: Context, private val currentVersionCode: Int = 0
     fun update(transform: (DailyBackupSettings) -> DailyBackupSettings): DailyBackupSettings {
         val raw = transform(_settings.value)
         val next = raw.copy(
+            // Media never travels in backups; any stored opt-in is dropped.
+            includeImages = false,
             // Fixed local midnight; migrate any stored 02:00 schedule.
             hour = DailyBackupSchedule.HOUR,
             minute = DailyBackupSchedule.MINUTE,

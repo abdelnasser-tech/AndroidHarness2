@@ -484,8 +484,12 @@ class AgentEngine(
         var imageNudges = 0
         var imageReminders = 0
         var turnFoundImage = false
-        val alwaysImages = conversation.isChat && com.androidharness.app.core.ChatExperience
-            .effectiveImageFrequency(conversation.imageFrequency, chatImageFrequency) == com.androidharness.app.data.ImageFrequency.ALWAYS
+        val effectiveImageFrequency = com.androidharness.app.core.ChatExperience
+            .effectiveImageFrequency(conversation.imageFrequency, chatImageFrequency)
+        val alwaysImages = conversation.isChat &&
+            effectiveImageFrequency == com.androidharness.app.data.ImageFrequency.ALWAYS
+        val noImages = conversation.isChat &&
+            effectiveImageFrequency == com.androidharness.app.data.ImageFrequency.NONE
         val firstChatAnswer = history.count { it.role == Role.USER } <= 1
         var roundsWithoutTodoUpdate = 0
         var todoClosureNudges = 0
@@ -1240,7 +1244,11 @@ class AgentEngine(
                         pendingNudgeTail = "\n\n" + ANSWER_NUDGE
                     }
                     Nudge.RESEARCH, Nudge.IMAGE -> {
-                        if (nudge == Nudge.RESEARCH) researchNudges++ else imageNudges++
+                        if (nudge == Nudge.RESEARCH) researchNudges++ else {
+                            imageNudges++
+                            com.androidharness.app.tools.researchTiming(
+                                "image frequency ALWAYS: nudge $imageNudges, final had no image")
+                        }
                         // The model sees its draft in the tail, so it can
                         // extend it instead of writing the whole answer again,
                         // without committing a discarded draft to history.
@@ -1347,6 +1355,16 @@ class AgentEngine(
                 if (loopStage == LoopGuardStage.ANSWER_ONLY && calls.any { it.name != "todo_write" }) {
                     stopAnswerOnlyIgnored(loopGuard, text.toString(), thinking.toString(), calls) { emit(it) }
                     return true
+                }
+                if (noImages) {
+                    for (i in calls.indices) {
+                        val stripped = com.androidharness.app.core.ImageToolPolicy.stripImagesArg(calls[i].name, calls[i].argumentsJson)
+                        if (stripped != null) {
+                            com.androidharness.app.tools.researchTiming(
+                                "image frequency NONE: stripped images=true from ${calls[i].name}")
+                            calls[i] = calls[i].copy(argumentsJson = stripped)
+                        }
+                    }
                 }
                 val results = LinkedHashMap<String, ToolResult>()
                 val effectiveBlockedTools = SelfAwarenessGuard.effectiveBlockedTools(
@@ -2175,6 +2193,8 @@ class AgentEngine(
             }
             if (alwaysImages && imageReminders < MAX_IMAGE_REMINDERS && calls.any { it.name in IMAGE_SOURCE_TOOLS } && !turnFoundImage) {
                 imageReminders++
+                com.androidharness.app.tools.researchTiming(
+                    "image frequency ALWAYS: reminder $imageReminders, no image found yet this turn")
                 notes += "This chat shows a picture with every answer and none has been found yet. " +
                     "Before writing the answer, call web_fetch or browser_read with images=true on a relevant page."
             }
