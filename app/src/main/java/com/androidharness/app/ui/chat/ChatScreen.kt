@@ -2201,30 +2201,28 @@ private fun ChatScreenContent(
                     waitingPrompt = state.pendingApproval ?: state.pendingQuestion,
                     runningCalls = state.runningCalls, codeTools = !state.conversation.isChat, play = rumble,
                     flow = rumbleFlowPhase, breathe = rumbleBreath)
-                var autoSpokenIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-                LaunchedEffect(appSettings.ttsAlwaysSpeak, state.sessionId) {
-                    autoSpokenIds = if (appSettings.ttsAlwaysSpeak) {
-                        state.messages.mapNotNull { it.id }.toSet()
-                    } else {
-                        emptySet()
-                    }
+                // Cold-start guard: only assistant messages created
+                // after this chat finished loading auto-speak.
+                // Restored or paginated history arriving later is
+                // seeded silently, never read aloud on open.
+                var autoSpeakState by remember {
+                    mutableStateOf(TtsAutoSpeakGuard.State())
                 }
-                LaunchedEffect(state.messages, appSettings.ttsAlwaysSpeak) {
-                    if (!appSettings.ttsAlwaysSpeak) return@LaunchedEffect
-                    val known = autoSpokenIds
-                    if (known.isEmpty() && state.messages.isNotEmpty()) {
-                        // Turned on with a chat already open: don't read history.
-                        autoSpokenIds = state.messages.mapNotNull { it.id }.toSet()
-                        return@LaunchedEffect
-                    }
-                    val fresh = state.messages.filter { it.id != null && it.id !in known }
-                    if (fresh.isEmpty()) return@LaunchedEffect
-                    autoSpokenIds = known + fresh.mapNotNull { it.id }
-                    fresh.forEach { message ->
-                        if (message.role == Role.ASSISTANT && message.toolCallId == null &&
-                            message.text.isNotBlank()
-                        ) {
-                            message.id?.let { viewModel.container.tts.enqueueAuto(it, message.text) }
+                LaunchedEffect(
+                    state.messages, appSettings.ttsAlwaysSpeak,
+                    state.sessionId, state.isLoadingMessages,
+                ) {
+                    val decision = TtsAutoSpeakGuard.onEmission(
+                        previous = autoSpeakState,
+                        enabled = appSettings.ttsAlwaysSpeak,
+                        sessionId = state.sessionId,
+                        isLoadingMessages = state.isLoadingMessages,
+                        messages = state.messages,
+                    )
+                    autoSpeakState = decision.state
+                    decision.speakIds.forEach { id ->
+                        state.messages.firstOrNull { it.id == id }?.let { message ->
+                            viewModel.container.tts.enqueueAuto(id, message.text)
                         }
                     }
                 }

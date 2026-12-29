@@ -54,4 +54,12 @@ internal object StartupDeferral {
     fun mark(label: String) {
         Log.i(TAG, label)
     }
+
+    /** Run [block] and log how long it took. No behavior change. */
+    inline fun <T> timed(label: String, block: () -> T): T {
+        val start = nowMs()
+        val result = block()
+        mark(label, start)
+        return result
+    }
 }

@@ -16,6 +16,9 @@ import com.androidharness.app.data.db.AppDatabase
  */
 
 internal fun AppContainer.buildAppDatabase(): AppDatabase =
+    StartupDeferral.timed("buildAppDatabase") { buildAppDatabaseTimed() }
+
+private fun AppContainer.buildAppDatabaseTimed(): AppDatabase =
     Room.databaseBuilder(appContext, AppDatabase::class.java, "harness.db")
         .addMigrations(
             AppDatabase.MIGRATION_32_33, AppDatabase.MIGRATION_31_32, AppDatabase.MIGRATION_30_31, AppDatabase.MIGRATION_29_30, AppDatabase.MIGRATION_28_29, AppDatabase.MIGRATION_27_28, AppDatabase.MIGRATION_26_27, AppDatabase.MIGRATION_25_26, AppDatabase.MIGRATION_24_25, AppDatabase.MIGRATION_23_24, AppDatabase.MIGRATION_22_23, AppDatabase.MIGRATION_21_22, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6,

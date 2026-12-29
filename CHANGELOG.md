@@ -2,7 +2,8 @@
 
 ## 4.1-168 (versionCode 208)
 - Cold-start deferral: the models.dev catalog loads off the main thread (shipped thinking table covers the gap, revision flow republishes), and the foreground burst is staggered after the first frame: keepalive recovery and backup migration at 1s off main, MCP warm-up at 2s, 9Router update check at 6s (server autostart stays immediate), app update check at 8s, managed-component checks at 10s, plugin check at 15s. Shizuku refresh runs off the main thread. Nothing removed; every check still runs automatically.
-- Cold-start timing logs under AH2Startup logcat tag: container construction, models-dev catalog load, first activity resume.
+- Cold-start timing logs under AH2Startup logcat tag: container construction, buildKeys, installKeysAndSafetySecret, buildAppDatabase, models-dev catalog load, first activity resume.
+- ttsAlwaysSpeak cold-start guard: restored or paginated historical assistant messages arriving after the initial load are seeded silently and never auto-spoken on open; only messages created after the chat finished loading speak.
 - Frozen prompt, tool schemas, ordering, descriptions, and routing untouched. No new settings.
 
 ## 4.1-167 (versionCode 207)

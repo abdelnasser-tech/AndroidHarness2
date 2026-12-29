@@ -19,7 +19,10 @@ import kotlinx.coroutines.launch
  * untouched.
  */
 
-internal fun AppContainer.installKeysAndSafetySecret() {
+internal fun AppContainer.installKeysAndSafetySecret() =
+    StartupDeferral.timed("installKeysAndSafetySecret") { installKeysAndSafetySecretTimed() }
+
+private fun AppContainer.installKeysAndSafetySecretTimed() {
     com.androidharness.app.llm.ProviderNetwork.settings = keys::providerProxy
     // Stable per-install Meta safety_identifier, installed before any
     // provider can run. A keystore failure must not crash startup; the

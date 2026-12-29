@@ -55,7 +55,7 @@ class ProviderWiringExtractionTest {
     @Test
     fun keysAndSafetySecretAreVerbatimAndInOrder() {
         val moved = source("ProviderWiring.kt")
-        assertTrue(moved.contains("internal fun AppContainer.installKeysAndSafetySecret() {"))
+        assertTrue(moved.contains("internal fun AppContainer.installKeysAndSafetySecret() ="))
         val order = listOf(
             "com.androidharness.app.llm.ProviderNetwork.settings = keys::providerProxy",
             "runCatching {",

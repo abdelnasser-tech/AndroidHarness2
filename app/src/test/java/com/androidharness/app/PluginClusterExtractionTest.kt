@@ -60,7 +60,7 @@ class PluginClusterExtractionTest {
     fun constructionArgumentsAreVerbatim() {
         val moved = source("PluginCluster.kt")
         val expected = listOf(
-            "internal fun AppContainer.buildKeys() = KeyStoreManager(appContext)",
+            "internal fun AppContainer.buildKeys() =",
             "internal fun AppContainer.buildSettings() = SettingsRepository(appContext)",
             "internal fun AppContainer.buildDebugLog()",
             "com.androidharness.app.llm.debug.DebugLogRepository(",

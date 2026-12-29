@@ -29,7 +29,8 @@ import com.androidharness.app.data.SettingsRepository
  */
 
 /** Delegates from [AppContainer.keys]; see there for position. */
-internal fun AppContainer.buildKeys() = KeyStoreManager(appContext)
+internal fun AppContainer.buildKeys() =
+    StartupDeferral.timed("buildKeys") { KeyStoreManager(appContext) }
 
 /** Delegates from [AppContainer.settings]; see there for position. */
 internal fun AppContainer.buildSettings() = SettingsRepository(appContext)
