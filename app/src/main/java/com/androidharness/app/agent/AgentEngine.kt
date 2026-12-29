@@ -1192,46 +1192,18 @@ class AgentEngine(
                 // synthetic ask_user appended after them executes once
                 // they finish. A mutating call beside the text means the
                 // model is already acting, so the guard skips.
-                if (failure == null && nudge == Nudge.NONE &&
-                    BoundedChoiceGuard.eligibleBesideCalls(calls.map { call ->
-                        call.name to (roundRegistry.get(call.name)?.isReadOnlyCall(
-                            runCatching { json.parseToJsonElement(call.argumentsJson).jsonObject }
-                                .getOrElse { kotlinx.serialization.json.JsonObject(emptyMap()) },
-                        ) ?: false)
-                    })) {
-                    val parsedChoice = BoundedChoiceGuard.parse(text.toString())
-                        ?: if (choiceGuardUsed) BoundedChoiceGuard.parseRelaxed(text.toString()) else null
-                    if (parsedChoice != null) {
-                        calls = (calls + BoundedChoiceGuard.syntheticCall(
-                            parsedChoice, "ask-user-$turnId-$iterations")).toMutableList()
-                        // Keep any work report before the choice section
-                        // as the text beside the card; only the numbered
-                        // list itself is discarded.
-                        text = StringBuilder(parsedChoice.preamble)
-                        blockedTools = blockedTools - "ask_user"
-                        emit(AgentEvent.DraftDiscarded)
-                    }
-                }
-                val guard = if (failure == null && nudge == Nudge.NONE && calls.isEmpty()) {
-                    LatestInputGuard.finalReprompt(userRequest, text.toString(),
-                        latestInputGuardUsed, choiceGuardUsed, roundRegistry.get("ask_user") != null)
-                } else null
+                applyBoundedChoice(failure == null && nudge == Nudge.NONE, calls, roundRegistry,
+                    text.toString(), choiceGuardUsed, turnId, iterations, blockedTools, emit)
+                    ?.let { calls = it.first; text = it.second; blockedTools = it.third }
+                val guard = finalRepromptTail(failure == null && nudge == Nudge.NONE, calls,
+                    userRequest, text.toString(), latestInputGuardUsed, choiceGuardUsed,
+                    roundRegistry, guardState)
                 if (guard != null) {
-                    if (guard.second == 1) latestInputGuardUsed = true else choiceGuardUsed = true
+                    if (guard.second == 1) latestInputGuardUsed = true
+                    else if (guard.second == 2) choiceGuardUsed = true
                     pendingNudgeTail = guard.first
                     emit(AgentEvent.DraftDiscarded)
                     return true
-                }
-                if (failure == null && nudge == Nudge.NONE &&
-                    calls.all { it.name == "todo_write" }) {
-                    SelfAwarenessGuard.finalReprompt(
-                        text.toString(), guardState, roundRegistry.names() + "tool_search",
-                        userRequest)
-                        ?.let {
-                            pendingNudgeTail = it
-                            emit(AgentEvent.DraftDiscarded)
-                            return true
-                        }
                 }
                 when (nudge) {
                     Nudge.ANSWER -> {
@@ -2010,6 +1982,51 @@ class AgentEngine(
                 todoItems, text, userRequest, hadPriorSubstantiveReport)) flags = flags or 1
         if (TodoClosure.isSubstantiveReport(text, onlyTodo)) flags = flags or 2
         return flags
+    }
+
+    /** Bounded-choice synthetic ask_user, outside run() at the JVM limit. */
+    private suspend fun applyBoundedChoice(
+        cleanFinal: Boolean, calls: MutableList<ToolCallData>,
+        roundRegistry: com.androidharness.app.tools.ToolRegistry, text: String,
+        choiceGuardUsed: Boolean, turnId: String, iterations: Int,
+        blockedTools: Map<String, String>, emit: suspend (AgentEvent) -> Unit,
+    ): Triple<MutableList<ToolCallData>, StringBuilder, Map<String, String>>? {
+        if (!cleanFinal || !BoundedChoiceGuard.eligibleBesideCalls(calls.map { call ->
+                call.name to (roundRegistry.get(call.name)?.isReadOnlyCall(
+                    runCatching { json.parseToJsonElement(call.argumentsJson).jsonObject }
+                        .getOrElse { kotlinx.serialization.json.JsonObject(emptyMap()) },
+                ) ?: false)
+            })) return null
+        val parsedChoice = BoundedChoiceGuard.parse(text)
+            ?: if (choiceGuardUsed) BoundedChoiceGuard.parseRelaxed(text) else null
+            ?: return null
+        emit(AgentEvent.DraftDiscarded)
+        return Triple(
+            (calls + BoundedChoiceGuard.syntheticCall(
+                parsedChoice, "ask-user-$turnId-$iterations")).toMutableList(),
+            StringBuilder(parsedChoice.preamble),
+            blockedTools - "ask_user",
+        )
+    }
+
+    /** Latest-input then self-awareness reprompt tail; kind 1/2/3 as in run(). */
+    private fun finalRepromptTail(
+        cleanFinal: Boolean, calls: List<ToolCallData>, userRequest: String, text: String,
+        latestInputGuardUsed: Boolean, choiceGuardUsed: Boolean,
+        roundRegistry: com.androidharness.app.tools.ToolRegistry,
+        guardState: SelfAwarenessGuard.TurnState,
+    ): Pair<String, Int>? {
+        if (!cleanFinal) return null
+        if (calls.isEmpty()) {
+            LatestInputGuard.finalReprompt(userRequest, text, latestInputGuardUsed,
+                choiceGuardUsed, roundRegistry.get("ask_user") != null)?.let { return it }
+        }
+        if (calls.all { it.name == "todo_write" }) {
+            SelfAwarenessGuard.finalReprompt(text, guardState,
+                roundRegistry.names() + "tool_search", userRequest)
+                ?.let { return it to 3 }
+        }
+        return null
     }
 
     /** NONE enforcement, outside run() which sits at the JVM method limit. */
