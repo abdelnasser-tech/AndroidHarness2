@@ -146,8 +146,7 @@ class ToolReliabilityTest {
 
     @Test fun `invalid todo statuses fail without replacing the original list`() = runBlocking {
         val store = TodoStore()
-        val original = listOf(TodoItem("Keep me"))
-        store.setAll(original)
+        val original = store.setAll(listOf(TodoItem("Keep me")))
         for (status in listOf("bogus", "12", "bad!")) {
             val message = failure(TodoWriteTool(store), args("todos" to """[{"content":"New","status":"$status"}]"""))
             assertTrue(message, message.contains("Invalid todo status"))

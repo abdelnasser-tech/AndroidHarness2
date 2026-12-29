@@ -216,6 +216,7 @@ class TodoStore(
                     (prior.blockedTurnsCarried > 0 ||
                         (target == _owner.value && _carriedOver.value))
                 item.copy(
+                    content = if (sameAssertion) prior.content else item.content,
                     blockedTurnsCarried = 0,
                     updatedAt = if (sameAssertion && !reassertedCarried) {
                         prior.updatedAt
