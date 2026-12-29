@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1-163 (versionCode 203)
+- Expected-probe pipeline producer: grep/egrep/fgrep/rg/git grep piped through benign filters (head/tail/cut/sort/uniq) exiting 1 with clean stderr under pipefail is an expected empty probe, not error class unknown or chain failure. Missing file exit 2 with stderr, negated or stderr-redirected producer, and non-benign downstream stages still flag.
+- Verification banner precision: banner names the oldest pending failing command snippet (first 60 chars) with exit code and timestamp, plus pending count, instead of generic failed shell. Non-mutating/diagnostic probe failures auto-clear after a later clean shell/write or 10+ green calls with no token overlap; unresolved mutating failures still banner with the named command. Banner not disabled, no new toggle.
+- Frozen prompt, tool schemas, ordering, descriptions, and routing untouched. No new settings.
+
 ## 4.1-162 (versionCode 202)
 - Self-triggered stderr classification fixed: harness advisory lines ([note: ...], [stderr warning: ...], [chain note: ...]) are stripped before masked-failure, chain-note, and deterministic-error classifiers scan stderr, so advisory-only stderr at exit 0 stays clean while real tracebacks and masked grep chains still flag. pythonNullableNote only triggers on unguarded shapes, including chained .get with a non-null default staying silent.
 - Bash typo suggestion: cd and generic No such file or directory errors get the same sibling edit-distance and same-command variable suggestion as Python FileNotFoundError, even masked by a trailing command, with a wrong-directory steer for failed leading cd. Variable candidates must match the missing path parent prefix. Suggestion only, no auto-retry or substitution.

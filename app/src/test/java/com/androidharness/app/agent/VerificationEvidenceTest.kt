@@ -299,6 +299,66 @@ class VerificationEvidenceTest {
         assertEquals(listOf(CheckStatus.PASSED), superseded.map { it.status })
     }
 
+    @Test fun `banner names command snippet timestamp exit and count`() {
+        val failed = exchange(
+            "rm -rf build/tmp && python3 deploy_everything_now.py --force",
+            "exit code: 2", true, "a").map {
+            if (it.role == Role.TOOL) it.copy(createdAt = 1798503630000L) else it
+        }
+        val checks = VerificationEvidence.collect(failed +
+            toolExchange("edit_file", "edit failed", true, "b"))
+        val banner = checks.single { it.status == CheckStatus.NOT_RUN }
+        assertTrue(banner.command.contains("failed shell `rm -rf build/tmp"))
+        assertTrue(banner.command.contains("exit 2"))
+        assertTrue(Regex("""\d{2}:\d{2}:\d{2}""").containsMatchIn(banner.command))
+        assertTrue(banner.command.contains("+1 more pending"))
+        // Snippet is capped at 60 chars of command text.
+        val snippet = banner.command.substringAfter('`').substringBefore('`')
+        assertTrue(snippet.length <= 60)
+    }
+
+    @Test fun `non mutating probe auto clears after later clean shell or write`() {
+        val diagnostic = exchange(
+            "python3 probe_state.py; echo done", "exit code: 1", true, "a")
+        val afterShell = VerificationEvidence.collect(diagnostic +
+            exchange("ls -la", id = "b"))
+        assertTrue(afterShell.none { it.status == CheckStatus.NOT_RUN })
+        val afterWrite = VerificationEvidence.collect(diagnostic +
+            toolExchange("write_file", "ok", false, "b"))
+        assertTrue(afterWrite.none { it.status == CheckStatus.NOT_RUN })
+        // No later success: diagnostic failure still banners, named.
+        val unresolved = VerificationEvidence.collect(diagnostic)
+        assertTrue(unresolved.any {
+            it.status == CheckStatus.NOT_RUN &&
+                it.command.contains("python3 probe_state.py") })
+    }
+
+    @Test fun `big diagnostic script clears after ten green calls no token overlap`() {
+        val script = "python3 - <<'PY'\nimport json\nprint(json.load(open('state.json')))\nPY"
+        var messages = exchange(script, "exit code: 1", true, "a")
+        for (i in 1..10) {
+            messages = messages + toolExchange(
+                "read_file", "ok", false, "g$i")
+        }
+        val checks = VerificationEvidence.collect(messages)
+        assertTrue(checks.none { it.status == CheckStatus.NOT_RUN })
+    }
+
+    @Test fun `unresolved mutating failure still banners after green calls`() {
+        var messages = exchange(
+            "rm -rf build/tmp", "exit code: 1", true, "a")
+        for (i in 1..10) {
+            messages = messages + toolExchange(
+                "read_file", "ok", false, "g$i")
+        }
+        messages = messages + exchange("ls -la", id = "z")
+        val checks = VerificationEvidence.collect(messages)
+        assertTrue(checks.any {
+            it.status == CheckStatus.NOT_RUN &&
+                it.command.contains("rm -rf build/tmp") &&
+                it.command.contains("exit 1") })
+    }
+
     @Test fun `shared tmp or python3 tokens do not clear unrelated failure`() {
         fun toolArgs(name: String, args: String, output: String, id: String) = listOf(
             ChatMessage(Role.ASSISTANT, "", toolCalls = listOf(ToolCallData(id, name, args))),

@@ -525,7 +525,38 @@ internal fun expectedProbeExit1(
     if (exitCode == 1) {
         val stage = finalShellStage(command) ?: return false
         if (stage.negated || stage.stderrRedirected) return false
-        return probeOutput(stage.command, stage.gitSubcommand)
+        if (probeOutput(stage.command, stage.gitSubcommand)) return true
+        // Pipeline producer: grep ... | head -n 10 under pipefail
+        // exits 1 when grep finds zero matches, but the final stage
+        // is the benign filter, not grep. Look back through benign
+        // filters (head/tail/cut/sort/uniq) to a grep-family
+        // producer. Stderr is already clean above, so a missing
+        // file or bad pattern (exit 2, stderr) still flags.
+        if (stage.command !in setOf("head", "tail", "cut", "sort", "uniq")) {
+            return false
+        }
+        val lastCompound = splitShellTopLevel(stripHeredocs(command), pipeline = false)
+            .lastOrNull { it.isNotBlank() } ?: return false
+        val segments = splitShellTopLevel(lastCompound, pipeline = true)
+            .filter { it.isNotBlank() }
+        if (segments.size < 2) return false
+        val segmentStages = segments.map { finalShellStage(it) }
+        if (segmentStages.any { it == null || it.negated || it.stderrRedirected }) {
+            return false
+        }
+        val producerIndex = segmentStages.indexOfLast {
+            it!!.command in grepFamily ||
+                (it.command == "git" && it.gitSubcommand == "grep")
+        }
+        if (producerIndex < 0) return false
+        // Everything after the producer must be a benign filter,
+        // and anything feeding the producer must be read-only, so
+        // the exit 1 is attributable to the grep no-match.
+        if (segmentStages.drop(producerIndex + 1).any {
+                it!!.command !in setOf("head", "tail", "cut", "sort", "uniq")
+            }) return false
+        return segments.take(producerIndex)
+            .all { shellStageReadOnlyOrHarmless(it) }
     }
     if (exitCode == 0) {
         // Explicitly captured: probe stage, later stage reads $?.

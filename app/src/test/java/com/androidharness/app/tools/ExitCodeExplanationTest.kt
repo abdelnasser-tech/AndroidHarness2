@@ -394,6 +394,44 @@ class ExitCodeExplanationTest {
             "a.bin b.bin differ: byte 3, line 1", ""))
     }
 
+    @Test fun expectedProbePipelineProducerExit1Clean() {
+        // grep zero matches piped to head under pipefail: exit 1,
+        // clean stderr, expected empty probe, not unknown failure.
+        assertTrue(expectedProbeExit1(
+            "grep -o 'console-error' out.txt | head -n 10", 1, "", ""))
+        assertNull(ShellErrorClassifier.classify(
+            "grep -o 'console-error' out.txt | head -n 10", 1, "", ""))
+        // Earlier chain output does not defeat the producer check.
+        assertTrue(expectedProbeExit1(
+            "echo section; grep -o 'console-error' out.txt | head -n 10",
+            1, "section", ""))
+        assertNull(shellChainFailureNote(
+            "echo a; echo b; grep -o 'console-error' out.txt | head -n 10",
+            1, "", "a\nb"))
+        // Other benign filters and producer variants.
+        assertTrue(expectedProbeExit1(
+            "rg -n clip file.txt | tail -n 5", 1, "", ""))
+        assertTrue(expectedProbeExit1(
+            "git grep -n clip | sort | uniq | head -n 10", 1, "", ""))
+        assertTrue(expectedProbeExit1(
+            "egrep -n clip file.txt | cut -c1-80", 1, "", ""))
+        // Missing file: grep exit 2 with stderr still flags.
+        assertFalse(expectedProbeExit1(
+            "grep -n clip missing.txt | head -n 10", 2, "",
+            "grep: missing.txt: No such file or directory"))
+        assertTrue(ShellErrorClassifier.classify(
+            "grep -n clip missing.txt | head -n 10", 2, "",
+            "grep: missing.txt: No such file or directory") != null)
+        // Stderr redirected away or negated producer: not clean.
+        assertFalse(expectedProbeExit1(
+            "grep -n clip missing.txt 2>/dev/null | head -n 10", 1, "", ""))
+        assertFalse(expectedProbeExit1(
+            "! grep -n clip file.txt | head -n 10", 1, "", ""))
+        // Non-benign downstream stage does not get the lookback.
+        assertFalse(expectedProbeExit1(
+            "grep -n clip file.txt | python3 parse.py", 1, "", ""))
+    }
+
     @Test fun chainNoteEmptyStderrWording() {
         val note = shellChainFailureNote(
             "python3 gen.py; head out.txt; cat other.txt", 1, "")

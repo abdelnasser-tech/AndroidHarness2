@@ -23,6 +23,16 @@ internal object ToolEvidence {
     }
 }
 
+private data class PendingFailure(
+    val key: String,
+    val toolName: String,
+    val snippet: String,
+    val exitCode: Int?,
+    val createdAt: Long,
+    val nonMutating: Boolean,
+    var greenAfter: Int = 0,
+)
+
 internal object VerificationEvidence {
     private val checkCommand = Regex("^(?:(?:\\./)?gradlew?|mvnw?|npm|pnpm|yarn|bun|pytest|python3?|cargo|go|make|npx)\\s+", RegexOption.IGNORE_CASE)
     private val checkTask = Regex("(?:^|[\\s:])(?:test\\w*|check\\w*|lint\\w*|build|assemble\\w*|verify|typecheck|tsc|pytest|connected\\w*AndroidTest|unittest)(?:$|[\\s:])", RegexOption.IGNORE_CASE)
@@ -52,14 +62,42 @@ internal object VerificationEvidence {
             .mapValues { ArrayDeque(it.value) }
         val checks = linkedMapOf<String, VerificationCheck>()
         fun invalidate() { checks.replaceAll { _, check -> if (check.status == CheckStatus.PASSED) check.copy(status = CheckStatus.STALE) else check } }
-        val pendingFailures = linkedSetOf<String>()
+        val pendingFailures = linkedMapOf<String, PendingFailure>()
+        fun snippet(text: String): String =
+            text.replace(Regex("\\s+"), " ").trim().take(60)
+        fun addPending(key: String, toolName: String, label: String,
+                       exitCode: Int?, createdAt: Long, nonMutating: Boolean) {
+            pendingFailures[key] = PendingFailure(
+                key, toolName, snippet(label), exitCode, createdAt, nonMutating)
+        }
+        // Recovered diagnostic: a non-mutating probe failure clears
+        // after a later clean shell/write, or after 10+ green calls
+        // with no token overlap. Mutating failures never auto-clear
+        // this way; they need a relevant check or exact rerun.
+        fun noteGreenSuccess(shellOrWrite: Boolean) {
+            val iterator = pendingFailures.entries.iterator()
+            while (iterator.hasNext()) {
+                val pending = iterator.next().value
+                pending.greenAfter++
+                if (pending.nonMutating && (shellOrWrite || pending.greenAfter >= 10)) {
+                    iterator.remove()
+                }
+            }
+        }
         for (message in messages) {
             if (message.role != Role.TOOL) continue
             val call = message.toolCallId?.let { callQueues[it]?.removeFirstOrNull() } ?: continue
+            if (!message.isError) {
+                noteGreenSuccess(call.name in edits ||
+                    call.name == "shell" || call.name == "device_owner_shell")
+            }
             if (call.name in edits) {
                 invalidate()
-                if (message.isError) pendingFailures += call.name + ":" + call.argumentsJson
-                else pendingFailures.removeAll { it == call.name || it.startsWith(call.name + ":") }
+                if (message.isError) addPending(
+                    call.name + ":" + call.argumentsJson, call.name,
+                    call.argumentsJson, null, message.createdAt, false)
+                else pendingFailures.keys.removeAll {
+                    it == call.name || it.startsWith(call.name + ":") }
             }
             if (call.name != "shell" && call.name != "device_owner_shell") {
                 // Recovered failure: a later relevant successful check
@@ -74,12 +112,12 @@ internal object VerificationEvidence {
                     // read_file body merely mentioning app.apk must not
                     // clear a failed pm install.
                     val probe = call.argumentsJson
-                    val clearedPending = pendingFailures.filter { relevant(it, probe) }
+                    val clearedPending = pendingFailures.keys.filter { relevant(it, probe) }
                     val clearedChecks = checks.entries.filter {
                         it.value.status == CheckStatus.FAILED && relevant(it.key, probe)
                     }.map { it.key }
                     if (clearedPending.isNotEmpty() || clearedChecks.isNotEmpty()) {
-                        pendingFailures.removeAll(clearedPending.toSet())
+                        clearedPending.forEach { pendingFailures.remove(it) }
                         clearedChecks.forEach { checks.remove(it) }
                         val label = call.name + " check"
                         checks[label] = VerificationCheck(label, CheckStatus.PASSED,
@@ -111,7 +149,9 @@ internal object VerificationEvidence {
                 (lastCheck != null && unconditionalAfter)
             if (masked && lastCheck != null) {
                 invalidate()
-                pendingFailures += call.name + ":" + normalizedKey(command)
+                addPending(call.name + ":" + normalizedKey(command), call.name,
+                    command, exit.find(message.text)?.groupValues?.get(1)?.toIntOrNull(),
+                    message.createdAt, isNonMutatingDiagnostic(command, stages))
                 continue
             }
             val isCheck = lastCheck != null
@@ -190,8 +230,11 @@ internal object VerificationEvidence {
                     invalidate()
                     // Only the exact same shell command succeeding clears
                     // its owed recheck; an unrelated echo/ls success does not.
-                    if (message.isError) pendingFailures += call.name + ":" + normalizedKey(command)
-                    else pendingFailures -= call.name + ":" + normalizedKey(command)
+                    if (message.isError) addPending(
+                        call.name + ":" + normalizedKey(command), call.name,
+                        command, exit.find(message.text)?.groupValues?.get(1)?.toIntOrNull(),
+                        message.createdAt, isNonMutatingDiagnostic(command, stages))
+                    else pendingFailures.remove(call.name + ":" + normalizedKey(command))
                 }
                 continue
             }
@@ -220,7 +263,7 @@ internal object VerificationEvidence {
             }
             when (status) {
                 CheckStatus.PASSED -> pendingFailures.clear()
-                CheckStatus.FAILED -> pendingFailures.removeAll { it == call.name || it.startsWith(call.name + ":") }
+                CheckStatus.FAILED -> pendingFailures.keys.removeAll { it == call.name || it.startsWith(call.name + ":") }
                 // UNKNOWN/STALE prove nothing: prior owed stays owed.
                 CheckStatus.UNKNOWN, CheckStatus.STALE -> {}
                 else -> {}
@@ -246,9 +289,18 @@ internal object VerificationEvidence {
             }
         }
         val result = checks.values.toMutableList()
-        pendingFailures.firstOrNull()?.let {
+        pendingFailures.values.firstOrNull()?.let { oldest ->
+            val time = if (oldest.createdAt > 0) {
+                java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+                    .format(java.util.Date(oldest.createdAt))
+            } else "time unknown"
+            val exitText = oldest.exitCode?.let { "exit $it" } ?: "exit n/a"
+            val more = if (pendingFailures.size > 1)
+                " +${pendingFailures.size - 1} more pending" else ""
             result += VerificationCheck(
-                "No verification check ran after failed ${it.substringBefore(':')}", CheckStatus.NOT_RUN)
+                "No verification check ran after failed ${oldest.toolName} " +
+                    "`${oldest.snippet}` ($exitText, $time)$more",
+                CheckStatus.NOT_RUN)
         }
         return result
     }
@@ -464,6 +516,31 @@ internal object VerificationEvidence {
             it.startsWith("--output") || it.startsWith("--compress-program") ||
                 it.startsWith("--pre") || (program == "sort" && it.startsWith("-o"))
         }
+    }
+
+    /**
+     * Non-mutating/diagnostic shell shape: every stage read-only, or
+     * no obvious mutating verb, write redirect, or file-write API.
+     * Conservative: a mutating token anywhere keeps the banner owed
+     * until a relevant check or exact rerun clears it.
+     */
+    private fun isNonMutatingDiagnostic(command: String, stages: List<String>): Boolean {
+        if (stages.isNotEmpty() && stages.all { shellStageReadOnlyOrHarmless(it) }) {
+            return true
+        }
+        if (Regex("""(?<!>)>(?!/dev/null\b)""").containsMatchIn(command) ||
+            command.contains(">>")) return false
+        val mutating = Regex(
+            """\b(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|ln|dd|mkfs|mount|umount|""" +
+            """kill|pkill|reboot|shutdown|install|uninstall|disable|enable|""" +
+            """setprop|truncate|shred|tee)\b|""" +
+            """\bpm\s+(?:install|uninstall|disable|enable|clear)\b|""" +
+            """\bsettings\s+put\b|\bcontent\s+(?:insert|update|delete|call)\b|""" +
+            """\bsed\s+-i\b|\bam\s+(?:start|force-stop|kill)\b|""" +
+            """os\.(?:remove|unlink|rename|replace|mkdir|rmdir)|shutil\.|""" +
+            """write_text|write_bytes|open\([^)]*['"][wa]""",
+            RegexOption.IGNORE_CASE)
+        return !mutating.containsMatchIn(command)
     }
 
     private fun normalizedKey(command: String): String = command.trim()
