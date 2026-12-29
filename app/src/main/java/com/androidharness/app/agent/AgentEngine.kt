@@ -1998,7 +1998,7 @@ class AgentEngine(
                 ) ?: false)
             })) return null
         val parsedChoice = BoundedChoiceGuard.parse(text)
-            ?: if (choiceGuardUsed) BoundedChoiceGuard.parseRelaxed(text) else null
+            ?: (if (choiceGuardUsed) BoundedChoiceGuard.parseRelaxed(text) else null)
             ?: return null
         emit(AgentEvent.DraftDiscarded)
         return Triple(
