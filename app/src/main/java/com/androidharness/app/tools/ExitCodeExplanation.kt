@@ -718,7 +718,12 @@ internal fun shellChainFailureNote(
     // stages are exempt. A stage is dependent, and keeps the warning,
     // when it reads a variable an earlier stage assigned, changes
     // shell state (cd/export/set/unset), or is mutating/unknown.
-    if (independentReadOnlyStages(stages)) return null
+    // Short chains with a trivial masking stage (ls fail; echo; date)
+    // still flag per 2026-12-29 spec; long audit sweeps stay exempt.
+    val trivialMask = stages.size <= 3 && stages.drop(1).any {
+        finalShellStage(it)?.command in setOf("echo", "printf", "true", ":")
+    }
+    if (independentReadOnlyStages(stages) && !trivialMask) return null
     if (joinedBy.none { it == ";" || it == "\n" || it == "&" }) return null
     // Already fail-fast, or the caller captures the status itself.
     if (Regex("""\bset\s+-[A-Za-z]*e""").containsMatchIn(stages.first())) return null
