@@ -245,7 +245,18 @@ class NineRouterManager(
         mutable.update { it.copy(autoUpdate = enabled) }
         if (enabled) checkUpdates(automatic = true)
     }
-    fun onAppOpen() { if (state.value.autoStart && installedVersion() != null) start(); checkUpdates(automatic = true) }
+    fun onAppOpen() {
+        // Server autostart stays immediate so a first run through the
+        // router is not broken; only the update check is deferred
+        // past the cold-start burst (4.1-168).
+        if (state.value.autoStart && installedVersion() != null) start()
+        scope.launch {
+            kotlinx.coroutines.delay(
+                com.androidharness.app.StartupDeferral.NINE_ROUTER_CHECK_DELAY_MS,
+            )
+            checkUpdates(automatic = true)
+        }
+    }
 
     /** Foreground trigger, throttled inside [checkUpdates] like plugin auto-update. */
     fun onForeground() = checkUpdates(automatic = true)

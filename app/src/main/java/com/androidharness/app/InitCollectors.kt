@@ -28,9 +28,11 @@ internal fun AppContainer.startInitCollectors() {
             AgentService.stop(appContext)
         }
     }, onAvailable = { telegram.restoreIfEnabled() })
-    // models.dev thinking-capability catalog: serve the cached copy
-    // synchronously, then refresh in the background (daily cadence).
-    com.androidharness.app.llm.ModelsDev.load(appContext)
+    // models.dev thinking-capability catalog: load the cached copy
+    // off the main thread (the shipped table covers the gap, the
+    // revision flow republishes when it lands), then refresh in the
+    // background (daily cadence).
+    com.androidharness.app.llm.ModelsDev.loadAsync(appContext)
     ioScope.launch {
         combine(settings.settings, providers.providers) { saved, available -> saved to available.map { it.id }.toSet() }
             .collect { (saved, availableIds) ->

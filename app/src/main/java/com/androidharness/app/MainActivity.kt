@@ -60,6 +60,7 @@ class MainActivity : AppCompatActivity() {
     private var isUnlocked by mutableStateOf(false)
     private var pendingMcpOAuth: com.androidharness.app.tools.mcp.McpOAuth.Redirect? = null
     private var promptShownThisResume by mutableStateOf(false)
+    private var firstResumeLogged = false
 
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -80,9 +81,16 @@ class MainActivity : AppCompatActivity() {
                 // Warm global and globally installed plugin MCP servers
                 // for the current workspace, so their tools are ready
                 // before the first run instead of appearing on the next.
+                // Staggered after the first frame settles (4.1-168):
+                // MCP warm-up at 2s, app update check at 8s. A run
+                // started before the warm-up still resolves tools
+                // through the existing activeTools path.
+                kotlinx.coroutines.delay(StartupDeferral.MCP_WARM_DELAY_MS)
                 val workspace = runCatching { container.workspace.current.first() }.getOrNull()
                 container.mcp.reconnectBackground(workspace)
-                kotlinx.coroutines.delay(2_000)
+                kotlinx.coroutines.delay(
+                    StartupDeferral.APP_UPDATE_DELAY_MS - StartupDeferral.MCP_WARM_DELAY_MS,
+                )
                 container.updates.checkOnForeground()
             }
         }
@@ -259,9 +267,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (!firstResumeLogged) {
+            firstResumeLogged = true
+            StartupDeferral.mark("first activity resume")
+        }
         requestFastestRefreshRate()
         com.androidharness.app.data.env.adb.WirelessAdbService.resume(this)
-        container.shizuku.refresh()
+        container.shizuku.refreshAsync()
         container.dhizuku.refresh()
         promptShownThisResume = false
         if (isUnlocked && lastPausedTimestamp > 0L) {

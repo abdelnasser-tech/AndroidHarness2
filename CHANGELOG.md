@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1-168 (versionCode 208)
+- Cold-start deferral: the models.dev catalog loads off the main thread (shipped thinking table covers the gap, revision flow republishes), and the foreground burst is staggered after the first frame: keepalive recovery and backup migration at 1s off main, MCP warm-up at 2s, 9Router update check at 6s (server autostart stays immediate), app update check at 8s, managed-component checks at 10s, plugin check at 15s. Shizuku refresh runs off the main thread. Nothing removed; every check still runs automatically.
+- Cold-start timing logs under AH2Startup logcat tag: container construction, models-dev catalog load, first activity resume.
+- Frozen prompt, tool schemas, ordering, descriptions, and routing untouched. No new settings.
+
 ## 4.1-167 (versionCode 207)
 - Missing-path errors search recursively under the nearest existing ancestor (depth 6, 2000-entry cap, noise dirs skipped): exact basename first, then same prefix+slot, then edit-distance, full relative paths capped at 10 plus omitted count, never auto-read.
 - Masked shell chain failures lead with "[chain failure] Stage k of n failed (preview), masked by final exit 0. Tool call marked failed; verification recheck queued." and the verification banner names the failed stage.

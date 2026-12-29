@@ -46,7 +46,7 @@ class InitCollectorsExtractionTest {
         // after, repair last.
         val order = listOf(
             "runtimePolicy.start(onBackgroundDisabled = {",
-            "com.androidharness.app.llm.ModelsDev.load(appContext)",
+            "com.androidharness.app.llm.ModelsDev.loadAsync(appContext)",
             "combine(settings.settings, providers.providers)",
             "workspace.adoptUnfiledChats()",
             "providers.harnessWires.collect",

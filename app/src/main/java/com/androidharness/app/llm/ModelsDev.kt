@@ -1,11 +1,16 @@
 package com.androidharness.app.llm
 
 import android.content.Context
+import android.os.SystemClock
+import android.util.Log
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -106,8 +111,13 @@ object ModelsDev {
     @Volatile private var providerInfos: List<ProviderInfo> = emptyList()
     @Volatile private var loaded = false
 
+    // Bumped by refresh/replaceForTesting so a slow async cache load
+    // can never overwrite a fresher catalog that landed meanwhile.
+    @Volatile private var loadGeneration = 0L
+    private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     /**
-     * Hot-swap observable: every [load]/[refresh]/[replaceForTesting] pushes
+     * Hot-swap observable: every [loadAsync]/[refresh]/[replaceForTesting] pushes
      * the fresh directory here so Compose screens recompute without reopening.
      */
     private val _providersFlow = MutableStateFlow<List<ProviderInfo>>(emptyList())
@@ -329,21 +339,48 @@ object ModelsDev {
     fun modelsFor(providerKey: String?): Map<String, Entry> =
         entries[providerKey].orEmpty()
 
-    /** Idempotent load of the cached catalog into memory (safe on any thread). */
-    @Synchronized
-    fun load(context: Context) {
-        // App startup hands this package a Context here before provider
-        // traffic runs; install the persisted cache-routing state store
-        // (downgrade registry, sticky key learning) on the same path.
+    /**
+     * Idempotent load of the cached catalog, off the caller's thread.
+     * Cold start used to readText+parse the whole catalog on the main
+     * thread inside Application.onCreate. The shipped ThinkingSpecs
+     * table covers the gap; [revision]/[providersFlow] publish when
+     * the catalog lands so open screens recompute.
+     *
+     * CacheStateStore is still installed synchronously here, before
+     * any provider request can race it: that store is a small TSV
+     * (512 entries max), and keeping its install synchronous keeps
+     * downgrade and sticky-key routing identical to before.
+     */
+    fun loadAsync(context: Context) {
         CacheStateStore.install(context)
-        if (loaded) return
-        loaded = true
+        val generation = synchronized(this) {
+            if (loaded) return
+            loaded = true
+            loadGeneration
+        }
         val file = File(context.filesDir, CACHE_FILE)
-        if (!file.exists()) return
-        val parsed = runCatching { parse(file.readText()) }.getOrNull() ?: return
-        entries = parsed.entries
-        publish(parsed.providers)
+        loadScope.launch { loadCached(file, generation) }
     }
+
+    /** Parse and publish the cached catalog file. Runs on IO. */
+    internal suspend fun loadCached(file: File, generation: Long): Boolean =
+        withContext(Dispatchers.IO) {
+            if (!file.exists()) return@withContext false
+            val start = SystemClock.elapsedRealtime()
+            val parsed = runCatching { parse(file.readText()) }.getOrNull()
+                ?: return@withContext false
+            synchronized(this@ModelsDev) {
+                if (generation != loadGeneration) return@withContext false
+                entries = parsed.entries
+                publish(parsed.providers)
+            }
+            Log.i(
+                "AH2Startup",
+                "models-dev catalog load took " +
+                    "${SystemClock.elapsedRealtime() - start}ms (${file.length()} bytes)",
+            )
+            true
+        }
 
     /**
      * Downloads the catalog when the cache is stale (or [force]), stores it on
@@ -362,6 +399,7 @@ object ModelsDev {
                     if (!resp.isSuccessful) return@withContext "HTTP ${resp.code}"
                     val body = resp.body?.string() ?: return@withContext "Empty response"
                     val parsed = parse(body)
+                    synchronized(this@ModelsDev) { loadGeneration++ }
                     file.writeText(body)
                     entries = parsed.entries
                     publish(parsed.providers)
@@ -574,6 +612,7 @@ object ModelsDev {
         map: Map<String, Map<String, Entry>>,
         providers: List<ProviderInfo> = emptyList(),
     ) {
+        synchronized(this) { loadGeneration++ }
         entries = map
         publish(providers)
         loaded = true

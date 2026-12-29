@@ -382,6 +382,24 @@ class ShizukuManager(
         }
     }
 
+    private val refreshInFlight = AtomicBoolean(false)
+
+    /**
+     * Refresh off the caller's thread. onResume used to run binder
+     * IPC and package-manager queries on the main thread on every
+     * foreground; state flows update the same way when it lands.
+     */
+    fun refreshAsync() {
+        if (!refreshInFlight.compareAndSet(false, true)) return
+        scope.launch {
+            try {
+                refresh()
+            } finally {
+                refreshInFlight.set(false)
+            }
+        }
+    }
+
     fun refresh() {
         if (closed) return
         val ping = runCatching { Shizuku.pingBinder() }.getOrDefault(false)

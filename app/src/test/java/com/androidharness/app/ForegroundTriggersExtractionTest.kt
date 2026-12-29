@@ -39,8 +39,8 @@ class ForegroundTriggersExtractionTest {
             "runCatching { cacheKeepalive.recoverOnForeground() }",
             "runCatching { dailyBackup.migrateOnForeground() }",
             "managedComponentUpdates()",
-            "if (!policy.foregroundDue(lastCheck, now)) return",
-            "if (!lastForegroundPluginCheck.compareAndSet(lastCheck, now)) return",
+            "if (!policy.foregroundDue(lastCheck, now)) return@launch",
+            "if (!lastForegroundPluginCheck.compareAndSet(lastCheck, now)) return@launch",
             "pluginManager.autoUpdate(every = policy.FOREGROUND_INTERVAL_MS)",
             "PluginAutoUpdateWorker.notifyFailure(appContext, it)",
         )) {
