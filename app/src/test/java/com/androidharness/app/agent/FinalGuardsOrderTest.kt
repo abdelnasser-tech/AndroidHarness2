@@ -88,25 +88,15 @@ class FinalGuardsOrderTest {
             "todoItems = todoStore?.takeIf { it.owner.value == sessionId }",
             "userRequest = working.lastOrNull { it.role == Role.USER }",
             "hadPriorSubstantiveReport = priorSubstantiveReport",
-            "suppressStatusExtra = failure == null && nudge == Nudge.NONE",
-            "TodoClosure.shouldSuppressStatusOnlyExtra(",
-            "TodoClosure.isSubstantiveReport(",
-            "priorSubstantiveReport = true",
+            "val closureFlags = todoClosureFlags(failure == null && nudge == Nudge.NONE,",
+            "suppressStatusExtra = closureFlags and 1 != 0",
+            "if (closureFlags and 2 != 0) priorSubstantiveReport = true",
             // Bounded-choice carding before either reprompt guard.
-            "BoundedChoiceGuard.eligibleBesideCalls(calls.map { call ->",
-            "val parsedChoice = BoundedChoiceGuard.parse(text.toString())",
-            "if (choiceGuardUsed) BoundedChoiceGuard.parseRelaxed(text.toString())",
-            "BoundedChoiceGuard.syntheticCall(",
-            "\"ask-user-\$turnId-\$iterations\"",
-            "text = StringBuilder(parsedChoice.preamble)",
-            "blockedTools = blockedTools - \"ask_user\"",
-            // Latest-input reprompt: no-calls rounds only.
-            "LatestInputGuard.finalReprompt(userRequest, text.toString(),",
-            "if (guard.second == 1) latestInputGuardUsed = true else choiceGuardUsed = true",
+            "applyBoundedChoice(failure == null && nudge == Nudge.NONE, calls, roundRegistry,",
+            // Latest-input then self-awareness reprompt, in finalRepromptTail.
+            "val guard = finalRepromptTail(failure == null && nudge == Nudge.NONE, calls,",
+            "if (guard.second == 1) latestInputGuardUsed = true",
             "pendingNudgeTail = guard.first",
-            // Self-awareness/action-ladder reprompt: todo_write-only rounds.
-            "SelfAwarenessGuard.finalReprompt(",
-            "roundRegistry.names() + \"tool_search\"",
             // Nudge dispatch last: answer, research/image draft tail, commit.
             "when (nudge) {",
             "Nudge.ANSWER -> {",
@@ -124,18 +114,25 @@ class FinalGuardsOrderTest {
         ))
         // Gate conditions verbatim: carding and both reprompts require a
         // clean, un-nudged round; the reprompts fence on call shape.
-        assertTrue(guards.contains(
-            "if (failure == null && nudge == Nudge.NONE &&\n" +
-                "                    BoundedChoiceGuard.eligibleBesideCalls"))
-        assertTrue(guards.contains(
-            "val guard = if (failure == null && nudge == Nudge.NONE && calls.isEmpty()) {"))
-        assertTrue(guards.contains(
-            "if (failure == null && nudge == Nudge.NONE &&\n" +
-                "                    calls.all { it.name == \"todo_write\" }) {"))
-        // Both reprompts discard the draft and continue; neither commits.
-        assertEquals(2, guards.split("pendingNudgeTail = guard.first").size - 1 +
-            guards.split("pendingNudgeTail = it").size - 1)
-        assertEquals(2, guards.split("return true").size - 1)
+        // Helper bodies keep the same gates and order: carding first,
+        // latest-input (no calls) before self-awareness (todo_write only).
+        val helpers = region(engine(), "private suspend fun applyBoundedChoice(",
+            "private fun nudgeFor(")
+        assertInOrder(helpers, listOf(
+            "BoundedChoiceGuard.eligibleBesideCalls(calls.map { call ->",
+            "val parsedChoice = BoundedChoiceGuard.parse(text)",
+            "BoundedChoiceGuard.syntheticCall(",
+            "\"ask-user-\$turnId-\$iterations\"",
+            "StringBuilder(parsedChoice.preamble)",
+            "blockedTools - \"ask_user\"",
+            "LatestInputGuard.finalReprompt(userRequest, text, latestInputGuardUsed,",
+            "SelfAwarenessGuard.finalReprompt(text, guardState,",
+            "roundRegistry.names() + \"tool_search\"",
+        ))
+        assertTrue(helpers.contains("if (calls.isEmpty()) {"))
+        assertTrue(helpers.contains("if (calls.all { it.name == \"todo_write\" }) {"))
+        assertEquals(1, guards.split("pendingNudgeTail = guard.first").size - 1)
+        assertEquals(1, guards.split("return true").size - 1)
     }
 
     @Test
@@ -151,9 +148,9 @@ class FinalGuardsOrderTest {
             // Failure ends the turn before any continue path.
             "failure != null -> {",
             "emit(AgentEvent.Error(failure!!, recoverable = recoverableFailure))",
-            "nudge != Nudge.NONE -> continue",
+            "nudge != Nudge.NONE -> return 1",
             // Steering (the user spoke) wins over hook and todo closure.
-            "calls.isEmpty() && takeSteering() -> continue",
+            "calls.isEmpty() && takeSteering() -> return 1",
             // Stop hook: no-calls, hooks on, no stop already requested.
             "calls.isEmpty() && hooksActive && runContext.stopRequested.get() == null && run {",
             "hook(com.androidharness.app.config.HookEvents.STOP,",
@@ -172,8 +169,8 @@ class FinalGuardsOrderTest {
             "calls.isEmpty() -> {",
             "emit(AgentEvent.Finished(emptyAnswerReason(text.toString(), thinking.toString(), lastFinishReason, reasoningTokens)))",
         ))
-        // Exactly two breaks (failure, finished); every other terminal
-        // branch continues the loop.
-        assertEquals(2, terminal.split("break").size - 1)
+        // Decision codes: 0 finished, 1 continue, 2 error, 3 execute.
+        assertTrue(terminal.contains("when (endOfTurnDecision()) { 0, 2 -> break; 1 -> continue }"))
+        assertTrue(terminal.contains("return 3"))
     }
 }
