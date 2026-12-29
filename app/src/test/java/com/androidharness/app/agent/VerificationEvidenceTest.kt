@@ -174,9 +174,10 @@ class VerificationEvidenceTest {
             assertTrue(command, checks.any { it.status == CheckStatus.NOT_RUN })
             assertTrue(command, checks.none { it.status == CheckStatus.PASSED })
         }
-        // A failed inspection adds no row and does not stale a pass.
+        // A failed sticky health inspection banners.
         assertTrue(VerificationEvidence.collect(
-            exchange("dumpsys battery", "exit code: 1", true)).isEmpty())
+            exchange("dumpsys battery", "exit code: 1", true))
+            .any { it.status == CheckStatus.NOT_RUN })
         val inspected = VerificationEvidence.collect(
             exchange("npm test") + exchange("pidof com.example", "exit code: 1", true, "b"))
         assertEquals(listOf(CheckStatus.PASSED), inspected.map { it.status })
@@ -317,15 +318,18 @@ class VerificationEvidenceTest {
         assertTrue(snippet.length <= 60)
     }
 
-    @Test fun `non mutating probe auto clears after later clean shell or write`() {
+    @Test fun `non mutating probe clears only after relevant success`() {
         val diagnostic = exchange(
             "python3 probe_state.py; echo done", "exit code: 1", true, "a")
         val afterShell = VerificationEvidence.collect(diagnostic +
             exchange("ls -la", id = "b"))
-        assertTrue(afterShell.none { it.status == CheckStatus.NOT_RUN })
+        assertTrue(afterShell.any { it.status == CheckStatus.NOT_RUN })
         val afterWrite = VerificationEvidence.collect(diagnostic +
             toolExchange("write_file", "ok", false, "b"))
-        assertTrue(afterWrite.none { it.status == CheckStatus.NOT_RUN })
+        assertTrue(afterWrite.any { it.status == CheckStatus.NOT_RUN })
+        val afterRelevant = VerificationEvidence.collect(diagnostic +
+            exchange("python3 probe_state.py", id = "c"))
+        assertTrue(afterRelevant.none { it.status == CheckStatus.NOT_RUN })
         // No later success: diagnostic failure still banners, named.
         val unresolved = VerificationEvidence.collect(diagnostic)
         assertTrue(unresolved.any {

@@ -178,7 +178,7 @@ class ToolReliabilityTest {
         }
         val summary = TodoWriteTool(store).execute(args("todos" to
             """[{"content":"A","status":"completed"},{"content":"B","status":"blocked"}]"""), ctx())
-        assertTrue(summary.output, summary.output.contains("1/2 completed, 1 blocked"))
+        assertTrue(summary.output, summary.output.contains("1/2 completed, 1 deferred"))
     }
 
     @Test fun `todo cap archives oldest completed and rejects stacked active history`() = runBlocking {
