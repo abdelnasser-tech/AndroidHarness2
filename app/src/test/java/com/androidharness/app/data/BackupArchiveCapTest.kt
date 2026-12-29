@@ -15,7 +15,7 @@ class BackupArchiveCapTest {
     @get:Rule val temp = TemporaryFolder()
 
     @Test fun `cap is a true 100 MB and workspace limits sit under it`() {
-        assertEquals(100L * 1024 * 1024, BackupArchiveCap.MAX_BYTES)
+        assertEquals(100_000_000L, BackupArchiveCap.MAX_BYTES)
         assertEquals(32L * 1024 * 1024, FullBackupPolicy.MAX_TOTAL_BYTES)
         assertTrue(FullBackupPolicy.MAX_TOTAL_BYTES < BackupArchiveCap.MAX_BYTES)
         assertEquals(16L * 1024 * 1024, FullBackupPolicy.MAX_FILE_BYTES)

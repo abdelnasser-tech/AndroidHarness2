@@ -156,7 +156,7 @@ private fun ExportFlow(container: AppContainer, onWorking: (Boolean) -> Unit, on
     var chats by remember { mutableStateOf(emptyList<BackupChatInfo>()) }
     var selected by remember { mutableStateOf(emptySet<String>()) }
     var query by remember { mutableStateOf("") }
-    var images by remember { mutableStateOf(true) }
+    val images = false // media is excluded from backups
     var usage by remember { mutableStateOf(true) }
     var memories by remember { mutableStateOf(true) }
     var snippets by remember { mutableStateOf(true) }
@@ -234,7 +234,6 @@ private fun ExportFlow(container: AppContainer, onWorking: (Boolean) -> Unit, on
             Phase.PICK -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SheetHeader(Icons.Rounded.Archive, stringResource(R.string.backup_pick_title), stringResource(R.string.backup_pick_subtitle))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    OptionChip(stringResource(R.string.backup_option_images), images) { images = it }
                     OptionChip(stringResource(R.string.backup_option_usage), usage) { usage = it }
                     OptionChip(stringResource(R.string.backup_option_memories), memories) { memories = it }
                     OptionChip(stringResource(R.string.backup_option_snippets), snippets) { snippets = it }

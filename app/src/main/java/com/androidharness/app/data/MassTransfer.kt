@@ -63,7 +63,9 @@ object MassTransfer {
 
     fun exportSkills(entries: List<SkillEntry>): String {
         val clean = entries.take(MAX_ITEMS).map { entry ->
-            entry.copy(files = entry.files.filterKeys { !isSecretPath(it) })
+            entry.copy(files = entry.files.filterKeys { !isSecretPath(it) && !BackupMediaPolicy.isMediaPath(it) }
+                .mapValues { BackupMediaPolicy.stripEmbeddedMedia(it.value).text },
+                content = BackupMediaPolicy.stripEmbeddedMedia(entry.content).text)
         }
         return json.encodeToString(SkillBundle(exportedAt = Instant.now().toString(), skills = clean)) + "\n"
     }

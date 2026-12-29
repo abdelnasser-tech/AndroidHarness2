@@ -87,7 +87,7 @@ data class EverythingResult(
  * left behind and nothing is silently truncated to fit.
  */
 object BackupArchiveCap {
-    const val MAX_BYTES = 100L * 1024 * 1024
+    const val MAX_BYTES = 100_000_000L
 
     /** [actualBytes] is the size reached when the cap stopped the write. */
     class ExceededException(
@@ -100,10 +100,10 @@ object BackupArchiveCap {
     )
 
     fun formatBytes(bytes: Long): String = when {
-        bytes < 1024 -> "$bytes B"
-        bytes < 1024L * 1024 -> "%.1f KB".format(java.util.Locale.US, bytes / 1024.0)
-        bytes < 1024L * 1024 * 1024 -> "%.1f MB".format(java.util.Locale.US, bytes / (1024.0 * 1024))
-        else -> "%.2f GB".format(java.util.Locale.US, bytes / (1024.0 * 1024 * 1024))
+        bytes < 1000 -> "$bytes B"
+        bytes < 1000L * 1000 -> "%.1f KB".format(java.util.Locale.US, bytes / 1000.0)
+        bytes < 1000L * 1000 * 1000 -> "%.1f MB".format(java.util.Locale.US, bytes / 1_000_000.0)
+        else -> "%.2f GB".format(java.util.Locale.US, bytes / 1_000_000_000.0)
     }
 
     /** Throws [ExceededException] naming the actual size when [actualBytes] is over [maxBytes]. */
@@ -179,7 +179,7 @@ class ChatBackupManager(
         val chatIds: Set<String>? = null,
         val memories: Boolean = true,
         val snippets: Boolean = true,
-        val images: Boolean = true,
+        val images: Boolean = false,
         val usage: Boolean = true,
         /** Non-null encrypts the archive with this password. Null keeps the plaintext default. */
         val password: CharArray? = null,
@@ -282,13 +282,19 @@ class ChatBackupManager(
         // It is skipped and named in the manifest instead.
         fun readable(file: File): Boolean =
             file.isFile && runCatching { file.inputStream().use { it.read() }; true }.getOrDefault(false)
+        var mediaSkippedCount = 0
+        var mediaSkippedBytes = 0L
+        fun mediaExcluded(relative: String, file: File): Boolean =
+            BackupMediaPolicy.isMediaFile(relative, file).also {
+                if (it) { mediaSkippedCount++; mediaSkippedBytes += file.length() }
+            }
         val unreadable = mutableListOf<String>()
         var unreadableBytes = 0L
         val pluginFiles = everything?.pluginFiles.orEmpty().filter { (relative, file) ->
-            readable(file).also { if (!it && file.isFile) { unreadable += "plugins-files/$relative (not readable by the app)"; unreadableBytes += file.length() } }
+            !mediaExcluded(relative, file) && readable(file).also { if (!it && file.isFile) { unreadable += "plugins-files/$relative (not readable by the app)"; unreadableBytes += file.length() } }
         }
         val workspaceFiles = everything?.workspaceFiles.orEmpty().filter { (relative, file) ->
-            readable(file).also { if (!it && file.isFile) { unreadable += "workspace/$relative (not readable by the app)"; unreadableBytes += file.length() } }
+            !mediaExcluded(relative, file) && readable(file).also { if (!it && file.isFile) { unreadable += "workspace/$relative (not readable by the app)"; unreadableBytes += file.length() } }
         }
         require(pluginFiles.all { ChatBackupArchive.safeEntryPath(ChatBackupArchive.PLUGIN_FILES_PREFIX + it.first) } &&
             pluginFiles.distinctBy { it.first }.size == pluginFiles.size) { "Unsafe plugin file path in backup" }
@@ -312,7 +318,7 @@ class ChatBackupManager(
             workspaceFiles = workspaceFiles.size,
             workspaceBytes = workspaceFiles.sumOf { it.second.length() },
             includesKeys = everything?.includesKeys ?: false,
-            skipped = (everything?.skipped.orEmpty() + unreadable.take(50)).distinct(),
+            skipped = (everything?.skipped.orEmpty() + "Media files (images, videos, audio) are excluded from backups; chat image references are kept as placeholders." + unreadable.take(50)).distinct(),
         )
         // Count at the destination, under the encryption envelope, so
         // header/frame/tag overhead counts toward the 100 MB cap.
@@ -326,41 +332,67 @@ class ChatBackupManager(
                 capped.bytesWritten + file.length() + 8192 <= BackupArchiveCap.MAX_BYTES - 1024L * 1024
         ChatBackupArchive.Writer(out).use { archive ->
             archive.manifest(manifest)
-            val wanted = LinkedHashSet<String>()
-            sessions.forEachIndexed { index, session ->
+                        sessions.forEachIndexed { index, session ->
                 coroutineContext.ensureActive()
                 onProgress(BackupProgress(index, sessions.size, session.title))
                 val rows = dao.messages(session.id)
                 messages += rows.size
-                if (options.images) rows.forEach { wanted += ChatBackupArchive.imageNames(it.imagesJson) }
-                archive.chat(session.toBackup(
+                // Media never travels, whatever the caller asked for. Image
+                // references stay in imagesJson as placeholders.
+                rows.forEach { row ->
+                    ChatBackupArchive.imageNames(row.imagesJson).forEach { name ->
+                        mediaSkippedCount++
+                        mediaSkippedBytes += File(imagesDir, name).length() +
+                            File(File(imagesDir, "originals"), name).length()
+                    }
+                }
+                val backupSession = session.toBackup(
                     rows,
                     usage = if (options.usage) dao.usageEvents(session.id) else emptyList(),
                     versions = dao.answerVersionsFor(session.id),
                     saved = dao.savedAnswersFor(session.id),
-                ))
+                )
+                archive.chat(backupSession.copy(
+                    answerVersions = backupSession.answerVersions.map { version ->
+                        val stripped = BackupMediaPolicy.stripEmbeddedMedia(version.messagesJson)
+                        mediaSkippedCount += stripped.count; mediaSkippedBytes += stripped.bytes
+                        version.copy(messagesJson = stripped.text)
+                    },
+                    savedAnswers = backupSession.savedAnswers.map { saved ->
+                        val stripped = BackupMediaPolicy.stripEmbeddedMedia(saved.text)
+                        mediaSkippedCount += stripped.count; mediaSkippedBytes += stripped.bytes
+                        saved.copy(text = stripped.text)
+                    },
+                    messages = backupSession.messages.map { message ->
+                    fun strip(value: String?): String? = value?.let {
+                        val stripped = BackupMediaPolicy.stripEmbeddedMedia(it)
+                        mediaSkippedCount += stripped.count; mediaSkippedBytes += stripped.bytes
+                        stripped.text
+                    }
+                    message.copy(
+                        text = strip(message.text) ?: message.text,
+                        toolCallsJson = strip(message.toolCallsJson) ?: message.toolCallsJson,
+                        thinking = strip(message.thinking) ?: message.thinking,
+                        generationJson = strip(message.generationJson),
+                        artifactJson = strip(message.artifactJson),
+                    )
+                }))
             }
             onProgress(BackupProgress(sessions.size, sessions.size))
             if (memories.isNotEmpty()) archive.memories(memories)
             if (snippets.isNotEmpty()) archive.snippets(snippets)
-            for (name in wanted) {
-                coroutineContext.ensureActive()
-                val file = File(imagesDir, name).takeIf { it.isFile } ?: continue
-                if (!readable(file)) continue
-                if (!fits(file, 8L * 1024 * 1024)) { fitSkipped += "images/$name" to file.length(); continue }
-                file.inputStream().use { archive.image(name, original = false, it) }
-                images++
-                File(File(imagesDir, "originals"), name).takeIf { readable(it) }?.let { original ->
-                    if (fits(original, 8L * 1024 * 1024)) original.inputStream().use { archive.image(name, original = true, it) }
-                    else fitSkipped += "images/originals/$name" to original.length()
-                }
-            }
             if (everything != null) {
-                everything.settingsJson?.let { archive.text(ChatBackupArchive.SETTINGS, it) }
-                everything.appDataJson?.let { archive.text(ChatBackupArchive.APPDATA, it) }
-                everything.skillsJson?.let { archive.text(ChatBackupArchive.SKILLS, it) }
-                everything.worldbookJson?.let { archive.text(ChatBackupArchive.WORLDBOOK, it) }
-                everything.pluginsJson?.let { archive.text(ChatBackupArchive.PLUGINS, it) }
+                fun extraText(name: String, text: String?) {
+                    if (text == null) return
+                    val stripped = BackupMediaPolicy.stripEmbeddedMedia(text)
+                    mediaSkippedCount += stripped.count; mediaSkippedBytes += stripped.bytes
+                    archive.text(name, stripped.text)
+                }
+                extraText(ChatBackupArchive.SETTINGS, everything.settingsJson)
+                extraText(ChatBackupArchive.APPDATA, everything.appDataJson)
+                extraText(ChatBackupArchive.SKILLS, everything.skillsJson)
+                extraText(ChatBackupArchive.WORLDBOOK, everything.worldbookJson)
+                extraText(ChatBackupArchive.PLUGINS, everything.pluginsJson)
                 var pluginBytes = 0L
                 pluginFiles.groupBy { it.first.substringBefore('/') }.values
                     .sortedBy { group -> group.sumOf { it.second.length() } }
@@ -387,8 +419,8 @@ class ChatBackupManager(
                 }
             }
         }
-        val skippedCount = (everything?.skippedCount ?: 0) + unreadable.size + fitSkipped.size
-        val skippedBytes = (everything?.skippedBytes ?: 0L) + unreadableBytes + fitSkipped.sumOf { it.second }
+        val skippedCount = (everything?.skippedCount ?: 0) + unreadable.size + fitSkipped.size + mediaSkippedCount
+        val skippedBytes = (everything?.skippedBytes ?: 0L) + unreadableBytes + fitSkipped.sumOf { it.second } + mediaSkippedBytes
         return ExportResult(
             sessions = sessions.size,
             messages = messages,
@@ -402,6 +434,8 @@ class ChatBackupManager(
             skippedSummary = if (skippedCount > 0) {
                 "Skipped $skippedCount item(s) totaling " +
                     "${BackupArchiveCap.formatBytes(skippedBytes)} ($skippedBytes bytes). " +
+                    (if (mediaSkippedCount > 0) "Media excluded: $mediaSkippedCount item(s), " +
+                        "${BackupArchiveCap.formatBytes(mediaSkippedBytes)}. " else "") +
                     (fitSkipped.sortedByDescending { it.second }.take(5)
                         .joinToString(", ", prefix = "Largest skipped to fit: ") {
                             "${it.first} (${BackupArchiveCap.formatBytes(it.second)})"
@@ -633,8 +667,8 @@ class ChatBackupManager(
     }
 
     private companion object {
-        const val MAX_EXTRA_FILE_BYTES = 100L * 1024 * 1024
-        const val MAX_STAGED_BYTES = 100L * 1024 * 1024
+        const val MAX_EXTRA_FILE_BYTES = 100_000_000L
+        const val MAX_STAGED_BYTES = 100_000_000L
     }
 
     private fun open(uri: Uri): InputStream =

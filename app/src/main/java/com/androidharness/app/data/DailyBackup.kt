@@ -56,7 +56,7 @@ data class DailyBackupSettings(
     val folderUri: String? = null,
     val includeMemories: Boolean = true,
     val includeSnippets: Boolean = true,
-    val includeImages: Boolean = true,
+    val includeImages: Boolean = false,
     val notify: Boolean = true,
     /**
      * Encrypt each archive with the password stored in Keystore-backed prefs.
@@ -409,7 +409,7 @@ class DailyBackupStore(context: Context, private val currentVersionCode: Int = 0
         folderUri = prefs.getString("folderUri", null),
         includeMemories = prefs.getBoolean("includeMemories", true),
         includeSnippets = prefs.getBoolean("includeSnippets", true),
-        includeImages = prefs.getBoolean("includeImages", true),
+        includeImages = false,
         notify = prefs.getBoolean("notify", true),
         encrypt = prefs.getBoolean("encrypt", false),
         lastSuccessAt = prefs.getLong("lastSuccessAt", 0),
@@ -756,7 +756,7 @@ class DailyBackupManager(
                 ChatBackupManager.ExportOptions(
                     memories = true,
                     snippets = true,
-                    images = true,
+                    images = false,
                     password = password,
                     everything = payload,
                 ),

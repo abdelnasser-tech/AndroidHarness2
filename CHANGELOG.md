@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1-166 (versionCode 206)
+- Backups exclude all media: image, video, and audio files by extension and magic bytes from chat images, workspace, plugins, and skills, plus embedded media data URIs in chat and payload text. Chat image references remain as placeholders; plugins containing media are left out whole so restore digest checks cannot break.
+- Backup hard cap is decimal: final file at most 100,000,000 bytes including encryption overhead, sizes displayed in decimal MB matching file managers. Skip summary groups excluded media count and size. No retry loop, partial files deleted.
+- Frozen prompt, tool schemas, ordering, descriptions, and routing untouched. No new settings; the backup images option is removed because media is always excluded.
+
 ## 4.1-165 (versionCode 205)
 - Task pill lifecycle: blocked items persist blockedTurnsCarried, updatedAt, and completedWorkCount with legacy JSON defaults. A carried complete blocked item gets one fresh turn to be reasserted; omission drops it, turn end or the next boundary downgrades an abandoned carried item to deferred, resumed/completed clears carry and gate metadata, normalized duplicates collapse, and todo_write is session-scoped without stealing the visible pill.
 - Calm parked presentation: when no run is busy, blocked rows render as waiting/paused with the Pause glyph and onSurfaceVariant instead of the red blocked treatment; owner=user reads waiting for your answer. Task rows show reason, owner, and next action as a secondary line. Parked-only lists with completedWorkCount show completed-work waiting wording and ring counts such as 29/32 instead of raw 0/3.

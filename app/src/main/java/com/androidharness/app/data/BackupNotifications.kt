@@ -74,14 +74,14 @@ object BackupNotificationContentBuilder {
     }
 
     fun formatSize(bytes: Long): String {
-        if (bytes < 1024) return "$bytes B"
+        if (bytes < 1000) return "$bytes B"
         val units = listOf("KB", "MB", "GB", "TB")
         var value = bytes.toDouble()
         var unit = "B"
         for (next in units) {
-            value /= 1024.0
+            value /= 1000.0
             unit = next
-            if (value < 1024.0) break
+            if (value < 1000.0) break
         }
         return String.format(Locale.US, "%.1f %s", value, unit)
     }

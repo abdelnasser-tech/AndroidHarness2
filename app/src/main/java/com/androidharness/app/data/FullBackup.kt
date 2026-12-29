@@ -110,7 +110,9 @@ object FullBackupPolicy {
                     !file.isFile -> skipped += relative to 0L
                     !file.canRead() -> skipped += "$relative (not readable by the app)" to file.length()
                     isSecretWorkspacePath(relative) -> skipped += relative to file.length()
-                    relative.substringAfterLast('.', "").lowercase() in setOf("apk", "aab", "bak", "perfetto-trace", "perfetto", "mp4", "mov", "mkv") ->
+                    BackupMediaPolicy.isMediaFile(relative, file) ->
+                        skipped += "$relative (media excluded)" to file.length()
+                    relative.substringAfterLast('.', "").lowercase() in setOf("apk", "aab", "bak", "perfetto-trace", "perfetto") ->
                         skipped += "$relative (excluded class)" to file.length()
                     file.length() > maxFileBytes -> skipped +=
                         "$relative (over ${maxFileBytes / (1024 * 1024)} MB)" to file.length()
@@ -260,11 +262,24 @@ class FullBackup(private val container: AppContainer) {
             var pluginRecords = emptyList<InstalledPlugin>()
             var pluginFiles = emptyList<Pair<String, File>>()
             runCatching {
-                pluginRecords = container.pluginManager.store.list()
-                pluginFiles = pluginRecords.flatMap { record ->
-                    container.pluginManager.store.exportPackageFiles(record)
-                        .map { (relative, file) -> "${record.directory}/$relative" to file }
+                val allRecords = container.pluginManager.store.list()
+                val kept = mutableListOf<InstalledPlugin>()
+                val keptFiles = mutableListOf<Pair<String, File>>()
+                allRecords.forEach { record ->
+                    val files = container.pluginManager.store.exportPackageFiles(record)
+                    val media = files.filter { (relative, file) -> BackupMediaPolicy.isMediaFile(relative, file) }
+                    if (media.isNotEmpty()) {
+                        // Excluding only the media would break the package
+                        // digest check on restore, so the plugin stays out.
+                        notes += "Plugin '${record.name}' not included: it contains " +
+                            "${media.size} media file(s), and media is excluded from backups."
+                    } else {
+                        kept += record
+                        keptFiles += files.map { (relative, file) -> "${record.directory}/$relative" to file }
+                    }
                 }
+                pluginRecords = kept
+                pluginFiles = keptFiles
             }.onFailure {
                 if (it is CancellationException) throw it
                 pluginRecords = emptyList()
@@ -293,7 +308,7 @@ class FullBackup(private val container: AppContainer) {
             }
             notes += "Not included: local models, Linux environment, caches, Android keystore, " +
                 "ChatGPT sign-in, device-access grants (Shizuku, wireless ADB), " +
-                "empty folders, secret-looking files, workspace files over 16 MB, and build/VCS/clone folders (.git, node_modules, .gradle, build, caches, __pycache__, ah2clone)."
+                "empty folders, secret-looking files, workspace files over 16 MB, build/VCS/clone folders (.git, node_modules, .gradle, build, caches, __pycache__, ah2clone), and all media files (images, videos, audio). Backup file is at most 100 MB (100,000,000 bytes)."
 
             EverythingPayload(
                 settingsJson = settingsJson,

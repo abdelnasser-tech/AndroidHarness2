@@ -319,7 +319,7 @@ fun AppNav(container: AppContainer) {
             try {
                 val result = chatSelectionMutex.withLock {
                     container.chatBackup.exportTo(uri, com.androidharness.app.data.ChatBackupManager.ExportOptions(
-                        chatIds = ids, memories = false, snippets = false, images = true, usage = true))
+                        chatIds = ids, memories = false, snippets = false, images = false, usage = true))
                 }
                 selectedChatIds = emptyList()
                 sidebarSnackbar.showSnackbar(uiContext.resources.getQuantityString(
