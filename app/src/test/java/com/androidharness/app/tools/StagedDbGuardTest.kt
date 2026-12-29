@@ -290,4 +290,12 @@ class StagedDbGuardTest {
         )
         assertNull(note)
     }
+
+    @Test fun `bare cd typo suggests sibling`() {
+        val note = ShellErrorClassifier.fileNotFoundTypoNote(
+            "cd diagwork; date", "",
+            "bash: line 1: cd: diagwork: No such file or directory",
+            listSiblings = { listOf("diagworks", "other") })
+        assertTrue(note != null && note.contains("diagworks"))
+    }
 }

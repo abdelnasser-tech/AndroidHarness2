@@ -13,7 +13,17 @@ import java.security.MessageDigest
 data class TodoItem(
     val content: String,
     val status: Status = Status.PENDING,
+    val reason: String = "",
+    val owner: String = "",
+    val nextAction: String = "",
 ) {
+    /** Blocked only with an accountable gate; otherwise it is deferred. */
+    fun normalizedBlocked(): TodoItem =
+        if (status == Status.BLOCKED &&
+            (reason.isBlank() || owner.isBlank() || nextAction.isBlank())) {
+            copy(status = Status.DEFERRED)
+        } else this
+
     @Serializable
     enum class Status {
         PENDING, IN_PROGRESS, COMPLETED, BLOCKED, DEFERRED;
@@ -77,6 +87,18 @@ class TodoStore(private val directory: File? = null) {
         }
     }
 
+    /** Turn end: downgrade blocked items lacking reason/owner/next. */
+    fun endRun(sessionId: String) {
+        synchronized(lock) {
+            if (_owner.value != sessionId) return
+            val downgraded = downgradeIncompleteBlocked(_todos.value)
+            if (downgraded != _todos.value) {
+                _todos.value = downgraded
+                saveLocked(sessionId, downgraded)
+            }
+        }
+    }
+
     /**
      * Loads [sessionId]'s saved list for viewing when no other session
      * owns the store, so reopening a chat after a restart shows its
@@ -117,7 +139,7 @@ class TodoStore(private val directory: File? = null) {
                     it.content.trim().lowercase() in archived
             }
         } else items
-        val capped = capActive(fresh)
+        val capped = capActive(fresh.map { it.normalizedBlocked() })
         synchronized(lock) {
             _todos.value = capped
             _carriedOver.value = false
@@ -132,7 +154,12 @@ class TodoStore(private val directory: File? = null) {
 
         /** Prior-request archival: only parked items carry into a new request. */
         fun archiveForNewRequest(items: List<TodoItem>): List<TodoItem> =
-            capActive(items.filter { it.status.parked })
+            capActive(items.map { it.normalizedBlocked() }
+                .filter { it.status.parked })
+
+        /** Turn-end lifecycle: incomplete blocked gates downgrade. */
+        fun downgradeIncompleteBlocked(items: List<TodoItem>): List<TodoItem> =
+            items.map { it.normalizedBlocked() }
 
         /**
          * Caps [items] at [MAX_ACTIVE_ITEMS], archiving oldest completed

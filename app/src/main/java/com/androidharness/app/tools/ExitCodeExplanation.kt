@@ -482,6 +482,7 @@ internal fun shellExitNoMatchInformational(
         else -> false
     }
     if (!informational) return false
+    if (isLivenessGrep(command)) return false
     val stages = shellStages(command)
     if (!shellPriorStagesAttributable(stages)) return false
     val segments = splitShellTopLevel(stages.last().text, pipeline = true)
@@ -498,6 +499,20 @@ internal fun shellExitNoMatchInformational(
  * Exit >1 (diff missing file exit 2, grep error) still flags.
  * Final stage, or explicitly captured with $? in a later stage.
  */
+private fun isLivenessGrep(command: String): Boolean {
+    val stages = shellStages(command)
+    return stages.any { stage ->
+        val segments = splitShellTopLevel(stage.text, pipeline = true)
+            .filter { it.isNotBlank() }
+        val commands = segments.mapNotNull { finalShellStage(it)?.command }
+        val hasGrep = commands.any { it in grepFamily } ||
+            segments.any { finalShellStage(it)?.gitSubcommand == "grep" }
+        hasGrep && commands.any {
+            it in setOf("ps", "pgrep", "pidof", "service", "dumpsys")
+        }
+    }
+}
+
 internal fun expectedProbeExit1(
     command: String,
     exitCode: Int,
@@ -505,6 +520,7 @@ internal fun expectedProbeExit1(
     stderr: String,
 ): Boolean {
     if (stripHarnessAdvisoryLines(stderr).isNotBlank()) return false
+    if (isLivenessGrep(command)) return false
     val stages = shellStages(command)
     if (stages.isEmpty()) return false
     fun probeOutput(cmd: String, gitSub: String?): Boolean = when {
@@ -565,6 +581,14 @@ internal fun expectedProbeExit1(
             st != null && probeOutput(st.command, st.gitSubcommand)
         }
         if (probeIndex < 0) return false
+        // Combined stdout cannot attribute a hunk/differ line to the
+        // probe when an earlier stage ran; only a first-stage probe,
+        // or output consisting solely of rc/no-match lines, counts.
+        val scopedOutput = probeIndex == 0 || stdout.lineSequence().all {
+            it.isBlank() || it.contains("no match", ignoreCase = true) ||
+                Regex("""^\w*rc=1$""").matches(it.trim())
+        }
+        if (!scopedOutput) return false
         return stages.drop(probeIndex + 1).any { "$?" in it.text }
     }
     return false

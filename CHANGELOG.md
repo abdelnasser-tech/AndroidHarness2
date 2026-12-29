@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.1-164 (versionCode 204)
+- Verification sticky health: pgrep/pidof//proc/service check/dumpsys thermal/battery/siop/keepalive/watchdog/daemon/study-guard/FIX_FAILED/VERIFY_FAILED failures stay red through unrelated successes and the 10-green fallback; only exact rerun or relevant same-target success clears. ctl.restart, svc, and subprocess.run are mutating. noteGreenSuccess requires relevant pending/current identity.
+- Expected-probe liveness exclusion: ps/pgrep/service/dumpsys piped to grep exit 1 is not an expected empty probe; text/file grep, diff, and cmp probes unchanged. Captured probe output is scoped to first-stage or rc/no-match-only output.
+- Task pill blocked lifecycle: blocked items carry reason, owner, and next_action; incomplete blocked downgrades to deferred at write/turn end/new request, complete blocked carries, fresh lists replace without stacking.
+- Minors: .get(key, None).method is unguarded, bare single-segment cd typo suggests siblings.
+
 ## 4.1-163 (versionCode 203)
 - Expected-probe pipeline producer: grep/egrep/fgrep/rg/git grep piped through benign filters (head/tail/cut/sort/uniq) exiting 1 with clean stderr under pipefail is an expected empty probe, not error class unknown or chain failure. Missing file exit 2 with stderr, negated or stderr-redirected producer, and non-benign downstream stages still flag.
 - Verification banner precision: banner names the oldest pending failing command snippet (first 60 chars) with exit code and timestamp, plus pending count, instead of generic failed shell. Non-mutating/diagnostic probe failures auto-clear after a later clean shell/write or 10+ green calls with no token overlap; unresolved mutating failures still banner with the named command. Banner not disabled, no new toggle.

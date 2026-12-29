@@ -378,4 +378,31 @@ class VerificationEvidenceTest {
                     "remember to install app.apk from sdcard later", "b"))
         assertTrue(bodyMention.any { it.status == CheckStatus.NOT_RUN })
     }
+
+    @Test fun `sticky health failures stay red through unrelated and ten reads`() {
+        val failures = listOf(
+            "service check bluetooth_manager",
+            "pgrep -af study-guard",
+            "python3 -c 'print(VERIFY_FAILED)' ; dumpsys thermalservice",
+            "dumpsys battery; echo keepalive watchdog daemon",
+        )
+        for (command in failures) {
+            var messages = exchange(command, "exit code: 1\nVERIFY_FAILED", true, "f")
+            messages += exchange("ls -la", id = "u1")
+            messages += toolExchange("write_file", "ok", false, "u2")
+            repeat(10) { i -> messages += exchange("cat notes$i.txt", id = "r$i") }
+            assertTrue(command, VerificationEvidence.collect(messages)
+                .any { it.status == CheckStatus.NOT_RUN })
+            val cleared = VerificationEvidence.collect(messages +
+                exchange(command, id = "fix"))
+            assertTrue(command, cleared.none { it.status == CheckStatus.NOT_RUN })
+        }
+    }
+    @Test fun `relevant same target success clears sticky health`() {
+        val messages = exchange("service check bluetooth_manager",
+            "exit code: 1", true, "f") +
+            exchange("service check bluetooth_manager", id = "ok")
+        assertTrue(VerificationEvidence.collect(messages)
+            .none { it.status == CheckStatus.NOT_RUN })
+    }
 }

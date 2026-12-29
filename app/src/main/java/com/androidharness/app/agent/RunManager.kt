@@ -1086,6 +1086,7 @@ class RunManager(
                         runCatchingSuspend { schedule(sid, actualConfig, lastMainInputTokens) }
                     }
                 }
+                if (!conversation.isChat) todoStore.endRun(sid)
                 mainRunningSessionIds.update { it - sid }
                 runningSessionIds.update { if (hasActiveSubagents(sid)) it else it - sid }
                 synchronized(lock) {

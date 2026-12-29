@@ -905,7 +905,14 @@ class TodoWriteTool(
                     if (status != null && (status !is JsonPrimitive || !status.isString)) {
                         throw ToolFailure("Invalid todo status. Use pending, in_progress, completed, blocked, or deferred.")
                     }
-                    TodoItem(content, parseStatus(status?.jsonPrimitive?.content))
+                    TodoItem(
+                        content,
+                        parseStatus(status?.jsonPrimitive?.content),
+                        reason = obj["reason"]?.jsonPrimitive?.content.orEmpty(),
+                        owner = obj["owner"]?.jsonPrimitive?.content.orEmpty(),
+                        nextAction = (obj["next_action"] ?: obj["nextAction"])
+                            ?.jsonPrimitive?.content.orEmpty(),
+                    )
                 }
             }
         }.onFailure { if (it is ToolFailure) throw it }

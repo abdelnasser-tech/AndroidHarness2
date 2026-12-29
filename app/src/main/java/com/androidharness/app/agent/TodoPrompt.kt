@@ -26,7 +26,13 @@ object TodoPrompt {
             append(TodoStore.MAX_ACTIVE_ITEMS).append(" items; completed history is archived at the next request, do not re-add it):\n")
             for (item in items) {
                 append("- [").append(item.status.name.lowercase()).append("] ")
-                    .append(item.content).append('\n')
+                    .append(item.content)
+                if (item.status == TodoItem.Status.BLOCKED) {
+                    append(" (reason: ").append(item.reason)
+                        .append("; owner: ").append(item.owner)
+                        .append("; next: ").append(item.nextAction).append(')')
+                }
+                append('\n')
             }
             if (carriedOver) {
                 append("Only these blocked or deferred items carried over from the previous request; ")
@@ -36,7 +42,8 @@ object TodoPrompt {
             }
             if (items.any { it.status == TodoItem.Status.BLOCKED }) {
                 append("Blocked items: recheck the stated gate/blocker against latest tool evidence; ")
-                append("if it passed or changed, update status/reason in same round, never leave stale blocked.\n")
+                append("if it passed or changed, update status/reason in same round, never leave stale blocked. ")
+                append("Blocked requires reason, owner, and next_action fields; incomplete blocked downgrades to deferred at turn end.\n")
             }
             if (roundsWithoutUpdate >= 3 && items.any { it.status.open }) {
                 // No round count in the text: a number that increments every

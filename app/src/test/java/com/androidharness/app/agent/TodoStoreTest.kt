@@ -30,9 +30,9 @@ class TodoStoreTest {
         store.setAll(items)
         assertFalse(store.carriedOver.value)
         store.beginRun("chat-a")
-        assertEquals(items.drop(2), store.todos.value)
+        assertEquals(items.drop(2).map { it.normalizedBlocked() }, store.todos.value)
         assertTrue(store.carriedOver.value)
-        store.setAll(items.drop(2))
+        store.setAll(items.drop(2).map { it.normalizedBlocked() })
         assertFalse(store.carriedOver.value)
     }
 
@@ -44,7 +44,7 @@ class TodoStoreTest {
         assertEquals("chat-b", store.owner.value)
         assertTrue(store.todos.value.isEmpty())
         assertEquals(
-            listOf(TodoItem("Private task", TodoItem.Status.BLOCKED)),
+            listOf(TodoItem("Private task", TodoItem.Status.DEFERRED)),
             store.todosFor("chat-a"),
         )
         store.beginRun("chat-a")
@@ -66,7 +66,7 @@ class TodoStoreTest {
         val reopened = TodoStore(dir)
         reopened.beginRun("chat-a")
         assertEquals(
-            listOf(TodoItem.Status.BLOCKED),
+            listOf(TodoItem.Status.DEFERRED),
             reopened.todos.value.map { it.status },
         )
         assertTrue(reopened.carriedOver.value)
@@ -146,5 +146,25 @@ class TodoStoreTest {
         assertTrue(TodoItem.Status.BLOCKED.parked)
         assertTrue(TodoItem.Status.DEFERRED.parked)
         assertFalse(TodoItem.Status.PENDING.parked)
+    }
+
+    @Test fun `blocked lifecycle requires reason owner next and downgrades`() {
+        val store = TodoStore(); store.beginRun("chat-a")
+        val complete = TodoItem("Gate", TodoItem.Status.BLOCKED,
+            "waiting approval", "user", "approve")
+        val incomplete = TodoItem("Vague", TodoItem.Status.BLOCKED)
+        val stored = store.setAll(listOf(complete, incomplete,
+            TodoItem("Done", TodoItem.Status.COMPLETED)))
+        assertEquals(TodoItem.Status.BLOCKED, stored[0].status)
+        assertEquals(TodoItem.Status.DEFERRED, stored[1].status)
+        store.endRun("chat-a")
+        store.beginRun("chat-a")
+        assertEquals(listOf("Gate", "Vague"), store.todos.value.map { it.content })
+        // Resumed/completed/abandoned: fresh list replaces, no stacking.
+        store.setAll(listOf(complete.copy(status = TodoItem.Status.COMPLETED)))
+        store.beginRun("chat-a")
+        assertTrue(store.todos.value.isEmpty())
+        store.beginRun("chat-b")
+        assertTrue(store.todos.value.isEmpty())
     }
 }

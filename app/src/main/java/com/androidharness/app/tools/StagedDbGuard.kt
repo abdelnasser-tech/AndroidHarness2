@@ -304,7 +304,7 @@ internal object ShellErrorClassifier {
             """(?:^|\n)(?:[^:\n]*:\s*)?([^\s:'"]+/[^\s:'"]*):\s*No such file or directory""",
         ).find(text)?.groupValues?.get(1)?.trim()
         val missing = quoted ?: cdMatch?.groupValues?.get(1)?.trim()
-            ?.takeIf { it.contains('/') } ?: generic?.takeIf { it.contains('/') }
+            ?.takeIf { it.isNotEmpty() } ?: generic?.takeIf { it.contains('/') }
             ?: return null
         val failedCd = cdMatch != null && quoted == null
         val segments = missing.split('/').filter { it.isNotEmpty() }

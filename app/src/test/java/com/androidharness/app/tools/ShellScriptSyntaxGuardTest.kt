@@ -565,6 +565,9 @@ class ShellScriptSyntaxGuardTest {
             org.junit.Assert.assertNull(command,
                 ShellScriptSyntaxGuard.pythonNullableNote(command))
         }
+        org.junit.Assert.assertNotNull(
+            ShellScriptSyntaxGuard.pythonNullableNote(
+                "python3 - <<'PY'\nprint(row.get('name', None).strip())\nPY"))
         // A guard that only appears after the unguarded use does not
         // silence the note (beforeUse scope).
         org.junit.Assert.assertNotNull(

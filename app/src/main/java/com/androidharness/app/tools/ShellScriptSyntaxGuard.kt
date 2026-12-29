@@ -556,7 +556,12 @@ internal object ShellScriptSyntaxGuard {
         // Chained .get with a non-null default (.get("k", "")) is
         // guarded; only a bare .get("k").method( counts.
         val chained = Regex("""\.get\s*\(([^)]*)\)\s*\.($methods)\s*\(""")
-            .findAll(command).any { "," !in it.groupValues[1] } ||
+            .findAll(command).any {
+                val args = it.groupValues[1]
+                val default = args.substringAfter(',', "").trim()
+                "," !in args || default.isEmpty() ||
+                    default in setOf("None", "null")
+            } ||
             Regex("""\[[^\]]+\]\s*\.($methods)\s*\(""").containsMatchIn(command)
         // Variable assigned from .get(...) then used unguarded.
         var varHit = false

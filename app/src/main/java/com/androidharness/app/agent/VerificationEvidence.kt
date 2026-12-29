@@ -30,6 +30,7 @@ private data class PendingFailure(
     val exitCode: Int?,
     val createdAt: Long,
     val nonMutating: Boolean,
+    val stickyHealth: Boolean = false,
     var greenAfter: Int = 0,
 )
 
@@ -66,30 +67,51 @@ internal object VerificationEvidence {
         fun snippet(text: String): String =
             text.replace(Regex("\\s+"), " ").trim().take(60)
         fun addPending(key: String, toolName: String, label: String,
-                       exitCode: Int?, createdAt: Long, nonMutating: Boolean) {
+                       exitCode: Int?, createdAt: Long, nonMutating: Boolean,
+                       stickyHealth: Boolean = false) {
             pendingFailures[key] = PendingFailure(
-                key, toolName, snippet(label), exitCode, createdAt, nonMutating)
+                key, toolName, snippet(label), exitCode, createdAt, nonMutating,
+                stickyHealth)
         }
         // Recovered diagnostic: a non-mutating probe failure clears
         // after a later clean shell/write, or after 10+ green calls
         // with no token overlap. Mutating failures never auto-clear
         // this way; they need a relevant check or exact rerun.
-        fun noteGreenSuccess(shellOrWrite: Boolean) {
+        fun noteGreenSuccess(currentIdentity: String) {
             val iterator = pendingFailures.entries.iterator()
             while (iterator.hasNext()) {
                 val pending = iterator.next().value
                 pending.greenAfter++
-                if (pending.nonMutating && (shellOrWrite || pending.greenAfter >= 10)) {
+                val exact = normalizedKey(pending.key.substringAfter(':', pending.key)) ==
+                    normalizedKey(currentIdentity) ||
+                    normalizedKey(pending.snippet) == normalizedKey(currentIdentity)
+                val relevantSuccess = exact || relevant(pending.key, currentIdentity) ||
+                    relevant(pending.snippet, currentIdentity)
+                if (pending.nonMutating && (relevantSuccess ||
+                        (!pending.stickyHealth && pending.greenAfter >= 10))) {
                     iterator.remove()
                 }
+            }
+        }
+        fun clearPendingForSuccess(identity: String) {
+            pendingFailures.entries.removeAll { (_, pending) ->
+                !pending.stickyHealth || relevant(pending.key, identity) || relevant(pending.snippet, identity) ||
+                    normalizedKey(pending.key.substringAfter(':', pending.key)) ==
+                    normalizedKey(identity)
             }
         }
         for (message in messages) {
             if (message.role != Role.TOOL) continue
             val call = message.toolCallId?.let { callQueues[it]?.removeFirstOrNull() } ?: continue
             if (!message.isError) {
-                noteGreenSuccess(call.name in edits ||
-                    call.name == "shell" || call.name == "device_owner_shell")
+                val successIdentity = if (call.name == "shell" ||
+                    call.name == "device_owner_shell") {
+                    runCatching {
+                        Json.parseToJsonElement(call.argumentsJson).jsonObject["command"]
+                            ?.jsonPrimitive?.contentOrNull
+                    }.getOrNull() ?: call.argumentsJson
+                } else call.argumentsJson
+                noteGreenSuccess(successIdentity)
             }
             if (call.name in edits) {
                 invalidate()
@@ -151,7 +173,8 @@ internal object VerificationEvidence {
                 invalidate()
                 addPending(call.name + ":" + normalizedKey(command), call.name,
                     command, exit.find(message.text)?.groupValues?.get(1)?.toIntOrNull(),
-                    message.createdAt, isNonMutatingDiagnostic(command, stages))
+                    message.createdAt, isNonMutatingDiagnostic(command, stages),
+                    isStickyHealth(command, message.text))
                 continue
             }
             val isCheck = lastCheck != null
@@ -169,7 +192,7 @@ internal object VerificationEvidence {
                 if (isLiveCheck(liveCommand)) {
                     val code = exit.find(message.text)?.groupValues?.get(1)?.toIntOrNull()
                     if (!message.isError && !masked && code == 0) {
-                        pendingFailures.clear()
+                        clearPendingForSuccess(command)
                         val key = normalizedKey(command)
                         checks.entries.removeAll { normalizedKey(it.key) == key && it.value.status != CheckStatus.PASSED }
                         checks.remove(command); checks[command] = VerificationCheck(command, CheckStatus.PASSED, ToolEvidence.id(call.id, call.name, call.argumentsJson, message.text))
@@ -216,7 +239,7 @@ internal object VerificationEvidence {
                     lastFraction.groupValues[1].toIntOrNull()?.let { it > 0 } == true &&
                     lastFraction.groupValues[1].toIntOrNull() == lastFraction.groupValues[2].toIntOrNull()
                 if (!message.isError && verifiedFraction) {
-                    pendingFailures.clear()
+                    clearPendingForSuccess(command)
                     val key = normalizedKey(command)
                     checks.entries.removeAll { normalizedKey(it.key) == key && it.value.status != CheckStatus.PASSED }
                     checks.remove(command); checks[command] = VerificationCheck(command, CheckStatus.PASSED, ToolEvidence.id(call.id, call.name, call.argumentsJson, message.text))
@@ -233,7 +256,8 @@ internal object VerificationEvidence {
                     if (message.isError) addPending(
                         call.name + ":" + normalizedKey(command), call.name,
                         command, exit.find(message.text)?.groupValues?.get(1)?.toIntOrNull(),
-                        message.createdAt, isNonMutatingDiagnostic(command, stages))
+                        message.createdAt, isNonMutatingDiagnostic(command, stages),
+                        isStickyHealth(command, message.text))
                     else pendingFailures.remove(call.name + ":" + normalizedKey(command))
                 }
                 continue
@@ -262,7 +286,7 @@ internal object VerificationEvidence {
                 else -> CheckStatus.UNKNOWN
             }
             when (status) {
-                CheckStatus.PASSED -> pendingFailures.clear()
+                CheckStatus.PASSED -> clearPendingForSuccess(command)
                 CheckStatus.FAILED -> pendingFailures.keys.removeAll { it == call.name || it.startsWith(call.name + ":") }
                 // UNKNOWN/STALE prove nothing: prior owed stays owed.
                 CheckStatus.UNKNOWN, CheckStatus.STALE -> {}
@@ -534,6 +558,7 @@ internal object VerificationEvidence {
             """\b(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|ln|dd|mkfs|mount|umount|""" +
             """kill|pkill|reboot|shutdown|install|uninstall|disable|enable|""" +
             """setprop|truncate|shred|tee)\b|""" +
+            """\bctl\.restart\b|\bsvc\b|subprocess\.run\b|""" +
             """\bpm\s+(?:install|uninstall|disable|enable|clear)\b|""" +
             """\bsettings\s+put\b|\bcontent\s+(?:insert|update|delete|call)\b|""" +
             """\bsed\s+-i\b|\bam\s+(?:start|force-stop|kill)\b|""" +
@@ -542,6 +567,15 @@ internal object VerificationEvidence {
             RegexOption.IGNORE_CASE)
         return !mutating.containsMatchIn(command)
     }
+
+    private fun isStickyHealth(command: String, output: String): Boolean =
+        Regex(
+            """\b(?:pgrep|pidof)\b|/proc/|\bservice\s+check\b|""" +
+            """\bdumpsys\s+(?:thermalservice|thermal|battery|siop)\b|""" +
+            """\b(?:keepalive|watchdog|daemon|study-guard)\b|""" +
+            """\b(?:FIX_FAILED|VERIFY_FAILED)\b|\bctl\.restart\b|""" +
+            """\bsvc\b|subprocess\.run\b""",
+            RegexOption.IGNORE_CASE).containsMatchIn(command + "\n" + output)
 
     private fun normalizedKey(command: String): String = command.trim()
         // A clean producer rerun clears a masked failure: trailing

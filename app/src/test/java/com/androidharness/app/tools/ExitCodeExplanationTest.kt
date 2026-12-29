@@ -440,4 +440,13 @@ class ExitCodeExplanationTest {
         assertTrue(note.contains("stderr is empty"))
         assertTrue(note.contains("check stdout"))
     }
+
+    @Test fun livenessGrepExit1NotExpectedProbe() {
+        assertFalse(expectedProbeExit1(
+            "ps -A | grep daemon | head -n 10", 1, "", ""))
+        assertFalse(expectedProbeExit1(
+            "dumpsys thermalservice | grep siop | head", 1, "", ""))
+        assertTrue(expectedProbeExit1(
+            "grep daemon notes.txt | head -n 10", 1, "", ""))
+    }
 }
