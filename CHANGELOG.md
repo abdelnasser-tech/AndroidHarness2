@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.1-167 (versionCode 207)
+- Missing-path errors search recursively under the nearest existing ancestor (depth 6, 2000-entry cap, noise dirs skipped): exact basename first, then same prefix+slot, then edit-distance, full relative paths capped at 10 plus omitted count, never auto-read.
+- Masked shell chain failures lead with "[chain failure] Stage k of n failed (preview), masked by final exit 0. Tool call marked failed; verification recheck queued." and the verification banner names the failed stage.
+- Binder or keyevent failure inside a loop-shaped shell command appends the automation-aborted line and Run verdict: INVALID acceptance gate, marks the result failed, launched is not progress.
+- Version collision guard script plus publish workflow step refuses a versionName/versionCode already released or on main at a different commit before Gradle runs.
+- Frozen prompt, tool schemas, ordering, descriptions, and routing untouched. No new settings.
+
 ## 4.1-166 (versionCode 206)
 - Backups exclude all media: image, video, and audio files by extension and magic bytes from chat images, workspace, plugins, and skills, plus embedded media data URIs in chat and payload text. Chat image references remain as placeholders; plugins containing media are left out whole so restore digest checks cannot break.
 - Backup hard cap is decimal: final file at most 100,000,000 bytes including encryption overhead, sizes displayed in decimal MB matching file managers. Skip summary groups excluded media count and size. No retry loop, partial files deleted.
