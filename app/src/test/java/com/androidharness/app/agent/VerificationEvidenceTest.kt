@@ -180,7 +180,7 @@ class VerificationEvidenceTest {
             .any { it.status == CheckStatus.NOT_RUN })
         val inspected = VerificationEvidence.collect(
             exchange("npm test") + exchange("pidof com.example", "exit code: 1", true, "b"))
-        assertEquals(listOf(CheckStatus.PASSED), inspected.map { it.status })
+        assertEquals(listOf(CheckStatus.PASSED, CheckStatus.NOT_RUN), inspected.map { it.status })
         // A mutating command clears only its exact same failure.
         val other = VerificationEvidence.collect(
             failed + exchange("rm -rf build/other", id = "b"))
