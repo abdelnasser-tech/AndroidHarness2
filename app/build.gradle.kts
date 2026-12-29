@@ -92,8 +92,8 @@ android {
         applicationId = "com.androidharness.app2"
         minSdk = 26
         targetSdk = 36
-      versionCode = 206
-versionName = "4.1-166"
+      versionCode = 207
+versionName = "4.1-167"
         buildConfigField("String", "GITHUB_CLIENT_ID", "\"$githubClientId\"")
         buildConfigField("boolean", "PLAY_DISTRIBUTION", (distributionChannel == "play").toString())
         // Forensics provenance: CI embeds the exact head; local builds say unknown.

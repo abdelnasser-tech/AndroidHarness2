@@ -33,6 +33,7 @@ private data class PendingFailure(
     val stickyHealth: Boolean = false,
     val relevanceText: String = key,
     var greenAfter: Int = 0,
+    val chainLabel: String? = null,
 )
 
 internal object VerificationEvidence {
@@ -72,10 +73,11 @@ internal object VerificationEvidence {
         fun addPending(key: String, toolName: String, label: String,
                        exitCode: Int?, createdAt: Long, nonMutating: Boolean,
                        stickyHealth: Boolean = false,
-                       relevanceText: String = key) {
+                       relevanceText: String = key,
+                       chainLabel: String? = null) {
             pendingFailures[key] = PendingFailure(
                 key, toolName, snippet(label), exitCode, createdAt, nonMutating,
-                stickyHealth, relevanceText)
+                stickyHealth, relevanceText, chainLabel = chainLabel)
         }
         fun sameTarget(pending: PendingFailure, identity: String): Boolean =
             normalizedKey(pending.key.substringAfter(':', pending.key)) ==
@@ -86,13 +88,20 @@ internal object VerificationEvidence {
             val markerLines = message.text.lineSequence()
                 .filter { Regex("""\b(?:FIX_FAILED|VERIFY_FAILED)\b""").containsMatchIn(it) }
                 .take(3).joinToString("\n").take(300)
+            val chain = Regex(
+                """\[chain failure\] Stage (\d+) of (\d+) failed \((.{0,60}?)\), masked by final exit 0""")
+                .find(message.text)
+            val chainLabel = chain?.let {
+                "Recheck needed: failed stage ${it.groupValues[1]}/${it.groupValues[2]} (${it.groupValues[3]})"
+            }
             addPending(toolName + ":" + normalizedKey(command), toolName, command,
                 exit.find(message.text)?.groupValues?.get(1)?.toIntOrNull(),
                 message.createdAt,
                 nonMutating = !sticky &&
                     isNonMutatingDiagnostic(command, stages, message.text),
                 stickyHealth = sticky,
-                relevanceText = command + "\n" + markerLines)
+                relevanceText = command + "\n" + markerLines,
+                chainLabel = chainLabel)
         }
         // Recovered diagnostic: a non-mutating probe failure clears
         // after a later clean shell/write, or after 10+ green calls
@@ -353,7 +362,8 @@ internal object VerificationEvidence {
             val more = if (pendingFailures.size > 1)
                 " +${pendingFailures.size - 1} more pending" else ""
             result += VerificationCheck(
-                "No verification check ran after failed ${oldest.toolName} " +
+                (oldest.chainLabel?.plus(". ") ?: "") +
+                    "No verification check ran after failed ${oldest.toolName} " +
                     "`${oldest.snippet}` ($exitText, $time)$more",
                 CheckStatus.NOT_RUN)
         }

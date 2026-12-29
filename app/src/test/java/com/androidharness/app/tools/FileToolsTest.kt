@@ -735,6 +735,17 @@ class FileToolsTest {
     }
 
     @Test
+    fun `missing shallow path surfaces nested exact basename recursively`() = runBlocking {
+        val dir = file("app/src/main/java/com/example"); dir.mkdirs()
+        dir.resolve("JsHelper.kt").writeText("class JsHelper\n")
+        repeat(11) { file("unrelated%02d.md".format(it)).writeText("x") }
+        val message = runExpectingFailure(ReadFileTool(), "path" to "JsHelper.kt")
+        assertTrue(message, message.contains(
+            "Exact basename match found (not read automatically): " +
+                "app/src/main/java/com/example/JsHelper.kt"))
+    }
+
+    @Test
     fun `missing path listing caps at ten with omitted count`() = runBlocking {
         val dir = file("many"); dir.mkdirs()
         repeat(90) { dir.resolve("f%02d.png".format(it)).writeBytes(byteArrayOf(1)) }

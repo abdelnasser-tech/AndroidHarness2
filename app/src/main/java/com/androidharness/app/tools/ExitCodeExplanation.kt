@@ -764,7 +764,14 @@ internal fun shellChainFailureNote(
     } else {
         " One of the ${stages.size} stages failed; stderr above says which."
     }
+    val chainHeader = if (masked && likely != null) {
+        val preview = stages[likely].replace(Regex("""\s+"""), " ").take(60)
+        "[chain failure] Stage ${likely + 1} of ${stages.size} failed " +
+            "($preview), masked by final exit 0. Tool call marked " +
+            "failed; verification recheck queued.\n"
+    } else ""
     return if (masked) {
+        chainHeader +
         "[chain note: exit code 0 is only the final stage's — stages joined by " +
             ";/newline run unconditionally, and stderr shows an earlier stage " +
             "failed and was masked.$stageText Output after it may be about " +

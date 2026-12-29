@@ -210,7 +210,10 @@ class ShellTool(
                     ?.let { sb.append(it).append('\n') }
             }
             if (out.isEmpty() && err.isEmpty()) sb.append("(no output)")
-            val shellOk = maskedChild == null && shellResultOk(
+            val automationVerdict = AutomationValidity.inspect(
+                rawCommand, out + "\n" + err)
+            automationVerdict?.lines?.forEach { sb.append('\n').append(it) }
+            val shellOk = automationVerdict == null && maskedChild == null && shellResultOk(
                 timedOut = res.timedOut, exitCode = res.exitCode,
                 sigpipeTruncated = sigpipeTruncated, noMatch = noMatch,
                 hasSymlinkError = hasSymlinkError,

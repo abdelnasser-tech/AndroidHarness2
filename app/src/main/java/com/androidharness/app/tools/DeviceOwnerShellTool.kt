@@ -75,9 +75,13 @@ internal fun deviceOwnerShellVerdict(
             exitCodeExplanation(exitCode, command, stderr, "/")?.let { add(it) }
         }
         chainNote?.let { add(it) }
+        AutomationValidity.inspect(command, stdout + "\n" + stderr)
+            ?.lines?.forEach { add(it) }
     }
+    val automationInvalid =
+        AutomationValidity.inspect(command, stdout + "\n" + stderr) != null
     return DeviceOwnerShellVerdict(
-        ok = !timedOut && (exitCode == 0 || noMatch || sigpipeTruncated) && !masked,
+        ok = !automationInvalid && !timedOut && (exitCode == 0 || noMatch || sigpipeTruncated) && !masked,
         notes = notes,
     )
 }

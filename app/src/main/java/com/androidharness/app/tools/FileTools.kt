@@ -171,6 +171,59 @@ internal object MissingPath {
             .map { it.first }
     }
 
+    private const val RECURSIVE_SCAN_CAP = 2000
+    private const val RECURSIVE_MAX_DEPTH = 6
+    private val recursiveSkipDirs = setOf(
+        ".git", "node_modules", "build", ".gradle", ".kotlin", ".cache",
+        "__pycache__", ".next", "target", "out",
+    )
+
+    /**
+     * Recursive closest-match search under [root] (the nearest
+     * existing ancestor, workspace root fallback) for [leaf].
+     * Bounded depth and entry cap, noise dirs skipped. Rank: exact
+     * basename first, then same prefix+slot, then closestNames score.
+     * Returns full relative paths plus entries scanned. Never reads.
+     */
+    internal fun recursiveMatches(
+        root: FsNode,
+        rootRel: String,
+        leaf: String,
+    ): Pair<List<String>, Int> {
+        val found = mutableListOf<Pair<String, Int>>()
+        var scanned = 0
+        val queue = ArrayDeque<Pair<FsNode, Int>>()
+        queue.add(root to 0)
+        while (queue.isNotEmpty() && scanned < RECURSIVE_SCAN_CAP) {
+            val (dir, depth) = queue.removeFirst()
+            val children = runCatching { dir.list() }.getOrDefault(emptyList())
+            for (child in children) {
+                if (scanned >= RECURSIVE_SCAN_CAP) break
+                scanned++
+                val isDir = runCatching { child.isDirectory }.getOrDefault(false)
+                val rel = child.relPath.ifBlank { child.name }
+                if (isDir) {
+                    if (depth < RECURSIVE_MAX_DEPTH &&
+                        child.name.lowercase() !in recursiveSkipDirs
+                    ) queue.add(child to depth + 1)
+                } else {
+                    val rank = when {
+                        child.name == leaf -> 0
+                        child.name.equals(leaf, ignoreCase = true) -> 1
+                        sameCoreNames(leaf, listOf(child.name)).isNotEmpty() -> 2
+                        else -> closestNames(leaf, listOf(child.name))
+                            .firstOrNull()?.let { 3 } ?: continue
+                    }
+                    found += rel to rank
+                }
+            }
+        }
+        val ranked = found.distinctBy { it.first }
+            .sortedWith(compareBy({ it.second }, { it.first.lowercase() }))
+            .map { it.first }
+        return ranked to scanned
+    }
+
     /**
      * Build the failure for a missing [path]. [kind] is the leading
      * noun ("File", "Path", "Directory", "Image file", "Source").
@@ -232,6 +285,30 @@ internal object MissingPath {
             if (suggestions.isNotEmpty()) {
                 sb.append("\nClosest matches in $where: ")
                     .append(suggestions.joinToString(", ") { fullPath(it) })
+            }
+            // Recursive search: a shallow wrong path (JsHelper.kt for
+            // app/src/.../JsHelper.kt) must surface the nested exact
+            // basename, not only root entries. Result text only.
+            val leaf = segments.lastOrNull().orEmpty()
+            if (leaf.isNotEmpty()) {
+                val (recursive, scanned) = recursiveMatches(dir, ancestorRel, leaf)
+                val exact = recursive.filter {
+                    it.substringAfterLast('/') == leaf
+                }
+                when {
+                    exact.size == 1 && recursive.size == 1 ->
+                        sb.append("\nFile does not exist: $path. Exact basename match found (not read automatically): ${exact.single()}.")
+                    recursive.isNotEmpty() -> {
+                        sb.append("\nFile does not exist: $path. Closest matches (recursive, basename first, not read automatically): ")
+                            .append(recursive.take(MAX_LISTED).joinToString(", "))
+                        if (recursive.size > MAX_LISTED) {
+                            sb.append(" (${recursive.size - MAX_LISTED} more omitted)")
+                        }
+                        sb.append(".")
+                    }
+                    else ->
+                        sb.append("\nFile does not exist: $path. No recursive basename or close matches found (scanned up to $scanned entries).")
+                }
             }
             if (children.isEmpty()) {
                 sb.append("\n$where is empty.")

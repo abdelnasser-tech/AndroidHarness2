@@ -108,6 +108,12 @@ jobs:
       - name: Install Vulkan shader compiler
         timeout-minutes: 10
         run: sudo apt-get update && sudo apt-get install -y glslc
+      - name: Version collision guard
+        if: ${{ inputs.publish_release }}
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/version-collision-check.sh "${{ github.repository }}"
       - name: Run unit tests
         timeout-minutes: 25
         run: ./gradlew :app:testDebugUnitTest --parallel --build-cache --stacktrace
