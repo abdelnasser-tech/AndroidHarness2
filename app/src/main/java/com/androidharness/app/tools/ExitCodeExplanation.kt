@@ -131,6 +131,10 @@ internal fun exitCodeExplanation(
     val isGrep = word in grepFamily || gitSub == "grep"
     val isDiff = word == "diff" || word == "cmp" || gitSub == "diff"
     return when {
+        (code == 1 || code == 2) && isGrep && isLivenessGrep(command) ->
+            "[exit $code = liveness grep matched nothing: the named process/service " +
+                "is absent or down, not an expected empty probe; treat the health " +
+                "check as failed until a relevant rerun passes]"
         code == 1 && isGrep && stderr.isBlank() ->
             "[exit 1 = likely no matches found: the final grep/rg stage matched " +
                 "nothing — informational, not a failure; output above from earlier " +

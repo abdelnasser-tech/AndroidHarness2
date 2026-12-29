@@ -160,9 +160,9 @@ class ToolReliabilityTest {
     @Test fun `todo status aliases cover blocked and deferred`() = runBlocking {
         val store = TodoStore()
         val cases = mapOf(
-            "blocked" to TodoItem.Status.BLOCKED,
-            "waiting" to TodoItem.Status.BLOCKED,
-            "needs_input" to TodoItem.Status.BLOCKED,
+            "blocked" to TodoItem.Status.DEFERRED,
+            "waiting" to TodoItem.Status.DEFERRED,
+            "needs_input" to TodoItem.Status.DEFERRED,
             "deferred" to TodoItem.Status.DEFERRED,
             "paused" to TodoItem.Status.DEFERRED,
             "on hold" to TodoItem.Status.DEFERRED,

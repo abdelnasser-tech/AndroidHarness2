@@ -77,7 +77,7 @@ internal object VerificationEvidence {
         // after a later clean shell/write, or after 10+ green calls
         // with no token overlap. Mutating failures never auto-clear
         // this way; they need a relevant check or exact rerun.
-        fun noteGreenSuccess(currentIdentity: String) {
+        fun noteGreenSuccess(currentIdentity: String, shellOrWrite: Boolean) {
             val iterator = pendingFailures.entries.iterator()
             while (iterator.hasNext()) {
                 val pending = iterator.next().value
@@ -88,7 +88,8 @@ internal object VerificationEvidence {
                 val relevantSuccess = exact || relevant(pending.key, currentIdentity) ||
                     relevant(pending.snippet, currentIdentity)
                 if (pending.nonMutating && (relevantSuccess ||
-                        (!pending.stickyHealth && pending.greenAfter >= 10))) {
+                        (!pending.stickyHealth && (shellOrWrite ||
+                            pending.greenAfter >= 10)))) {
                     iterator.remove()
                 }
             }
@@ -111,7 +112,8 @@ internal object VerificationEvidence {
                             ?.jsonPrimitive?.contentOrNull
                     }.getOrNull() ?: call.argumentsJson
                 } else call.argumentsJson
-                noteGreenSuccess(successIdentity)
+                noteGreenSuccess(successIdentity, call.name in edits ||
+                    call.name == "shell" || call.name == "device_owner_shell")
             }
             if (call.name in edits) {
                 invalidate()
@@ -249,6 +251,12 @@ internal object VerificationEvidence {
                 // and its failure does not owe a verification recheck.
                 val readOnlyChain = !hasOrOrBg && stages.isNotEmpty() &&
                     stages.all { shellStageReadOnlyOrHarmless(it) }
+                if (readOnlyChain && message.isError &&
+                    isStickyHealth(command, message.text)) {
+                    addPending(call.name + ":" + normalizedKey(command), call.name,
+                        command, exit.find(message.text)?.groupValues?.get(1)?.toIntOrNull(),
+                        message.createdAt, true, true)
+                }
                 if (!readOnlyChain) {
                     invalidate()
                     // Only the exact same shell command succeeding clears
