@@ -494,6 +494,10 @@ class AgentEngine(
         // A substantive report already shown this turn. A later status-only
         // extra after it is discarded, never nudged into a repeated report.
         var priorSubstantiveReport = false
+        // Harness manufactured a continuation after a substantive final
+        // (verify-on-stop or todo hygiene): a short repeat after it is
+        // suppressed so the substantive final stays last visible.
+        var postFinalContinuation = false
         // Exact prefix of the last main request actually sent this run.
         // Warm compaction replays this, extended append-only with newer
         // messages, never a rebuilt current prefix.
@@ -1177,7 +1181,7 @@ class AgentEngine(
                 // another final after the substantive report.
                 val closureFlags = todoClosureFlags(failure == null && nudge == Nudge.NONE,
                     conversation.isChat, calls, todoItems, text.toString(), userRequest,
-                    hadPriorSubstantiveReport)
+                    hadPriorSubstantiveReport, postFinalContinuation)
                 suppressStatusExtra = closureFlags and 1 != 0
                 if (closureFlags and 2 != 0) priorSubstantiveReport = true
                 // Deterministic bounded-choice card: a confident parse, or a
@@ -1281,6 +1285,8 @@ class AgentEngine(
                                 l1VerifyOnStopUsed,
                             ) ?: return@run false
                             l1VerifyOnStopUsed = true
+                            if (TodoClosure.isSubstantiveReport(text.toString(), finalCandidate = true))
+                                postFinalContinuation = true
                             pendingNudgeTail = tail
                             true
                         }
@@ -1305,6 +1311,8 @@ class AgentEngine(
                         else {
                             pendingNudgeTail = "\n\n" + TodoClosure.nudgeText(todoItems, todoClosureNudges,
                                 text.toString(), userRequest, hadPriorSubstantiveReport)
+                            if (TodoClosure.isSubstantiveReport(text.toString(), finalCandidate = true))
+                                postFinalContinuation = true
                             todoClosureNudges++
                             true
                         }
@@ -1981,12 +1989,15 @@ class AgentEngine(
         cleanFinal: Boolean, isChat: Boolean, calls: List<ToolCallData>,
         todoItems: List<TodoItem>, text: String, userRequest: String,
         hadPriorSubstantiveReport: Boolean,
+        postFinalContinuation: Boolean = false,
     ): Int {
         if (!cleanFinal) return 0
         val onlyTodo = calls.all { it.name == "todo_write" }
         var flags = 0
         if (!isChat && onlyTodo && TodoClosure.shouldSuppressStatusOnlyExtra(
                 todoItems, text, userRequest, hadPriorSubstantiveReport)) flags = flags or 1
+        if (!isChat && onlyTodo && TodoClosure.shouldSuppressPostFinalRepeat(
+                text, userRequest, hadPriorSubstantiveReport, postFinalContinuation)) flags = flags or 1
         if (TodoClosure.isSubstantiveReport(text, onlyTodo)) flags = flags or 2
         return flags
     }

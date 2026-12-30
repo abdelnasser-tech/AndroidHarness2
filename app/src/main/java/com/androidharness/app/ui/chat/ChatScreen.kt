@@ -2121,6 +2121,9 @@ private fun ChatScreenContent(
                 val turnActivities = remember(state.messages) {
                     completedTurnActivities(state.messages)
                 }
+                val visibleSubstantiveIds = remember(state.messages) {
+                    visibleSubstantiveAssistantIds(state.messages)
+                }
                 // Code feed: runs of read-only steps fold into one explore card while a turn works.
                 val codePlan = remember(state.messages, state.conversation.isChat) {
                     if (state.conversation.isChat) com.androidharness.app.agent.CodeActivityGroups.Plan.EMPTY
@@ -2500,6 +2503,7 @@ private fun ChatScreenContent(
                                 val canRewind = message.turnId != null &&
                                     message.turnId in state.turnsWithCheckpoints
                                 val isTurnFinal = message.id == turnFinalAssistantIds[message.turnId]
+                                val isVisibleSubstantive = message.id in visibleSubstantiveIds
                                 val isTurnRunning = state.busy && (message.turnId == state.currentTurnId ||
                                     (state.currentTurnId == null && message.turnId == state.messages.lastOrNull { it.turnId != null }?.turnId))
                                 if (state.conversation.isChat) {
@@ -2512,7 +2516,7 @@ private fun ChatScreenContent(
                                     }
                                     // Progress prose stays in the chronological disclosure; only the answer renders here.
                                     val answerItemIndex = nextItemIndex
-                                    if (message.text.isNotBlank() && message.toolCalls.isEmpty() && (isTurnFinal || message.turnId == null)) indexedItem(key = "chat-$messageKey-answer", contentType = ChatListContentType.AssistantText) {
+                                    if (message.text.isNotBlank() && message.toolCalls.isEmpty() && (isTurnFinal || isVisibleSubstantive || message.turnId == null)) indexedItem(key = "chat-$messageKey-answer", contentType = ChatListContentType.AssistantText) {
                                         val headingAnchors = remember(message.text) { com.androidharness.app.ui.chat.components.HeadingAnchors() }
                                         Column(Modifier.onGloballyPositioned { headingAnchors.root = it }, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                             val replyText = remember(message.text) { com.androidharness.app.core.response.ChatRichResponse.normalize(message.text) }
@@ -2627,7 +2631,7 @@ private fun ChatScreenContent(
                                 val activity = turnActivities[message.turnId].orEmpty()
                                 val isSearchTurn = activeFindId != null && message.turnId == searchTurnId
                                 val hasFinishedActivity = !isTurnRunning && !isSearchTurn && activity.isNotEmpty()
-                                if (hasFinishedActivity && !isTurnFinal) continue
+                                if (hasFinishedActivity && !isTurnFinal && !isVisibleSubstantive) continue
                                 if (!hasFinishedActivity && message.id !in codePlan.foldedThinking && (message.thinking.isNotBlank() || (message.generation.reasoningTokens ?: 0) > 0)) {
                                     indexedItem(key = "message-$messageKey-thinking", contentType = ChatListContentType.Thinking) {
                                         Box(Modifier.animateItem(fadeInSpec = fastEffectsSpec(), placementSpec = null, fadeOutSpec = null)) {
@@ -2683,7 +2687,7 @@ private fun ChatScreenContent(
                                                         modifier = Modifier.padding(top = 8.dp),
                                                     )
                                                 }
-                                                if (hasFinishedActivity) {
+                                                if (hasFinishedActivity && isTurnFinal) {
                                                     val userAt = turnFirstUserTimes[message.turnId]
                                                     Box(Modifier.padding(top = 18.dp)) {
                                                         TurnActivityCard(

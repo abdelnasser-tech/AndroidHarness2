@@ -112,7 +112,19 @@ internal object HarnessTailCommitter {
         val userText = messages.lastOrNull { it.role == Role.USER && !it.ephemeral }?.text.orEmpty().lowercase()
         val assistantText = turn.lastOrNull { it.role == Role.ASSISTANT && it.text.isNotBlank() }?.text.orEmpty()
         val a = assistantText.lowercase()
-        val toolText = turn.filter { it.role == Role.TOOL }.joinToString("\n") { it.text }.lowercase()
+        // Historical reads (recall, skill_view, memory) quote old
+        // incidents verbatim; their text is not current-turn evidence.
+        // Dec 30, 2026: a recalled mistake log containing the words
+        // "syntax error" and "unverified" fired verify-on-stop after a
+        // substantive final, buying a verification round and a short
+        // status repeat that buried the real answer.
+        fun toolName(message: ChatMessage): String =
+            message.toolName ?: message.toolCallId?.let { callsById[it]?.name }.orEmpty()
+        val relevantTools = setOf("shell", "device_owner_shell", "read_file", "grep",
+            "search_files", "list_files", "write_file", "edit_file", "multi_edit",
+            "apply_patch", "move_file", "delete_file", "file_restore", "create_dir")
+        val toolText = turn.filter { it.role == Role.TOOL && toolName(it) in relevantTools }
+            .joinToString("\n") { it.text }.lowercase()
         val diagnosticQuestion = listOf("why", "what caused", "diagnose", "check", "investigate", "read-only", "read only")
             .any { it in userText }
         val approved = listOf("approve", "approved", "go ahead", "fix it", "apply", "reset it", "do it")
@@ -172,8 +184,20 @@ internal object HarnessTailCommitter {
         fun isTrigger(message: ChatMessage): Boolean {
             if (message.role != Role.TOOL) return false
             val name = toolName(message)
-            return (message.isError && (name == "shell" || name == "device_owner_shell" || name in editTools)) ||
-                l1VerificationNudge(message.text) != null
+            // Only current work tools trigger. A failed remember, a
+            // recalled historical log, or a loaded skill quoting old
+            // errors is not unverified work (Dec 30, 2026).
+            if (name != "shell" && name != "device_owner_shell" && name !in editTools) return false
+            return message.isError || l1VerificationNudge(message.text) != null
+        }
+        fun recoveredAfter(index: Int): Boolean {
+            val trigger = turn[index]
+            val name = toolName(trigger)
+            if (!trigger.isError) return false
+            return turn.drop(index + 1).any {
+                it.role == Role.TOOL && !it.isError && toolName(it) == name &&
+                    (name !in setOf("shell", "device_owner_shell") || "exit code: 0" in it.text.lowercase())
+            }
         }
         fun isVerification(message: ChatMessage): Boolean {
             if (message.role != Role.TOOL || message.isError) return false
@@ -190,11 +214,15 @@ internal object HarnessTailCommitter {
         val triggerIndex = turn.indexOfLast(::isTrigger)
         val audit = claimAuditNotes(messages, turn, callsById)
         if (triggerIndex < 0 && audit.isEmpty()) return null
+        if (triggerIndex >= 0 && recoveredAfter(triggerIndex) && audit.isEmpty()) return null
         if (triggerIndex >= 0 && turn.drop(triggerIndex + 1).any(::isVerification) && audit.isEmpty()) return null
         val l1 = (if (triggerIndex >= 0) l1VerificationNudge(turn[triggerIndex].text) else null)
             ?: "Last tool output needs verification before concluding."
         val auditText = if (audit.isEmpty()) "" else " Claim audit: " + audit.joinToString(" ")
-        return "\n\nVerify-on-stop: $l1$auditText Run exactly one bounded verification check now, then finish with its result. Do not loop; if it fails or budget ends, report that plainly."
+        return "\n\nVerify-on-stop: $l1$auditText Run exactly one bounded verification check now. " +
+            "If it confirms the delivered final, end with no text or one line leading with the substantive outcome; " +
+            "never replace the delivered final with a short status repeat. If it fails or contradicts the final, " +
+            "lead with the correction. Do not loop."
     }
 
     /**

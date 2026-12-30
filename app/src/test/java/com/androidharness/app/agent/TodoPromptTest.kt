@@ -254,4 +254,21 @@ class TodoClosureTest {
         assertTrue(afterReport.contains("do not repeat it"))
         assertTrue(afterReport.contains("leading with that substance"))
     }
+
+    @Test fun `short repeat after post-final continuation is suppressed correction shows`() {
+        val repeat = "Verified at 1:42 PM: DroidDeck remains locked (suspended=true). " +
+            "Goal 30, daily 0, lock still active, and Komikku, Joey, AyuGram, and Instagram all remain LOCKED."
+        assertTrue(TodoClosure.shouldSuppressPostFinalRepeat(repeat, "update your rules",
+            priorSubstantiveReport = true, postFinalContinuation = true))
+        assertFalse(TodoClosure.shouldSuppressPostFinalRepeat(
+            "Correction: verification failed, DroidDeck is not locked.", "update your rules",
+            priorSubstantiveReport = true, postFinalContinuation = true))
+        assertFalse(TodoClosure.shouldSuppressPostFinalRepeat(repeat, "update your rules",
+            priorSubstantiveReport = true, postFinalContinuation = false))
+        assertFalse(TodoClosure.shouldSuppressPostFinalRepeat(repeat, "update your rules",
+            priorSubstantiveReport = false, postFinalContinuation = true))
+        assertFalse(TodoClosure.shouldSuppressPostFinalRepeat(repeat, "status?",
+            priorSubstantiveReport = true, postFinalContinuation = true))
+    }
+
 }

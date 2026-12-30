@@ -47,4 +47,25 @@ class TurnActivityTest {
             ChatMessage(Role.ASSISTANT, text = "Hello", turnId = "a"),
         ))["a"].orEmpty().isEmpty())
     }
+
+    @Test
+    fun `substantive final before short repeat stays visible outside activity`() {
+        val substantive = ChatMessage(Role.ASSISTANT, id = "final1", turnId = "a", text =
+            "You are right. Rules updated permanently: pushback and refusal first for any " +
+            "unlock outside accepted proof, live lock values named, proof path offered. " +
+            "DroidDeck re-locked and verified suspended=true, goal 30, daily 0, lock active.")
+        val repeat = ChatMessage(Role.ASSISTANT, id = "final2", turnId = "a",
+            text = "Verified at 1:42 PM: DroidDeck remains locked.")
+        val messages = listOf(
+            ChatMessage(Role.USER, text = "update rules", turnId = "a"),
+            ChatMessage(Role.ASSISTANT, id = "work", turnId = "a",
+                toolCalls = listOf(ToolCallData("one", "shell", "{}"))),
+            substantive, repeat,
+        )
+        assertEquals(setOf("final1"), visibleSubstantiveAssistantIds(messages))
+        val activity = completedTurnActivities(messages)["a"].orEmpty()
+        assertTrue(activity.none { it.text.contains("Rules updated permanently") })
+        assertTrue(activity.any { it.toolCalls.isNotEmpty() })
+    }
+
 }

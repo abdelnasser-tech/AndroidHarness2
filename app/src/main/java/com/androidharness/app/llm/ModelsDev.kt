@@ -399,6 +399,16 @@ object ModelsDev {
                     if (!resp.isSuccessful) return@withContext "HTTP ${resp.code}"
                     val body = resp.body?.string() ?: return@withContext "Empty response"
                     val parsed = parse(body)
+                    // Disk first, atomically: temp file plus rename, so
+                    // process death after publish cannot leave a stale
+                    // catalog on disk, and a torn write never replaces
+                    // the good cache (4.1-170). No lock held during IO.
+                    val tmp = File(file.parentFile, file.name + ".tmp")
+                    tmp.writeText(body)
+                    if (!tmp.renameTo(file)) {
+                        file.writeText(body)
+                        tmp.delete()
+                    }
                     // Same lock loadCached() publishes under: the
                     // generation bump, entries swap, and publish are
                     // one atomic step, so a concurrent cached load
@@ -409,7 +419,6 @@ object ModelsDev {
                         entries = parsed.entries
                         publish(parsed.providers)
                     }
-                    file.writeText(body)
                     null
                 }
             } catch (e: Exception) {

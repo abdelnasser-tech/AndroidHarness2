@@ -158,4 +158,28 @@ class L1VerifyOnStopTest {
         val many = HarnessTailCommitter.loadedSkillsLine((1..30).map { "s$it" })!!
         assertTrue(many.contains("(+6 more)"))
     }
+
+    @Test fun dec30HistoricalRecallAndRecoveredRememberDoNotFireVerifyOnStop() {
+        val messages = turn(
+            tool("1", "shell", "exit code: 0\nDroidDeck flag after: suspended=true"),
+            tool("2", "remember", "Memory changed or previous_text is missing.", error = true),
+            tool("3", "recall", "## 2026-12-25 chat-review: SNI loader syntax error, unverified claim"),
+            tool("4", "remember", "Memory updated."),
+        ) + ChatMessage(role = Role.ASSISTANT, text =
+            "You are right. Rules updated permanently: pushback and refusal first for any " +
+            "unlock outside accepted proof. DroidDeck re-locked, verified suspended=true, " +
+            "goal 30, daily 0, lock still active, other blocked apps remain locked.")
+        assertNull(HarnessTailCommitter.verifyOnStopTail(messages, enabled = true, alreadyUsed = false))
+    }
+
+    @Test fun recoveredShellFailureDoesNotFireVerifyOnStop() {
+        val messages = turn(
+            tool("1", "shell", "exit code: 1\nsyntax error", error = true),
+            tool("2", "shell", "exit code: 0\nall good"),
+        )
+        assertNull(HarnessTailCommitter.verifyOnStopTail(messages, enabled = true, alreadyUsed = false))
+        val unrecovered = turn(tool("1", "shell", "exit code: 1\nsyntax error", error = true))
+        assertNotNull(HarnessTailCommitter.verifyOnStopTail(unrecovered, enabled = true, alreadyUsed = false))
+    }
+
 }

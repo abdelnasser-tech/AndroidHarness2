@@ -3238,6 +3238,8 @@ class CacheKeepaliveTest {
         assertEquals("interval", keepaliveGapRule(15, 15, "dense", 10))
         assertEquals("dense", keepaliveGapRule(15, 0, "dense", 10))
         assertEquals("sparseUser", keepaliveGapRule(45, 0, "ladder", 45))
+        assertEquals("sparseUser", keepaliveGapRule(25, 25, "interval", 25))
+        assertEquals("ladder", keepaliveGapRule(25, 20, "ladder", 10))
         assertEquals("carried", keepaliveGapRule(18, 15, "dense", 10))
         assertEquals("unknown", keepaliveGapRule(-1, 15, "dense", 10))
     }

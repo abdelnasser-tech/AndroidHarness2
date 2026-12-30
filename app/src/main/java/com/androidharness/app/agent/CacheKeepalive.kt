@@ -1786,8 +1786,10 @@ internal fun keepaliveGapRule(
 ): String = when {
     scheduledGapMin < 0 -> "unknown"
     phaseAtSend == "protect" -> "protect"
-    configuredIntervalMin >= 30 &&
-        scheduledGapMin == configuredIntervalMin -> "sparseUser"
+    scheduledGapMin == configuredIntervalMin &&
+        (configuredIntervalMin >= 30 ||
+            (configuredIntervalMin > CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES &&
+                phaseAtSend !in setOf("ladder", "dense", "protect"))) -> "sparseUser"
     scheduledGapMin in CacheKeepalivePolicy.PROBE_LADDER_MINUTES &&
         scheduledGapMin != intervalBeforePingMin -> "ladder"
     scheduledGapMin == intervalBeforePingMin &&
@@ -3049,10 +3051,10 @@ class CacheKeepaliveManager(
             // Not-eligible gate vs transient-not-rearmed
             // registration bug vs no record at all.
             "keepaliveArm=${keepaliveArmDiagnostic(record)}",
-            "keepalivePingRoutingKeyHash=${record.lastPingRoutingKeyHash.take(16)}",
-            "keepalivePingParamsHash=${record.lastPingParamsHash.take(16)}",
-            "keepalivePingParamsNormalizedHash=${record.lastPingParamsNormalizedHash.take(16)}",
-            "keepalivePingEndpointHash=${record.lastPingEndpointHash.take(16)}",
+            "keepalivePingRoutingKeyHash=${record.lastPingRoutingKeyHash}",
+            "keepalivePingParamsHash=${record.lastPingParamsHash}",
+            "keepalivePingParamsNormalizedHash=${record.lastPingParamsNormalizedHash}",
+            "keepalivePingEndpointHash=${record.lastPingEndpointHash}",
             "keepaliveGapRule=${record.lastGapRule.ifEmpty { "unknown" }}",
             "keepalivePhaseAtSend=${record.lastPhaseAtSend.ifEmpty { "unknown" }}",
             "keepaliveIntervalBeforePingMin=${record.lastIntervalBeforePingMin}",

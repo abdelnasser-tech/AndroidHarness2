@@ -443,7 +443,12 @@ internal fun TurnActivityCard(
             },
             title = if (failedCount > 0) uiContext.getString(R.string.ui_work_summary_failed, (failedCount).toString())
                 else uiContext.getString(R.string.ui_work_summary),
-            subtitle = workedLabel.takeIf { it.isNotBlank() }?.let { uiContext.getString(R.string.ui_worked_for, it) },
+            subtitle = listOfNotNull(
+                workedLabel.takeIf { it.isNotBlank() }?.let { uiContext.getString(R.string.ui_worked_for, it) },
+                if (!expanded) uiContext.getString(R.string.ui_expand_activity) else null,
+                calls.filter { results[it.id]?.isError == true }.map { it.name }.distinct()
+                    .takeIf { it.isNotEmpty() }?.joinToString(", "),
+            ).joinToString(" · ").takeIf { it.isNotBlank() },
             trailing = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     var copyMenu by remember { mutableStateOf(false) }

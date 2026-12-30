@@ -160,6 +160,33 @@ object TodoClosure {
      * user already has the outcome, and a send-back would only buy a
      * repeated report at full request cost.
      */
+    /**
+     * Short repeat after a harness-manufactured post-final continuation
+     * (verify-on-stop or todo hygiene). The substantive final already
+     * stands; a brief confirmation adds nothing and buries it as the
+     * last visible message (Dec 30, 2026: full final, verification
+     * round, two-line status repeat). Corrections, failures, and
+     * blockers still show. User-asked status still shows.
+     */
+    fun shouldSuppressPostFinalRepeat(
+        finalText: String,
+        userRequest: String,
+        priorSubstantiveReport: Boolean,
+        postFinalContinuation: Boolean,
+    ): Boolean {
+        if (!priorSubstantiveReport || !postFinalContinuation) return false
+        if (userAskedStatus(userRequest)) return false
+        val body = finalText.trim()
+        if (body.isEmpty() || body.length >= 600) return false
+        val lower = body.lowercase()
+        val correction = listOf(
+            "correction", "actually", "was wrong", "is wrong", "failed", "failure",
+            "error", "blocked", "unverified", "not verified", "did not", "does not",
+            "still broken", "contradict", "revert", "undo",
+        ).any { it in lower }
+        return !correction
+    }
+
     fun shouldSuppressStatusOnlyExtra(
         items: List<TodoItem>,
         finalText: String,
