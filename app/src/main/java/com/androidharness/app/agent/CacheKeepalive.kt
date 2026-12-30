@@ -1786,13 +1786,13 @@ internal fun keepaliveGapRule(
 ): String = when {
     scheduledGapMin < 0 -> "unknown"
     phaseAtSend == "protect" -> "protect"
+    configuredIntervalMin >= 30 &&
+        scheduledGapMin == configuredIntervalMin -> "sparseUser"
     scheduledGapMin in CacheKeepalivePolicy.PROBE_LADDER_MINUTES &&
         scheduledGapMin != intervalBeforePingMin -> "ladder"
     scheduledGapMin == intervalBeforePingMin &&
         intervalBeforePingMin > 0 -> "interval"
     scheduledGapMin == CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES -> "dense"
-    configuredIntervalMin >= 30 &&
-        scheduledGapMin == configuredIntervalMin -> "sparseUser"
     else -> "carried"
 }
 
