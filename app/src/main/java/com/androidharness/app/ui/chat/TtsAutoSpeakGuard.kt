@@ -24,6 +24,8 @@ internal object TtsAutoSpeakGuard {
         val seeded: Boolean = false,
         val knownIds: Set<String> = emptySet(),
         val watermarkMs: Long = 0L,
+        /** First loaded-but-empty emission time; 0 = none seen. */
+        val emptyLoadedAtMs: Long = 0L,
     )
 
     data class Decision(val state: State, val speakIds: List<String>)
@@ -34,6 +36,7 @@ internal object TtsAutoSpeakGuard {
         sessionId: String?,
         isLoadingMessages: Boolean,
         messages: List<ChatMessage>,
+        nowMs: Long = System.currentTimeMillis(),
     ): Decision {
         if (!enabled) {
             return Decision(State(sessionId = sessionId, enabled = false), emptyList())
@@ -48,10 +51,39 @@ internal object TtsAutoSpeakGuard {
         val ids = messages.mapNotNull { it.id }.toSet()
         val maxCreatedAt = messages.maxOfOrNull { it.createdAt } ?: 0L
         if (!base.seeded) {
-            val seeded = !isLoadingMessages
+            // Loaded but empty: restored history may still be on
+            // its way, so seeding must not complete at watermark 0
+            // (4.1-169). Remember when the empty emission landed;
+            // messages created at or before it are history, a reply
+            // created after it in a genuinely new chat still speaks.
+            if (!isLoadingMessages && messages.isEmpty()) {
+                return Decision(
+                    base.copy(
+                        emptyLoadedAtMs = if (base.emptyLoadedAtMs > 0) {
+                            base.emptyLoadedAtMs
+                        } else nowMs,
+                    ),
+                    emptyList(),
+                )
+            }
+            if (!isLoadingMessages && base.emptyLoadedAtMs > 0) {
+                val speak = messages.filter {
+                    it.id != null && it.role == Role.ASSISTANT &&
+                        it.toolCallId == null && it.text.isNotBlank() &&
+                        it.createdAt > base.emptyLoadedAtMs
+                }.mapNotNull { it.id }
+                return Decision(
+                    base.copy(
+                        seeded = true,
+                        knownIds = base.knownIds + ids,
+                        watermarkMs = maxOf(base.watermarkMs, maxCreatedAt),
+                    ),
+                    speak,
+                )
+            }
             return Decision(
                 base.copy(
-                    seeded = seeded,
+                    seeded = !isLoadingMessages,
                     knownIds = base.knownIds + ids,
                     watermarkMs = maxOf(base.watermarkMs, maxCreatedAt),
                 ),

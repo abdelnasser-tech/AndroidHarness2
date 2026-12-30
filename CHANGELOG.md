@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.1-169 (versionCode 209)
+- Cache double-cold diagnostics (Dec 30, 2026: ping cold 0/495,494, main cold 0/497,815 seven minutes later, identity all same): code proves the ping replays the exact main prefix, routing class, and params except the 16-token output cap, and prefixExact read 0 only because deduped=1, while the main serializer dedupes the same way. prefixExact no longer breaks on dedupe. Problem rows now carry ping routing-key, params, params-normalized, and endpoint hashes beside the main hashes, plus gapRule, phaseAtSend, intervalBeforePingMin, and configuredIntervalMin naming why the scheduled gap was 20m against a 10m setting. Diagnostic fields only, never on the wire. Keepalive caps, intervals, and budget unchanged; the miss itself reads provider-side eviction or cold routing.
+- ttsAlwaysSpeak empty-chat edge: a loaded-but-empty emission no longer completes seeding at watermark 0, so restored history arriving after it stays silent, while a first reply created after the empty emission in a genuinely new chat still speaks.
+- models.dev refresh publishes under the same lock as the cached load: generation bump, entries swap, and publish are atomic.
+- Frozen prompt, tool schemas, ordering, descriptions, and routing untouched. No new settings.
+
 ## 4.1-168 (versionCode 208)
 - Cold-start deferral: the models.dev catalog loads off the main thread (shipped thinking table covers the gap, revision flow republishes), and the foreground burst is staggered after the first frame: keepalive recovery and backup migration at 1s off main, MCP warm-up at 2s, 9Router update check at 6s (server autostart stays immediate), app update check at 8s, managed-component checks at 10s, plugin check at 15s. Shizuku refresh runs off the main thread. Nothing removed; every check still runs automatically.
 - Cold-start timing logs under AH2Startup logcat tag: container construction, buildKeys, installKeysAndSafetySecret, buildAppDatabase, models-dev catalog load, first activity resume.

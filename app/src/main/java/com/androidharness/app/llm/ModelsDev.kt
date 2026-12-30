@@ -399,10 +399,17 @@ object ModelsDev {
                     if (!resp.isSuccessful) return@withContext "HTTP ${resp.code}"
                     val body = resp.body?.string() ?: return@withContext "Empty response"
                     val parsed = parse(body)
-                    synchronized(this@ModelsDev) { loadGeneration++ }
+                    // Same lock loadCached() publishes under: the
+                    // generation bump, entries swap, and publish are
+                    // one atomic step, so a concurrent cached load
+                    // can never interleave and republish stale data
+                    // over the fresh catalog (4.1-169).
+                    synchronized(this@ModelsDev) {
+                        loadGeneration++
+                        entries = parsed.entries
+                        publish(parsed.providers)
+                    }
                     file.writeText(body)
-                    entries = parsed.entries
-                    publish(parsed.providers)
                     null
                 }
             } catch (e: Exception) {

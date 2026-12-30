@@ -1769,7 +1769,32 @@ internal fun keepaliveFullPrefixHash(
 internal fun keepalivePrefixExact(record: KeepaliveRecord): Boolean =
     record.lastInputTokens > 0 && record.lastPrefixHash.isNotEmpty() &&
         record.lastMismatchBucket == "none" &&
-        record.lastFirstDiffOffset < 0 && record.lastDedupedCount == 0
+        record.lastFirstDiffOffset < 0
+// Deduped count no longer breaks exact: the main serializer dedupes
+// duplicate Responses items the same way, so a deduped ping prefix
+// is the main wire prefix. Dec 30, 2026 double-cold read
+// prefixExact=0 with firstDiff=-1 bucket=none purely from
+// deduped=1, hiding that the ping was exact and the miss was
+// provider-side eviction or cold routing (4.1-169).
+
+/** Why the last ping gap was what it was, bounded token. */
+internal fun keepaliveGapRule(
+    scheduledGapMin: Int,
+    intervalBeforePingMin: Int,
+    phaseAtSend: String,
+    configuredIntervalMin: Int,
+): String = when {
+    scheduledGapMin < 0 -> "unknown"
+    phaseAtSend == "protect" -> "protect"
+    scheduledGapMin in CacheKeepalivePolicy.PROBE_LADDER_MINUTES &&
+        scheduledGapMin != intervalBeforePingMin -> "ladder"
+    scheduledGapMin == intervalBeforePingMin &&
+        intervalBeforePingMin > 0 -> "interval"
+    scheduledGapMin == CacheKeepalivePolicy.DENSE_INTERVAL_MINUTES -> "dense"
+    configuredIntervalMin >= 30 &&
+        scheduledGapMin == configuredIntervalMin -> "sparseUser"
+    else -> "carried"
+}
 
 internal fun keepaliveRecentFullPrefixMatch(
     record: KeepaliveRecord,
@@ -2268,6 +2293,15 @@ internal data class KeepaliveRecord(
     val lastPingStartedAt: Long = 0L,
     val lastPingFinishedAt: Long = 0L,
     val lastProviderRequestId: String = "",
+    /** Ping vs main identity hashes (16 hex), diagnostic only. */
+    val lastPingRoutingKeyHash: String = "",
+    val lastPingParamsHash: String = "",
+    val lastPingParamsNormalizedHash: String = "",
+    val lastPingEndpointHash: String = "",
+    val lastGapRule: String = "",
+    val lastPhaseAtSend: String = "",
+    val lastIntervalBeforePingMin: Int = -1,
+    val lastConfiguredIntervalMin: Int = -1,
 ) {
     fun status(): CacheKeepaliveStatus = CacheKeepaliveStatus(
         state = state, sessionId = sessionId, model = model, pingsSent = pingsSent,
@@ -2326,6 +2360,14 @@ internal data class KeepaliveRecord(
         put("lastPingStartedAt", lastPingStartedAt)
         put("lastPingFinishedAt", lastPingFinishedAt)
         put("lastProviderRequestId", lastProviderRequestId)
+        put("lastPingRoutingKeyHash", lastPingRoutingKeyHash)
+        put("lastPingParamsHash", lastPingParamsHash)
+        put("lastPingParamsNormalizedHash", lastPingParamsNormalizedHash)
+        put("lastPingEndpointHash", lastPingEndpointHash)
+        put("lastGapRule", lastGapRule)
+        put("lastPhaseAtSend", lastPhaseAtSend)
+        put("lastIntervalBeforePingMin", lastIntervalBeforePingMin)
+        put("lastConfiguredIntervalMin", lastConfiguredIntervalMin)
     }
     companion object {
         fun fromJson(o: org.json.JSONObject): KeepaliveRecord? {
@@ -2400,6 +2442,14 @@ internal data class KeepaliveRecord(
                 lastPingStartedAt = o.optLong("lastPingStartedAt").coerceAtLeast(0L),
                 lastPingFinishedAt = o.optLong("lastPingFinishedAt").coerceAtLeast(0L),
                 lastProviderRequestId = raw("lastProviderRequestId"),
+                lastPingRoutingKeyHash = raw("lastPingRoutingKeyHash"),
+                lastPingParamsHash = raw("lastPingParamsHash"),
+                lastPingParamsNormalizedHash = raw("lastPingParamsNormalizedHash"),
+                lastPingEndpointHash = raw("lastPingEndpointHash"),
+                lastGapRule = raw("lastGapRule"),
+                lastPhaseAtSend = raw("lastPhaseAtSend"),
+                lastIntervalBeforePingMin = o.optInt("lastIntervalBeforePingMin", -1),
+                lastConfiguredIntervalMin = o.optInt("lastConfiguredIntervalMin", -1),
             )
         }
     }
@@ -2999,6 +3049,14 @@ class CacheKeepaliveManager(
             // Not-eligible gate vs transient-not-rearmed
             // registration bug vs no record at all.
             "keepaliveArm=${keepaliveArmDiagnostic(record)}",
+            "keepalivePingRoutingKeyHash=${record.lastPingRoutingKeyHash.take(16)}",
+            "keepalivePingParamsHash=${record.lastPingParamsHash.take(16)}",
+            "keepalivePingParamsNormalizedHash=${record.lastPingParamsNormalizedHash.take(16)}",
+            "keepalivePingEndpointHash=${record.lastPingEndpointHash.take(16)}",
+            "keepaliveGapRule=${record.lastGapRule.ifEmpty { "unknown" }}",
+            "keepalivePhaseAtSend=${record.lastPhaseAtSend.ifEmpty { "unknown" }}",
+            "keepaliveIntervalBeforePingMin=${record.lastIntervalBeforePingMin}",
+            "keepaliveConfiguredIntervalMin=${record.lastConfiguredIntervalMin}",
         ) + keepaliveStopErrorFields(record.detail, record.priorDetail))
             .joinToString(";")
     }
@@ -4073,6 +4131,12 @@ class CacheKeepaliveManager(
         // from keepalive worker; -1 = unavailable, tools hash below
         // still identifies the exact frozen tool set pinged.
         val pendingSchemaCount = -1
+        val pingHashes = PromptCachePolicy.diagnosticHashes(
+            current, options, systemPrompt, tools)
+        val intervalBeforePingMin = record.currentIntervalMinutes
+        val gapRule = keepaliveGapRule(
+            scheduledGapMin, intervalBeforePingMin, phaseAtSend,
+            settings.cacheKeepaliveIntervalMinutes)
         record = record.copy(
             state = "pinging", nextPingAt = 0L,
             pingStartedAt = System.currentTimeMillis(),
@@ -4085,7 +4149,7 @@ class CacheKeepaliveManager(
             sessionId, systemPrompt, tools, pingMessages,
             identity = current.type.name + "|" + current.baseUrl + "|" + current.model,
             kind = "keepalive",
-            hashes = PromptCachePolicy.diagnosticHashes(current, options, systemPrompt, tools),
+            hashes = pingHashes,
             identityInputs = CachePrefixLogger.RequestIdentity(
                 headersHash = PromptCachePolicy.headersHash(current),
                 headersOrderHash = PromptCachePolicy.headersOrderHash(current),
@@ -4498,6 +4562,14 @@ class CacheKeepaliveManager(
             lastPingStartedAt = record.pingStartedAt,
             lastPingFinishedAt = pingFinishedAt,
             lastProviderRequestId = "",
+            lastPingRoutingKeyHash = pingHashes.keyHash,
+            lastPingParamsHash = pingHashes.paramsHash,
+            lastPingParamsNormalizedHash = pingHashes.paramsNormalizedHash,
+            lastPingEndpointHash = pingSnapshot.endpointHash,
+            lastGapRule = gapRule,
+            lastPhaseAtSend = phaseAtSend,
+            lastIntervalBeforePingMin = intervalBeforePingMin,
+            lastConfiguredIntervalMin = settings.cacheKeepaliveIntervalMinutes,
             // Session-persisted working strip: survives even if the
             // shared registry entry expires mid-idle-period.
             cacheStrip = maxOf(record.cacheStrip, options.cacheStrip),

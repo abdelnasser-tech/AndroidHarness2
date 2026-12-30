@@ -88,6 +88,50 @@ class TtsAutoSpeakGuardTest {
     }
 
     @Test
+    fun emptyLoadedEmissionThenHistoryDoesNotSpeak() {
+        // Loaded empty first, restored history arrives after.
+        var decision = TtsAutoSpeakGuard.onEmission(
+            TtsAutoSpeakGuard.State(), enabled = true, sessionId = "s1",
+            isLoadingMessages = false, messages = emptyList(), nowMs = 1_000,
+        )
+        assertTrue(decision.speakIds.isEmpty())
+        assertTrue(!decision.state.seeded)
+        decision = TtsAutoSpeakGuard.onEmission(
+            decision.state, enabled = true, sessionId = "s1",
+            isLoadingMessages = false,
+            messages = listOf(user("u1", 100), assistant("a1", 200)),
+            nowMs = 1_100,
+        )
+        assertTrue(decision.speakIds.isEmpty())
+        assertTrue(decision.state.seeded)
+        // A genuinely new reply after seeding speaks.
+        decision = TtsAutoSpeakGuard.onEmission(
+            decision.state, enabled = true, sessionId = "s1",
+            isLoadingMessages = false,
+            messages = listOf(
+                user("u1", 100), assistant("a1", 200),
+                user("u2", 1_200), assistant("a2", 1_300)),
+            nowMs = 1_400,
+        )
+        assertEquals(listOf("a2"), decision.speakIds)
+    }
+
+    @Test
+    fun genuinelyEmptyNewChatFirstReplySpeaks() {
+        var decision = TtsAutoSpeakGuard.onEmission(
+            TtsAutoSpeakGuard.State(), enabled = true, sessionId = "s1",
+            isLoadingMessages = false, messages = emptyList(), nowMs = 1_000,
+        )
+        decision = TtsAutoSpeakGuard.onEmission(
+            decision.state, enabled = true, sessionId = "s1",
+            isLoadingMessages = false,
+            messages = listOf(user("u1", 1_100), assistant("a1", 1_200)),
+            nowMs = 1_300,
+        )
+        assertEquals(listOf("a1"), decision.speakIds)
+    }
+
+    @Test
     fun sessionSwitchReseeds() {
         val seeded = TtsAutoSpeakGuard.onEmission(
             TtsAutoSpeakGuard.State(), enabled = true, sessionId = "s1",

@@ -3216,7 +3216,7 @@ class CacheKeepaliveTest {
         assertEquals(25, CacheKeepalivePolicy.nextIntervalMinutes(
             25, 500, 26, none, 0L, prefixTokens = 783_016, budgetFraction = 0.50))
     }
-    @Test fun `prefix exact requires no mismatch offset or dedupe`() {
+    @Test fun `prefix exact requires no mismatch or offset, dedupe stays exact`() {
         val exact = KeepaliveRecord(
             sessionId = "s", lastInputTokens = 783_016,
             lastPrefixHash = "full", lastMismatchBucket = "none",
@@ -3226,8 +3226,20 @@ class CacheKeepaliveTest {
             exact.copy(lastMismatchBucket = "tools")))
         assertFalse(keepalivePrefixExact(
             exact.copy(lastFirstDiffOffset = 0)))
-        assertFalse(keepalivePrefixExact(
+        // Main serializer dedupes the same way, so a deduped ping
+        // prefix is the main wire prefix (Dec 30, 2026 double-cold).
+        assertTrue(keepalivePrefixExact(
             exact.copy(lastDedupedCount = 1)))
+    }
+
+    @Test fun `gap rule names ladder protect interval and carried`() {
+        assertEquals("ladder", keepaliveGapRule(20, 15, "ladder", 10))
+        assertEquals("protect", keepaliveGapRule(10, 20, "protect", 10))
+        assertEquals("interval", keepaliveGapRule(15, 15, "dense", 10))
+        assertEquals("dense", keepaliveGapRule(15, 0, "dense", 10))
+        assertEquals("sparseUser", keepaliveGapRule(45, 0, "ladder", 45))
+        assertEquals("carried", keepaliveGapRule(18, 15, "dense", 10))
+        assertEquals("unknown", keepaliveGapRule(-1, 15, "dense", 10))
     }
 
     @Test fun `recent hash match requires full system tools messages`() {
