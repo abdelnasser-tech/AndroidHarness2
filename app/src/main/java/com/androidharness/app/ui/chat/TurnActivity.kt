@@ -12,11 +12,16 @@ import com.androidharness.app.core.Role
  * tucked inside the collapsed card.
  */
 internal fun visibleSubstantiveAssistantIds(messages: List<ChatMessage>): Set<String> =
-    messages.filter {
-        it.role == Role.ASSISTANT && it.toolCallId == null && it.turnId != null &&
-            it.id != null && it.toolCalls.isEmpty() &&
-            TodoClosure.isSubstantiveReport(it.text, finalCandidate = true)
-    }.mapNotNull { it.id }.toSet()
+    messages.filter { it.role == Role.ASSISTANT && it.toolCallId == null && it.turnId != null }
+        .groupBy { it.turnId!! }
+        .values.flatMap { assistants ->
+            // The last assistant message renders as the turn final anyway;
+            // only earlier substantive reports need rescuing from the card.
+            assistants.dropLast(1).filter {
+                it.id != null && it.toolCalls.isEmpty() &&
+                    TodoClosure.isSubstantiveReport(it.text, finalCandidate = true)
+            }
+        }.mapNotNull { it.id }.toSet()
 
 /** Keep the final answer outside the activity, preserving earlier narration and reasoning. */
 internal fun completedTurnActivities(messages: List<ChatMessage>): Map<String, List<ChatMessage>> {
