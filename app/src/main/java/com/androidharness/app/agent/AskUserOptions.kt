@@ -265,11 +265,13 @@ internal object BoundedChoiceGuard {
             var paragraphLines = 0
             while (j < all.size && all[j].isNotBlank()) {
                 val l = all[j]
+                // The next option line terminates the paragraph
+                // (no blank line required before it).
+                if (optionLine.matchEntire(l) != null) break
                 if (isFence(l) || isQuote(l) ||
                     l.trimStart().startsWith("#") ||
                     replyFooter.containsMatchIn(l) ||
-                    studyCue.containsMatchIn(l) ||
-                    optionLine.matchEntire(l) != null
+                    studyCue.containsMatchIn(l)
                 ) return false
                 paragraphLines++
                 if (paragraphLines > 8) return false
