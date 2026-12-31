@@ -2055,7 +2055,10 @@ class CacheKeepaliveTest {
         assertTrue(source.contains(
             "rechecking when the spend window slides"))
         assertTrue(source.contains("keepaliveShouldRearmTransient("))
-        assertTrue(source.split("recordGlobalSpend(cost)").size - 1 >= 2)
+        // 4.1-171: both billed paths charge the global ledger via
+        // globalLedgerCostUsd (forward spend only), never raw cost.
+        assertTrue(source.split("globalLedgerCostUsd(").size - 1 >= 2)
+        assertFalse(source.contains("recordGlobalSpend(cost)"))
     }
 
     @Test
