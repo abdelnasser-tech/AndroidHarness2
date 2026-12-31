@@ -183,6 +183,9 @@ object TodoClosure {
             "correction", "actually", "was wrong", "is wrong", "failed", "failure",
             "error", "blocked", "unverified", "not verified", "did not", "does not",
             "still broken", "contradict", "revert", "undo",
+            // Correction phrasing without not/wrong/failed (4.1-171).
+            "mismatch", "still unlocked", "still locked", "discrepancy",
+            "doesn't match", "do not match", "inconsistent",
         ).any { it in lower }
         return !correction
     }

@@ -438,6 +438,8 @@ data class CacheDiagnostics(
             "keepalivePhase", "keepaliveScheduledGapMin",
             "keepaliveActualGapMin", "keepaliveRepopulated",
             "keepaliveRepopulations", "keepaliveForwardSpentUsd",
+            "keepaliveGlobalSpentUsd", "keepaliveGlobalCapUsd",
+            "keepaliveGlobalRetryMin",
             "keepaliveCapFraction", "tailEffect",
             "keepaliveLastInputTokens", "keepaliveLastCachedTokens",
             "keepaliveLastDeduped", "keepaliveLastPingAppVersion",

@@ -286,6 +286,38 @@ internal object CacheKeepalivePolicy {
             outputTokens.coerceAtLeast(0) * (prices.output ?: 0.0) / 1_000_000.0
     }
 
+    /**
+     * What one ping charges the GLOBAL protection ledger (4.1-171).
+     * The global cap rations forward protection spend, mirroring the
+     * per-chat budget baseline: a first measured eviction is a sunk
+     * cold repopulation (~$0.035 at 500k tokens), and charging it to
+     * the $0.15/10h global cap let roughly four cold pings anywhere
+     * starve every other chat of cheap ~$0.001 hit pings for hours
+     * (Dec 30, 2026: idle 268m, pings 0, cold return). So a first
+     * repopulation charges only its cached-equivalent cost, what the
+     * ping would have cost as a hit; the fresh-input premium is sunk
+     * and excluded. Every other ping charges full actual cost: hit
+     * pings still ration at the cap, a second eviction (which stops
+     * the idle period) still counts, and unmeasured usage keeps the
+     * conservative full charge.
+     */
+    fun globalLedgerCostUsd(
+        prices: ModelsDev.CachePrices,
+        inputTokens: Int,
+        cachedTokens: Int,
+        outputTokens: Int,
+        measured: Boolean,
+        priorRepopulations: Int,
+    ): Double {
+        val full = pingCostUsd(prices, inputTokens, cachedTokens, outputTokens)
+        val input = inputTokens.coerceAtLeast(0)
+        if (!measured || priorRepopulations > 0 || input == 0) return full
+        val hitPercent = cachedTokens.coerceIn(0, input) * 100.0 / input
+        if (hitPercent >= EVICTION_STOP_HIT_PERCENT) return full
+        return input * (prices.read ?: prices.input) / 1_000_000.0 +
+            outputTokens.coerceAtLeast(0) * (prices.output ?: 0.0) / 1_000_000.0
+    }
+
     /** Consecutive full hits after this ping; a miss or partial resets. */
     fun nextFullHitStreak(previousStreak: Int, cachedTokens: Int, inputTokens: Int): Int =
         if (isFullHit(cachedTokens, inputTokens)) previousStreak.coerceAtLeast(0) + 1 else 0
@@ -1434,7 +1466,9 @@ internal fun keepaliveCandidate(
  * only, but scheduling a new idle period overwrites a chat's record
  * and erased its earlier spend from the window, so cycling chats
  * could exceed the global cap. The ledger survives record
- * replacement, process death, and app update.
+ * replacement, process death, and app update. Entries are forward
+ * protection spend only: first-repopulation sunk cost is excluded by
+ * [CacheKeepalivePolicy.globalLedgerCostUsd] (4.1-171).
  */
 internal fun keepaliveGlobalSpendUsd(
     entries: List<Pair<Long, Double>>,
@@ -2723,13 +2757,21 @@ class CacheKeepaliveManager(
 
     private fun loadGlobalSpend(): List<Pair<Long, Double>> =
         synchronized(recordsLock) {
-        val raw = prefs.getString("globalSpendJson", null)
+        // V2 ledger (4.1-171): forward protection spend only. The V1
+        // ledger charged sunk cold repopulations against the global
+        // cap and starved cheap hit pings; it is abandoned, not read.
+        // Seed once from current records' forward spend (total minus
+        // budget baseline) so protection spend already made still
+        // counts, while sunk repopulation cost does not.
+        val raw = prefs.getString("globalSpendJsonV2", null)
         if (raw == null) {
-            // Seed once from current records so spend from before the
-            // ledger existed still counts against the global cap.
             val seeded = loadRecords().values
-                .filter { it.totalCostUsd > 0.0 }
-                .map { maxOf(it.startedAt, it.lastPingAt) to it.totalCostUsd }
+                .map {
+                    maxOf(it.startedAt, it.lastPingAt) to
+                        CacheKeepalivePolicy.forwardSpentUsd(
+                            it.totalCostUsd, it.budgetBaselineUsd)
+                }
+                .filter { it.second > 0.0 }
             saveGlobalSpend(seeded)
             return@synchronized seeded
         }
@@ -2748,7 +2790,7 @@ class CacheKeepaliveManager(
         entries.forEach { (at, cost) ->
             array.put(org.json.JSONArray().put(at).put(cost))
         }
-        prefs.edit().putString("globalSpendJson", array.toString()).apply()
+        prefs.edit().putString("globalSpendJsonV2", array.toString()).apply()
         Unit
         }
 
@@ -3037,6 +3079,9 @@ class CacheKeepaliveManager(
             "keepaliveRepopulated=${if (record.lastPingRepopulated) 1 else 0}",
             "keepaliveRepopulations=${record.repopulations}",
             "keepaliveForwardSpentUsd=${"%.6f".format(java.util.Locale.US, CacheKeepalivePolicy.forwardSpentUsd(record.totalCostUsd, record.budgetBaselineUsd))}",
+            "keepaliveGlobalSpentUsd=${"%.6f".format(java.util.Locale.US, keepaliveGlobalSpendUsd(loadGlobalSpend(), now))}",
+            "keepaliveGlobalCapUsd=${"%.6f".format(java.util.Locale.US, CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD)}",
+            "keepaliveGlobalRetryMin=${if (record.nextPingAt > now && ("global keepalive cost cap" in record.detail || "global keepalive cost cap" in record.priorDetail)) ((record.nextPingAt - now + 59_999L) / 60_000L).toInt() else -1}",
             "keepaliveCapFraction=${"%.3f".format(java.util.Locale.US, record.capFraction.coerceAtLeast(0.0))}",
             // Current scheduled/pinging chats, not ping history. After a
             // stop for a new user turn this is 0 while pings/last hit
@@ -4317,7 +4362,17 @@ class CacheKeepaliveManager(
                     providerId = current.id,
                     providerKey = ModelsDev.providerKeyFor(current.baseUrl),
                 )
-                recordGlobalSpend(cost)
+                // Global ledger charges forward protection spend
+                // only (4.1-171); per-chat total below keeps full cost.
+                recordGlobalSpend(if (prices == null) 0.0 else
+                    CacheKeepalivePolicy.globalLedgerCostUsd(
+                        prices, observed.inputTokens,
+                        observed.cachedInputTokens, observed.outputTokens,
+                        measured = CacheKeepalivePolicy.isMeasuredPing(
+                            observed.cacheReported, observed.inputTokens,
+                            observed.cachedInputTokens,
+                            observed.cacheWriteTokens),
+                        priorRepopulations = record.repopulations))
             }
             val failureDetail = keepaliveFailureDetail(
                 failure ?: "no usage returned", dedupedCount, recoveredDuplicate,
@@ -4431,7 +4486,18 @@ class CacheKeepaliveManager(
             providerId = current.id,
             providerKey = ModelsDev.providerKeyFor(current.baseUrl),
         )
-        recordGlobalSpend(cost)
+        // Global ledger charges forward protection spend only
+        // (4.1-171): a first cold repopulation's sunk premium must
+        // not starve other chats' cheap hit pings. Per-chat totals
+        // and usage records keep the full actual cost.
+        recordGlobalSpend(if (prices == null) 0.0 else
+            CacheKeepalivePolicy.globalLedgerCostUsd(
+                prices, observed.inputTokens, observed.cachedInputTokens,
+                observed.outputTokens,
+                measured = CacheKeepalivePolicy.isMeasuredPing(
+                    observed.cacheReported, observed.inputTokens,
+                    observed.cachedInputTokens, observed.cacheWriteTokens),
+                priorRepopulations = record.repopulations))
         val hit = if (observed.inputTokens > 0) {
             observed.cachedInputTokens * 100.0 / observed.inputTokens
         } else 0.0

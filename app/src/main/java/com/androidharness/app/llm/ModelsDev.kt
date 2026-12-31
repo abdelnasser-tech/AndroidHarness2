@@ -405,7 +405,17 @@ object ModelsDev {
                     // the good cache (4.1-170). No lock held during IO.
                     val tmp = File(file.parentFile, file.name + ".tmp")
                     tmp.writeText(body)
-                    if (!tmp.renameTo(file)) {
+                    // Atomic move where the filesystem allows it; the
+                    // plain rename/replace fallback keeps the old
+                    // behavior on filesystems without atomic move
+                    // instead of a torn non-atomic overwrite (4.1-171).
+                    val moved = runCatching {
+                        java.nio.file.Files.move(
+                            tmp.toPath(), file.toPath(),
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                    }.isSuccess || tmp.renameTo(file)
+                    if (!moved) {
                         file.writeText(body)
                         tmp.delete()
                     }

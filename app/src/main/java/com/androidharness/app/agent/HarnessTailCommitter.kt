@@ -194,9 +194,39 @@ internal object HarnessTailCommitter {
             val trigger = turn[index]
             val name = toolName(trigger)
             if (!trigger.isError) return false
-            return turn.drop(index + 1).any {
-                it.role == Role.TOOL && !it.isError && toolName(it) == name &&
-                    (name !in setOf("shell", "device_owner_shell") || "exit code: 0" in it.text.lowercase())
+            // Target matching (4.1-171): a later unrelated successful
+            // same-tool call (ls exit 0 after pm suspend exit 1) does
+            // not recover the failure. Recovery needs a shared
+            // distinctive target token between the two calls' arguments
+            // (package, path, file), or a check-like command. Generic
+            // shell words never count as a target. When neither call
+            // carries arguments, same-tool success still recovers, the
+            // pre-171 behavior for argument-less records.
+            fun argsOf(message: ChatMessage): String =
+                message.toolCallId?.let { callsById[it]?.argumentsJson }.orEmpty().lowercase()
+            val generic = setOf("command", "shell", "exit", "code", "echo", "true",
+                "false", "test", "check", "verify", "grep", "cat", "head", "tail",
+                "ls", "pwd", "sudo", "bash", "output", "error", "failed", "success")
+            fun targets(text: String): Set<String> =
+                Regex("[a-z0-9][a-z0-9._/-]{3,}").findAll(text)
+                    .map { it.value.trim('.', '/', '-') }
+                    .filter { it.length >= 4 && it !in generic }
+                    .toSet()
+            val triggerTargets = targets(argsOf(trigger))
+            return turn.drop(index + 1).any { later ->
+                if (later.role != Role.TOOL || later.isError || toolName(later) != name) {
+                    false
+                } else if (name in setOf("shell", "device_owner_shell") &&
+                    "exit code: 0" !in later.text.lowercase()) {
+                    false
+                } else {
+                    val laterArgs = argsOf(later)
+                    val checkLike = listOf("test", "check", "verify", "lint",
+                        "assemble", "build", "sha256sum", "git status", "git diff")
+                        .any { it in laterArgs }
+                    checkLike || triggerTargets.isEmpty() ||
+                        targets(laterArgs).intersect(triggerTargets).isNotEmpty()
+                }
             }
         }
         fun isVerification(message: ChatMessage): Boolean {

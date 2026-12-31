@@ -269,6 +269,15 @@ class TodoClosureTest {
             priorSubstantiveReport = false, postFinalContinuation = true))
         assertFalse(TodoClosure.shouldSuppressPostFinalRepeat(repeat, "status?",
             priorSubstantiveReport = true, postFinalContinuation = true))
+        // Correction phrasing without not/wrong/failed still shows.
+        for (correction in listOf(
+            "Verified: mismatch found, DroidDeck is still unlocked.",
+            "Check shows a discrepancy in the lock state.",
+        )) {
+            assertFalse(TodoClosure.shouldSuppressPostFinalRepeat(correction,
+                "update your rules", priorSubstantiveReport = true,
+                postFinalContinuation = true))
+        }
     }
 
 }

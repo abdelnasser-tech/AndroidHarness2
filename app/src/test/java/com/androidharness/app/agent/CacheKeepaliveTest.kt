@@ -4,6 +4,7 @@ import com.androidharness.app.core.ChatMessage
 import com.androidharness.app.core.Role
 import com.androidharness.app.data.MetaReasoningSummary
 import com.androidharness.app.llm.CacheDiagnostics
+import com.androidharness.app.llm.ModelsDev
 import com.androidharness.app.llm.OpenAiCompatProvider
 import com.androidharness.app.llm.OpenAiResponsesProvider
 import com.androidharness.app.llm.ProviderConfig
@@ -669,6 +670,49 @@ class CacheKeepaliveTest {
         assertEquals(listOf("return", "old-a", "old-b"), returned)
         assertEquals(3, CacheKeepalivePolicy.MAX_COVERED_CHATS)
         assertEquals(0.15, CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD, 0.0)
+    }
+
+    @Test
+    fun `cold repopulation does not burn global protection cap`() {
+        // Ember prices: input 0.07, read 0.002, output 0.35 per M.
+        val prices = ModelsDev.CachePrices(0.07, 0.002, null, output = 0.35)
+        val now = 100L * 3_600_000L
+        // Four first-repopulation cold pings at 500k tokens: full cost
+        // ~$0.035 each would exceed the $0.15 global cap and starve
+        // cheap hit pings (Dec 30, 2026). Ledger charges only the
+        // cached-equivalent ~$0.001 each.
+        var entries = emptyList<Pair<Long, Double>>()
+        repeat(4) {
+            val ledger = CacheKeepalivePolicy.globalLedgerCostUsd(
+                prices, 500_000, 0, 16, measured = true, priorRepopulations = 0)
+            assertEquals(0.0010056, ledger, 1e-9)
+            entries = appendKeepaliveSpend(entries, now, ledger)
+        }
+        val spent = keepaliveGlobalSpendUsd(entries, now)
+        assertTrue(spent + 0.001 <= CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD)
+        // A cheap hit ping in another chat is not blocked, and retry
+        // is now, not deferred to the window slide.
+        assertEquals(now, keepaliveGlobalCapRetryAt(entries, now, 0.001, startedAt = now))
+        // Hit pings still charge full cost and still block at the cap.
+        val hitLedger = CacheKeepalivePolicy.globalLedgerCostUsd(
+            prices, 500_000, 500_000, 16, measured = true, priorRepopulations = 0)
+        assertEquals(0.0010056, hitLedger, 1e-9)
+        var cheap = emptyList<Pair<Long, Double>>()
+        repeat(200) { cheap = appendKeepaliveSpend(cheap, now, hitLedger) }
+        assertTrue(keepaliveGlobalSpendUsd(cheap, now) >
+            CacheKeepalivePolicy.MAX_GLOBAL_CACHED_COST_USD)
+        // Second eviction and unmeasured usage keep the full charge.
+        val full = CacheKeepalivePolicy.pingCostUsd(prices, 500_000, 0, 16)
+        assertEquals(full, CacheKeepalivePolicy.globalLedgerCostUsd(
+            prices, 500_000, 0, 16, measured = true, priorRepopulations = 1), 1e-12)
+        assertEquals(full, CacheKeepalivePolicy.globalLedgerCostUsd(
+            prices, 500_000, 0, 16, measured = false, priorRepopulations = 0), 1e-12)
+        // Partial hit at/above the eviction threshold charges full.
+        assertEquals(
+            CacheKeepalivePolicy.pingCostUsd(prices, 500_000, 480_000, 16),
+            CacheKeepalivePolicy.globalLedgerCostUsd(
+                prices, 500_000, 480_000, 16, measured = true,
+                priorRepopulations = 0), 1e-12)
     }
 
     @Test

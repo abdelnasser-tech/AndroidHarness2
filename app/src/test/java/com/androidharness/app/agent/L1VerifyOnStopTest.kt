@@ -180,6 +180,23 @@ class L1VerifyOnStopTest {
         assertNull(HarnessTailCommitter.verifyOnStopTail(messages, enabled = true, alreadyUsed = false))
         val unrecovered = turn(tool("1", "shell", "exit code: 1\nsyntax error", error = true))
         assertNotNull(HarnessTailCommitter.verifyOnStopTail(unrecovered, enabled = true, alreadyUsed = false))
+        // Target matching (4.1-171): unrelated ls success does not
+        // recover a failed pm suspend on a named package.
+        val unrelated = turn(
+            tool("1", "shell", "exit code: 1\nSecurityException", error = true,
+                args = "{\"command\":\"pm suspend com.droiddeck.launcher\"}"),
+            tool("2", "shell", "exit code: 0\nfile.txt",
+                args = "{\"command\":\"ls /sdcard/Download\"}"),
+        )
+        assertNotNull(HarnessTailCommitter.verifyOnStopTail(unrelated, enabled = true, alreadyUsed = false))
+        // Same target later succeeds: recovered.
+        val sameTarget = turn(
+            tool("1", "shell", "exit code: 1\nSecurityException", error = true,
+                args = "{\"command\":\"pm suspend com.droiddeck.launcher\"}"),
+            tool("2", "shell", "exit code: 0\nNew suspended state: true",
+                args = "{\"command\":\"cmd package suspend com.droiddeck.launcher\"}"),
+        )
+        assertNull(HarnessTailCommitter.verifyOnStopTail(sameTarget, enabled = true, alreadyUsed = false))
     }
 
 }

@@ -1,6 +1,6 @@
 # AndroidHarness 2 handoff
 
-Last updated: 2026-12-29 (America/Chicago). This file is the cold-continuation
+Last updated: 2026-12-30 (America/Chicago). This file is the cold-continuation
 record for AndroidHarness 2. It contains no secrets: no keys, tokens,
 passwords, keystore material, or verification codes. Signing material lives
 outside the repo in CI secrets and the owner's local storage; never commit it.
@@ -384,3 +384,7 @@ and reports. Priority order:
 - ExitCodeExplanation chainHeader only when likely != null, name stage otherwise too.
 - FileTools singular exact-match wording when exact coexists with fuzzy.
 Audit verdict: approved to install 4.1-167, zero blockers, zero frozen-surface changes. Device proof owed per audit list.
+
+## 2026-12-30 v4.1-171
+- Global keepalive ledger charges forward protection spend only (V2 ledger, seeds from records forward spend, V1 abandoned): first cold repopulation sunk premium excluded, hit pings still ration at $0.15/10h, one-repopulation policy unchanged. Diagnostics keepaliveGlobalSpentUsd/CapUsd/RetryMin. Minors: recoveredAfter target matching, post-final correction keywords, ModelsDev atomic move. Zero frozen change, no new settings.
+- Device proof owed: idle return after other chats repopulated shows pings sent not global-cap starved, problem row global fields populated; unrelated shell success does not clear failed target shell.
