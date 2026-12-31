@@ -98,6 +98,43 @@ class AskUserOptionsTest {
         assertTrue(parsed.options[0].description!!.contains("verified"))
     }
 
+
+    @Test fun dec31BlankLineExplanationInsideOptionStillCards() {
+        // Exact Dec 31, 2026 screenshot shape: numbered options, a
+        // blank line plus explanation paragraph inside option 1, a
+        // trailing Your own answer option, reply-with-a-number footer.
+        val parsed = BoundedChoiceGuard.parse(
+            "ThermalStatus hit 2, the GPU and CPU caps are making everything feel slower.\n\n" +
+                "Before I touch that process, your call:\n\n" +
+                "1. (recommended) Kill only pid 10950, the stuck tr process itself, leaving " +
+                "parent shell pid 32572 and everything else untouched.\n\n" +
+                "Reversible in practice: it is a disposable filter process holding no data, " +
+                "and anything that needs it would respawn it on rerun.\n" +
+                "2. Leave it running and only recheck top and thermal readings in about 10 minutes.\n" +
+                "3. Kill pid 10950 and also stop its parent shell pid 32572 if you want the " +
+                "whole stuck script pipeline gone.\n" +
+                "4. Your own answer.\n\n" +
+                "Reply with a number, the option text, or your own answer.")
+        assertTrue(parsed != null)
+        // Your own answer dropped: the card has free-form built in.
+        assertEquals(3, parsed!!.options.size)
+        assertTrue(parsed.options[0].recommended)
+        assertTrue(parsed.options[0].label.contains("Kill only pid 10950"))
+        // Explanation paragraph preserved in option 1, not discarded.
+        assertTrue((parsed.options[0].description ?: "").contains("Reversible in practice"))
+        assertTrue(parsed.options[1].label.contains("Leave it running"))
+        assertTrue(parsed.options[2].label.contains("parent shell"))
+        assertTrue(parsed.preamble.contains("ThermalStatus"))
+        // A blank-line paragraph that is NOT followed by the next
+        // number is trailing report content: never carded, never lost.
+        assertEquals(null, BoundedChoiceGuard.parse(
+            "Which scope should I build?\n" +
+                "1. **Full fix (Recommended)** - Backup, questions, and cache, all verified.\n" +
+                "2. **Backup only** - Just the daily backup repair, nothing else touched.\n\n" +
+                "Some explanation paragraph that ends the report instead of continuing the list.\n\n" +
+                "Reply with a number."))
+    }
+
     @Test fun ordinaryNumberedListIsNotGuarded() {
         assertEquals(null, BoundedChoiceGuard.parse(
             "Steps:\n1. Open settings\n2. Tap backup\n3. Check the result"))

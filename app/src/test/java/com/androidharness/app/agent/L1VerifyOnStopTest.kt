@@ -199,4 +199,40 @@ class L1VerifyOnStopTest {
         assertNull(HarnessTailCommitter.verifyOnStopTail(sameTarget, enabled = true, alreadyUsed = false))
     }
 
+
+    @Test fun checkLikeSubstringMentionDoesNotRecoverShellFailure() {
+        // 4.1-172: "echo test" and a path containing check are
+        // mentions, not verification commands in command position.
+        for (later in listOf("echo test", "ls /sdcard/check", "echo verify done")) {
+            val messages = turn(
+                tool("1", "shell", "exit code: 1\nSecurityException", error = true,
+                    args = "{\"command\":\"pm suspend com.droiddeck.launcher\"}"),
+                tool("2", "shell", "exit code: 0\nok",
+                    args = "{\"command\":\"$later\"}"),
+            )
+            assertNotNull(later,
+                HarnessTailCommitter.verifyOnStopTail(messages, enabled = true, alreadyUsed = false))
+        }
+        // Real check commands in command position still recover.
+        for (later in listOf("./gradlew :app:testDebugUnitTest", "git status", "sha256sum file.apk")) {
+            val messages = turn(
+                tool("1", "shell", "exit code: 1\nSecurityException", error = true,
+                    args = "{\"command\":\"pm suspend com.droiddeck.launcher\"}"),
+                tool("2", "shell", "exit code: 0\nok",
+                    args = "{\"command\":\"$later\"}"),
+            )
+            assertNull(later,
+                HarnessTailCommitter.verifyOnStopTail(messages, enabled = true, alreadyUsed = false))
+        }
+        // Empty trigger targets plus unrelated later arguments prove
+        // nothing; only argument-less records on both sides recover.
+        val emptyTrigger = turn(
+            tool("1", "shell", "exit code: 1", error = true,
+                args = "{\"command\":\"false\"}"),
+            tool("2", "shell", "exit code: 0\nfile.txt",
+                args = "{\"command\":\"ls /sdcard/Download\"}"),
+        )
+        assertNotNull(HarnessTailCommitter.verifyOnStopTail(
+            emptyTrigger, enabled = true, alreadyUsed = false))
+    }
 }

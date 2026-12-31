@@ -1484,7 +1484,7 @@ internal fun appendKeepaliveSpend(
 ): List<Pair<Long, Double>> = (entries
     .filter { it.first >= now - CacheKeepalivePolicy.GLOBAL_SPEND_WINDOW_MS } +
     (now to costUsd.coerceAtLeast(0.0)))
-    .takeLast(512)
+    .takeLast(4096)
 
 /**
  * Final-turn tail a ping may append after the captured prefix,

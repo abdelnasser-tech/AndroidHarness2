@@ -1,6 +1,6 @@
 # AndroidHarness 2 handoff
 
-Last updated: 2026-12-30 (America/Chicago). This file is the cold-continuation
+Last updated: 2026-12-31 (America/Chicago). This file is the cold-continuation
 record for AndroidHarness 2. It contains no secrets: no keys, tokens,
 passwords, keystore material, or verification codes. Signing material lives
 outside the repo in CI secrets and the owner's local storage; never commit it.
@@ -388,3 +388,8 @@ Audit verdict: approved to install 4.1-167, zero blockers, zero frozen-surface c
 ## 2026-12-30 v4.1-171
 - Global keepalive ledger charges forward protection spend only (V2 ledger, seeds from records forward spend, V1 abandoned): first cold repopulation sunk premium excluded, hit pings still ration at $0.15/10h, one-repopulation policy unchanged. Diagnostics keepaliveGlobalSpentUsd/CapUsd/RetryMin. Minors: recoveredAfter target matching, post-final correction keywords, ModelsDev atomic move. Zero frozen change, no new settings.
 - Device proof owed: idle return after other chats repopulated shows pings sent not global-cap starved, problem row global fields populated; unrelated shell success does not clear failed target shell.
+
+## 2026-12-31 v4.1-172
+- BoundedChoiceGuard: blank-line explanation paragraph inside a numbered option buffers and joins the option only when the next number continues the sequence (Dec 31 screenshot shape is the regression fixture); trailing Your own answer option dropped, card free-form covers it; your call is a question cue. Vanilla card unchanged.
+- Minors: recoveredAfter/isVerification check-like needs command position, substring mentions do not recover; empty trigger targets only argument-less both sides. Ledger ring 512 to 4096. Cross-chat cold exposure rejected as a guard with numbers in CHANGELOG: pre-send cannot distinguish cold from hit, blocking costs the same cold main and loses protection. retryMin -1 after turn expected, left.
+- Device proof owed: install over 171, numbered-options-with-explanation-paragraph shape cards tappably with recommended badge; echo test after failed shell does not clear verify-on-stop; idle keepalive pings not global-cap starved (171 carryover).

@@ -158,7 +158,7 @@ internal fun askUserReportDumpRejection(
 ): String? {
     val q = question.trim().trim('*', '#', ' ')
     val asksSomething = '?' in q || Regex(
-        "\\b(choose|pick|select|which|should|want|prefer|approve|confirm)\\b",
+        "\\b(choose|pick|select|which|should|want|prefer|approve|confirm|decide|decision)\\b|your call",
         RegexOption.IGNORE_CASE,
     ).containsMatchIn(q)
     val paragraph = options.any { (it.label.length + (it.description?.length ?: 0)) > 200 }
@@ -269,6 +269,13 @@ internal object BoundedChoiceGuard {
         var numbered = false
         var pendingBlank = false
         var inFence = false
+        // Blank-line paragraph tentatively inside the current numbered
+        // option (Dec 31, 2026 screenshot: option 1, blank line,
+        // explanation paragraph, then options 2-4). It only joins the
+        // option if the next numbered line continues the sequence;
+        // otherwise the segment closes exactly as before and the
+        // paragraph stays trailing content the card must not discard.
+        val bufferedContinuation = mutableListOf<String>()
         fun closeSegment() {
             if (rawOptions.isNotEmpty()) {
                 segments += Segment(firstLine, lastLine, rawOptions.toList(), numbered)
@@ -279,6 +286,7 @@ internal object BoundedChoiceGuard {
             expected = 1
             numbered = false
             pendingBlank = false
+            bufferedContinuation.clear()
         }
         fun startSegment(index: Int, body: String, isNumbered: Boolean) {
             firstLine = index
@@ -302,13 +310,20 @@ internal object BoundedChoiceGuard {
             if (match == null) {
                 when {
                     line.isBlank() -> if (rawOptions.isNotEmpty()) pendingBlank = true
-                    // Wrapped continuation of the current option. A blank
-                    // line or a new paragraph after options ends the list.
+                    // Wrapped continuation of the current option.
                     rawOptions.isNotEmpty() && !pendingBlank &&
+                        bufferedContinuation.isEmpty() &&
                         index == lastLine + 1 && !line.trimStart().startsWith("#") -> {
                         rawOptions[rawOptions.lastIndex] =
                             rawOptions.last() + " " + line.trim()
                         lastLine = index
+                    }
+                    // Blank-line paragraph inside a numbered option:
+                    // buffer it. Confirmed only by the next numbered
+                    // line continuing the sequence (see below).
+                    rawOptions.isNotEmpty() && numbered &&
+                        !line.trimStart().startsWith("#") -> {
+                        bufferedContinuation += line.trim()
                     }
                     else -> closeSegment()
                 }
@@ -320,6 +335,12 @@ internal object BoundedChoiceGuard {
                 when {
                     rawOptions.isEmpty() -> if (number == 1) startSegment(index, body, true)
                     number == expected -> {
+                        if (bufferedContinuation.isNotEmpty()) {
+                            rawOptions[rawOptions.lastIndex] =
+                                rawOptions.last() + " " +
+                                    bufferedContinuation.joinToString(" ")
+                            bufferedContinuation.clear()
+                        }
                         rawOptions += body
                         lastLine = index
                         expected++
@@ -403,7 +424,17 @@ internal object BoundedChoiceGuard {
         if (studyCue.containsMatchIn(sectionText)) return null
         if (!chooseCue.containsMatchIn(sectionText)) return null
 
-        val options = segment.rawOptions.map { raw ->
+        // A trailing "Your own answer" option duplicates the card's
+        // built-in free-form answer; drop it when real options remain.
+        val rawOptionTexts = segment.rawOptions.let { raws ->
+            val last = raws.lastOrNull()?.trim()?.trimEnd('.', ':')?.lowercase()
+            if (raws.size >= 3 && last in setOf(
+                    "your own answer", "write your own answer",
+                    "your own", "other", "something else",
+                )
+            ) raws.dropLast(1) else raws
+        }
+        val options = rawOptionTexts.map { raw ->
             val recommended = recommendedMarker.containsMatchIn(raw)
             val body = recommendedMarker.replace(raw, " ")
                 .replace(Regex("\\s+"), " ").trim()

@@ -190,6 +190,34 @@ internal object HarnessTailCommitter {
             if (name != "shell" && name != "device_owner_shell" && name !in editTools) return false
             return message.isError || l1VerificationNudge(message.text) != null
         }
+
+        // Check-like means a verification command in command position
+        // (start, or after ; && || | (), never a substring mention:
+        // "echo test" or "ls /sdcard/check" must not false-recover a
+        // failed shell call (4.1-172, Gemini 171 minor). Gradle task
+        // names count after a gradle/gradlew invocation; distinctive
+        // thermal node names count anywhere.
+        fun checkLikeCommand(argsJson: String): Boolean {
+            val command = Regex("\"command\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
+                .find(argsJson)?.groupValues?.get(1)
+                ?.replace("\\n", "\n")?.replace("\\\"", "\"")
+                ?: argsJson
+            val c = command.lowercase()
+            val atCommand = Regex(
+                "(?m)(^|[;&|]\\s*|&&\\s*|\\|\\|\\s*|\\(\\s*|\\bsudo\\s+|\\bdoas\\s+)" +
+                    "(test|check|verify|lint|assemble|build|sha256sum|cat)\\b")
+            val gitCheck = Regex(
+                "(?m)(^|[;&|]\\s*|&&\\s*|\\|\\|\\s*|\\(\\s*)git\\s+(status|diff)\\b")
+            val ghCheck = Regex(
+                "(?m)(^|[;&|]\\s*|&&\\s*|\\|\\|\\s*|\\(\\s*)gh\\s+(run|release)\\s+view\\b")
+            val gradleCheck = Regex(
+                "(?m)(^|[;&|]\\s*|&&\\s*|\\|\\|\\s*|\\(\\s*)(\\./)?gradle(w)?\\b" +
+                    "[^;&|\\n]*\\b(test\\w*|check\\w*|lint\\w*|assemble\\w*|build\\w*)\\b")
+            return atCommand.containsMatchIn(c) || gitCheck.containsMatchIn(c) ||
+                ghCheck.containsMatchIn(c) || gradleCheck.containsMatchIn(c) ||
+                "thermal_pwrlevel" in c || "max_clock_mhz" in c
+        }
+
         fun recoveredAfter(index: Int): Boolean {
             val trigger = turn[index]
             val name = toolName(trigger)
@@ -201,7 +229,9 @@ internal object HarnessTailCommitter {
             // (package, path, file), or a check-like command. Generic
             // shell words never count as a target. When neither call
             // carries arguments, same-tool success still recovers, the
-            // pre-171 behavior for argument-less records.
+            // pre-171 behavior for argument-less records. Check-like
+            // recovery needs command position (4.1-172), not a
+            // substring mention in a path or echo.
             fun argsOf(message: ChatMessage): String =
                 message.toolCallId?.let { callsById[it]?.argumentsJson }.orEmpty().lowercase()
             val generic = setOf("command", "shell", "exit", "code", "echo", "true",
@@ -221,10 +251,12 @@ internal object HarnessTailCommitter {
                     false
                 } else {
                     val laterArgs = argsOf(later)
-                    val checkLike = listOf("test", "check", "verify", "lint",
-                        "assemble", "build", "sha256sum", "git status", "git diff")
-                        .any { it in laterArgs }
-                    checkLike || triggerTargets.isEmpty() ||
+                    // Empty trigger targets recover only for truly
+                    // argument-less records on both sides; a later
+                    // call carrying unrelated arguments proves nothing.
+                    checkLikeCommand(laterArgs) ||
+                        (triggerTargets.isEmpty() &&
+                            laterArgs.trim() in setOf("", "{}", "[]")) ||
                         targets(laterArgs).intersect(triggerTargets).isNotEmpty()
                 }
             }
@@ -237,7 +269,7 @@ internal object HarnessTailCommitter {
             val command = message.toolCallId?.let { callsById[it]?.argumentsJson }.orEmpty().lowercase()
             val text = message.text.lowercase()
             val exitZero = "exit code: 0" in text
-            val checkLike = listOf("test", "check", "verify", "lint", "assemble", "build", "gh run view", "gh release view", "thermal_pwrlevel", "max_clock_mhz", "cat ", "sha256sum", "git status", "git diff").any { it in command } ||
+            val checkLike = checkLikeCommand(command) ||
                 listOf("verified", "passed", "read-back", "read back").any { it in text }
             return exitZero && checkLike
         }
