@@ -396,6 +396,6 @@ Audit verdict: approved to install 4.1-167, zero blockers, zero frozen-surface c
 - Device proof owed: install over 171, numbered-options-with-explanation-paragraph shape cards tappably with recommended badge; echo test after failed shell does not clear verify-on-stop; idle keepalive pings not global-cap starved (171 carryover); next stray-process incident names root source in first pass.
 
 ## 2026-12-31 v4.1-173
-- Large-prefix keepalive spacing budget-aware spreading: overnight tranche cap 45m ladder/proven (was dense 15m cliff at fraction 0.60), base cap 25m, dense 25m when proven survival >=25m, unproven stays 15m, evidence ceiling binds. Same spend ceilings and capFraction. Fixture: 21 pings proven-45 lands 755m/845m covering 756m return.
+- Large-prefix keepalive spacing budget-aware spreading: overnight tranche cap 45m ladder/proven (was dense 15m cliff at fraction 0.60), base cap 25m, dense 25m when proven survival >=25m, unproven stays 15m, evidence ceiling binds. Overnight fraction 0.65 marginal math in CHANGELOG. Fixture: proven-45 ping19 755m ping21 845m covering 756m; unproven does not cover.
 - Minors: AskUser second-paragraph recheck, cat read-back verification, argument-less positive test, chain note exact final stage, pythonNullableNote variable non-null default exempt, previous_text specific recovery steer. Zero frozen/settings/wire.
 - Device proof owed: install over 172, overnight large chat problem row shows interval 25/45 not 15 cliff and warm return; card shape still cards; previous_text recovery self-serves.

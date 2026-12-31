@@ -23,7 +23,7 @@ class ProofSuiteTest {
     /** G3: dense/ladder keepalive — 15m first ping, dense 15m
      * through 120 idle minutes, then ladder 20/25/30/45/60/90/120
      * (16 pings to 630m spacing), 16-token ping output, budget
-     * fractions 0.25/0.40/0.50 rising to 0.60 only on proven
+     * fractions 0.25/0.40/0.50 rising to 0.65 only on proven
      * overnight spacing, break-even exactly 34, first eviction
      * below 95% repopulates and protects (not a stop), second
      * eviction stops, forward budget excludes the sunk
@@ -74,7 +74,7 @@ class ProofSuiteTest {
         assertEquals(34.0, economics.breakEvenPings, 1e-9)
         assertEquals(economics.coldMissExtraUsd * 0.50,
             CacheKeepalivePolicy.maxTotalCostUsd(economics), 1e-9)
-        // Budget fractions step by idle phase; 0.60 overnight only
+        // Budget fractions step by idle phase; 0.65 overnight only
         // with proven survival at the spacing.
         val now = 420L * 60_000L
         assertEquals(0.25, CacheKeepalivePolicy.budgetFraction(
@@ -91,9 +91,9 @@ class ProofSuiteTest {
             420, 45, 8, CacheKeepalivePolicy.Evidence(), now), 0.0)
         val proven45 = CacheKeepalivePolicy.Evidence(
             provenSurvivalMinutes = 45, updatedAt = now)
-        assertEquals(0.60, CacheKeepalivePolicy.budgetFraction(
+        assertEquals(0.65, CacheKeepalivePolicy.budgetFraction(
             420, 45, 8, proven45, now), 0.0)
-        assertEquals(economics.coldMissExtraUsd * 0.60,
+        assertEquals(economics.coldMissExtraUsd * 0.65,
             CacheKeepalivePolicy.maxTotalCostUsd(
                 economics, 420, 45, 8, proven45, now), 1e-9)
         // First eviction below 95% repopulates and protects; it is

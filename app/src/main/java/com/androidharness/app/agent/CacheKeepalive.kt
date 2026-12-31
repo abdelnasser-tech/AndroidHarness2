@@ -568,7 +568,7 @@ internal object CacheKeepalivePolicy {
         val interval = minOf(maxOf(ladder, proven), evidenceCapMinutes(current, now))
         // Large prefixes: budget-aware spreading, never dense
         // front-loading. The old cap dropped to 15m exactly when
-        // the overnight tranche unlocked (fraction 0.60), spending
+        // the overnight tranche unlocked (fraction 0.65), spending
         // the extension at the densest spacing and cliffing the
         // budget at 537m on the Dec 31, 2026 600k chat (return
         // 756m cold). Same total budget, wider spacing covers the
@@ -578,7 +578,14 @@ internal object CacheKeepalivePolicy {
         // so a known ceiling still caps spacing short; capFraction
         // and every spend ceiling are unchanged.
         return if (prefixTokens >= LARGE_PREFIX_TOKENS) {
-            val cap = if (budgetFraction > 0.50) PROBE_CAP_MINUTES else 25
+            // Cap 25m only while survival past 25m is unproven;
+            // proven spacing stretches to the proven gap (max the
+            // 45m probe cap) in every tranche, and the overnight
+            // tranche allows the ladder probe to 45m. Never below
+            // 25m when the overnight fraction is unlocked.
+            val provenCap = maxOf(25, minOf(current.provenSurvivalMinutes,
+                PROBE_CAP_MINUTES))
+            val cap = if (budgetFraction > 0.50) PROBE_CAP_MINUTES else provenCap
             minOf(interval, cap).coerceAtLeast(1)
         } else interval.coerceAtLeast(1)
     }
@@ -631,7 +638,7 @@ internal object CacheKeepalivePolicy {
      * window. Where proven spacing is 45m or less that window
      * ends before an overnight return (16 pings at 45m end at
      * 720m), so a gated extension tranche raises the fraction
-     * to 60 percent late in a full-hit idle period; see
+     * to 65 percent late in a full-hit idle period; see
      * [OVERNIGHT_BUDGET_FRACTION] for the marginal math and why
      * 30m/25m spacing is still not bought all the way overnight.
      * Tail risk is accepted on
@@ -646,22 +653,24 @@ internal object CacheKeepalivePolicy {
     /**
      * Overnight extension tranche: fraction cap once the gates in
      * [budgetFraction] all hold. Incremental spend over the base
-     * budget is at most 10 percent of one cold-miss saving (at
-     * most 4 extra full-hit pings: 16 -> 20, total spend at most
-     * 58.8 percent of the saving once output is reserved), and
+     * budget is at most 15 percent of one cold-miss saving (at
+     * most 6 extra full-hit pings: 16 -> 22, total spend at most
+     * 64.7 percent of the saving once output is reserved), and
      * it is only spent ping by ping while idle persists, so a
      * return early in the tranche spends less. Marginally, the
      * tranche pays in expectation when the chance of returning
      * warm inside the extended window, given the chat already
      * stayed idle and full-hit into it, exceeds the incremental
-     * fraction actually spent (at most ~11.8 percent), not the
-     * 60 percent total: the base spend is already sunk at that
-     * decision point. The absolute [MAX_TOTAL_COST_USD] cap and
+     * fraction actually spent (at most ~17.6 percent over base;
+     * the last 5 points over the old 0.60 cap buy about 2 pings
+     * for ~5.9 percent of one miss, Dec 31, 2026 756m return),
+     * not the 65 percent total: the base spend is already sunk
+     * at that decision point. The absolute [MAX_TOTAL_COST_USD] cap and
      * the global cap still bind on top, so for very large
      * prefixes where the absolute cap binds first there is no
      * extension at all.
      */
-    const val OVERNIGHT_BUDGET_FRACTION = 0.60
+    const val OVERNIGHT_BUDGET_FRACTION = 0.65
     /** Idle minutes before the extension can unlock (7h). */
     const val OVERNIGHT_MIN_IDLE_MINUTES = 420
     /**

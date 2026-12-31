@@ -283,9 +283,9 @@ class CacheEconomicsStressTest {
         assertEquals(1, simulate(443_820, 1.0, idleMinutes = 15)!!.pings)
         assertEquals(2, simulate(443_820, 1.0, idleMinutes = 35)!!.pings)
         // Sparse opt-outs record proven survival at their spacing,
-        // which unlocks the 0.60 overnight tranche at 30/45m:
+        // which unlocks the 0.65 overnight tranche at 30/45m:
         // 20 full-hit pings (20/34 = 58.8 percent of the saving),
-        // past the 0.50 base budget but inside 0.60.
+        // past the 0.50 base budget but inside 0.65.
         for ((base, lastMinute) in listOf(30 to 600, 45 to 900)) {
             val run = simulate(443_820, 1.0, baseInterval = base)!!
             assertEquals("base $base pings", 20, run.pings)
@@ -308,7 +308,7 @@ class CacheEconomicsStressTest {
         assertEquals(0.25, CacheKeepalivePolicy.DENSE_BUDGET_FRACTION, 0.0)
         assertEquals(0.40, CacheKeepalivePolicy.EARLY_BUDGET_FRACTION, 0.0)
         assertEquals(0.50, CacheKeepalivePolicy.BASE_BUDGET_FRACTION, 0.0)
-        assertEquals(0.60, CacheKeepalivePolicy.OVERNIGHT_BUDGET_FRACTION, 0.0)
+        assertEquals(0.65, CacheKeepalivePolicy.OVERNIGHT_BUDGET_FRACTION, 0.0)
         val now = 420L * 60_000L
         fun fraction(idle: Int, spacing: Int, streak: Int,
                      evidence: CacheKeepalivePolicy.Evidence =
@@ -320,7 +320,7 @@ class CacheEconomicsStressTest {
         assertEquals(0.40, fraction(240, 25, 9), 0.0)
         assertEquals(0.50, fraction(241, 30, 10), 0.0)
         assertEquals(0.50, fraction(419, 45, 16), 0.0)
-        // Overnight 0.60 needs proven survival at the spacing: the
+        // Overnight 0.65 needs proven survival at the spacing: the
         // same state without evidence stays at the 0.50 base.
         assertEquals(0.50, fraction(420, 45, 8), 0.0)
         assertEquals(0.50, fraction(720, 30, 16), 0.0)
@@ -328,8 +328,8 @@ class CacheEconomicsStressTest {
             provenSurvivalMinutes = 45, updatedAt = now)
         val proven30 = CacheKeepalivePolicy.Evidence(
             provenSurvivalMinutes = 30, updatedAt = now)
-        assertEquals(0.60, fraction(420, 45, 8, proven45), 0.0)
-        assertEquals(0.60, fraction(720, 30, 16, proven30), 0.0)
+        assertEquals(0.65, fraction(420, 45, 8, proven45), 0.0)
+        assertEquals(0.65, fraction(720, 30, 16, proven30), 0.0)
         // A ceiling at or below the proven gap, wide spacing, or a
         // short streak each block the extension.
         assertEquals(0.50, fraction(720, 30, 16,
@@ -350,7 +350,7 @@ class CacheEconomicsStressTest {
             1e-9)
         assertEquals(economics.coldMissExtraUsd * 0.50,
             CacheKeepalivePolicy.maxTotalCostUsd(economics), 1e-9)
-        assertEquals(economics.coldMissExtraUsd * 0.60,
+        assertEquals(economics.coldMissExtraUsd * 0.65,
             CacheKeepalivePolicy.maxTotalCostUsd(
                 economics, 420, 45, 8, proven45, now), 1e-9)
     }

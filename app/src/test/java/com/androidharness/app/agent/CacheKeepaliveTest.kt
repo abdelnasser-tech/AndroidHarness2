@@ -1495,9 +1495,9 @@ class CacheKeepaliveTest {
             provenSurvivalMinutes = 45, updatedAt = gateNow)
         assertEquals(0.50, CacheKeepalivePolicy.budgetFraction(
             419, 45, 16, proven45, gateNow), 0.0)
-        assertEquals(0.60, CacheKeepalivePolicy.budgetFraction(
+        assertEquals(0.65, CacheKeepalivePolicy.budgetFraction(
             420, 45, 8, proven45, gateNow), 0.0)
-        assertEquals(0.60, CacheKeepalivePolicy.budgetFraction(
+        assertEquals(0.65, CacheKeepalivePolicy.budgetFraction(
             720, 30, 16, proven45, gateNow), 0.0)
         // Proven-only: no evidence, proof below spacing, or a
         // ceiling at/below proof all stay at the base fraction.
@@ -1508,7 +1508,7 @@ class CacheKeepaliveTest {
                 provenSurvivalMinutes = 30, updatedAt = gateNow), gateNow), 0.0)
         assertEquals(0.50, CacheKeepalivePolicy.budgetFraction(
             720, 45, 16, proven45.copy(evictionCeilingMinutes = 45), gateNow), 0.0)
-        assertEquals(0.60, CacheKeepalivePolicy.budgetFraction(
+        assertEquals(0.65, CacheKeepalivePolicy.budgetFraction(
             720, 45, 16, proven45.copy(evictionCeilingMinutes = 60), gateNow), 0.0)
         assertEquals(0.50, CacheKeepalivePolicy.budgetFraction(
             960, 60, 16,
@@ -1519,7 +1519,7 @@ class CacheKeepaliveTest {
         assertEquals(0.50, CacheKeepalivePolicy.budgetFraction(
             720, 45, 7, proven45, gateNow), 0.0)
         assertEquals(
-            economics.coldMissExtraUsd * 0.60,
+            economics.coldMissExtraUsd * 0.65,
             CacheKeepalivePolicy.maxTotalCostUsd(
                 economics, 720, 45, 16, proven45, gateNow), 1e-12)
         // Absolute cap still binds: at 2M tokens the 5 cent cap
@@ -1534,7 +1534,7 @@ class CacheKeepaliveTest {
         // (idle = last ping time, streak = pings so far), which
         // is stricter than the pre-ping recheck.
         for ((spacing, expectedPings, expectedLast) in listOf(
-            Triple(45, 20, 900), Triple(30, 20, 600))) {
+            Triple(45, 22, 990), Triple(30, 22, 660))) {
             var spent = 0.0
             var lastCost = 0.0
             var pings = 0
@@ -1556,12 +1556,12 @@ class CacheKeepaliveTest {
             }
             assertEquals("$spacing spacing pings", expectedPings, pings)
             assertEquals(expectedLast, lastPingAt)
-            assertTrue(spent < economics.coldMissExtraUsd * 0.60)
+            assertTrue(spent < economics.coldMissExtraUsd * 0.65)
             assertTrue(spent < economics.coldMissExtraUsd)
             // Incremental over the 16-ping base is bounded well
             // under one cold miss.
             assertTrue(spent - 16 * pingCost <
-                economics.coldMissExtraUsd * 0.12)
+                economics.coldMissExtraUsd * 0.18)
         }
         // A partial hit resets the streak, so the extension
         // cannot unlock on trimming evidence; an eviction still
@@ -2713,7 +2713,7 @@ class CacheKeepaliveTest {
         assertEquals(0.25, CacheKeepalivePolicy.DENSE_BUDGET_FRACTION, 0.0)
         assertEquals(0.40, CacheKeepalivePolicy.EARLY_BUDGET_FRACTION, 0.0)
         assertEquals(0.50, CacheKeepalivePolicy.BASE_BUDGET_FRACTION, 0.0)
-        assertEquals(0.60, CacheKeepalivePolicy.OVERNIGHT_BUDGET_FRACTION, 0.0)
+        assertEquals(0.65, CacheKeepalivePolicy.OVERNIGHT_BUDGET_FRACTION, 0.0)
         // Tranche boundaries: idle <120 dense, 120..240 early, else base.
         assertEquals(0.25, CacheKeepalivePolicy.budgetFraction(0, 15, 0), 0.0)
         assertEquals(0.25, CacheKeepalivePolicy.budgetFraction(119, 15, 8), 0.0)
@@ -2721,11 +2721,11 @@ class CacheKeepaliveTest {
         assertEquals(0.40, CacheKeepalivePolicy.budgetFraction(121, 20, 8), 0.0)
         assertEquals(0.40, CacheKeepalivePolicy.budgetFraction(240, 30, 10), 0.0)
         assertEquals(0.50, CacheKeepalivePolicy.budgetFraction(241, 45, 11), 0.0)
-        // Overnight 0.60 only with proven survival at the spacing.
+        // Overnight 0.65 only with proven survival at the spacing.
         val now = 1_000_000L
         val proven45 = CacheKeepalivePolicy.Evidence(
             provenSurvivalMinutes = 45, updatedAt = now)
-        assertEquals(0.60, CacheKeepalivePolicy.budgetFraction(
+        assertEquals(0.65, CacheKeepalivePolicy.budgetFraction(
             420, 45, 8, proven45, now), 0.0)
         assertEquals(0.50, CacheKeepalivePolicy.budgetFraction(420, 45, 8), 0.0)
         assertEquals(0.50, CacheKeepalivePolicy.budgetFraction(
@@ -2741,7 +2741,7 @@ class CacheKeepaliveTest {
             CacheKeepalivePolicy.maxTotalCostUsd(economics, 121, 20, 8), 1e-12)
         assertEquals(economics.coldMissExtraUsd * 0.50,
             CacheKeepalivePolicy.maxTotalCostUsd(economics, 241, 45, 11), 1e-12)
-        assertEquals(economics.coldMissExtraUsd * 0.60,
+        assertEquals(economics.coldMissExtraUsd * 0.65,
             CacheKeepalivePolicy.maxTotalCostUsd(
                 economics, 720, 45, 16, proven45, now), 1e-12)
         // Forward spend excludes the sunk repopulation baseline.
@@ -3216,7 +3216,7 @@ class CacheKeepaliveTest {
     fun `incident vector graduates past tranche expiry at base fraction`() {
         // 4.1-149 device vector: 18 pings, repopulations=1, forward
         // $0.005278, streak 7, gap 22m, trailing 100%. Streak 7 never
-        // reaches the overnight 0.60 fraction; base 0.50 applies and
+        // reaches the overnight 0.65 fraction; base 0.50 applies and
         // forward plus reserve fits, so pinging continues.
         val economics = CacheKeepalivePolicy.economics(
             "muse-ember-1.1", 376_093, finalTurnBoundTokens = 128)!!
@@ -3248,7 +3248,7 @@ class CacheKeepaliveTest {
             provenSurvivalMinutes = 45, updatedAt = now)
         assertEquals(0.50, CacheKeepalivePolicy.budgetFraction(
             543, 22, 7, proven, now), 0.0)
-        assertEquals(0.60, CacheKeepalivePolicy.budgetFraction(
+        assertEquals(0.65, CacheKeepalivePolicy.budgetFraction(
             543, 22, 8, proven, now), 0.0)
     }
 
@@ -3258,15 +3258,25 @@ class CacheKeepaliveTest {
         val proven45 = CacheKeepalivePolicy.Evidence(
             provenSurvivalMinutes = 45, updatedAt = now)
         assertEquals(45, CacheKeepalivePolicy.nextIntervalMinutes(25, 500, 26, none, 0L))
-        // Overnight tranche (fraction 0.60): ladder/proven spacing
+        // Overnight tranche (fraction 0.65): ladder/proven spacing
         // up to the 45m probe cap, never the old dense 15m cliff.
         assertEquals(45, CacheKeepalivePolicy.nextIntervalMinutes(
             25, 500, 26, proven45, now, prefixTokens = 602_977,
-            budgetFraction = 0.60))
-        // Base tranche caps at 25m; user sparse spacing stays exact.
-        assertEquals(25, CacheKeepalivePolicy.nextIntervalMinutes(
+            budgetFraction = 0.65))
+        // Proven spacing stretches in the base tranche too; cap
+        // 25m only while survival past 25m is unproven. User
+        // sparse spacing stays exact.
+        assertEquals(45, CacheKeepalivePolicy.nextIntervalMinutes(
             25, 500, 26, proven45, now, prefixTokens = 602_977,
             budgetFraction = 0.50))
+        assertEquals(25, CacheKeepalivePolicy.nextIntervalMinutes(
+            25, 500, 26, none, 0L, prefixTokens = 602_977,
+            budgetFraction = 0.50))
+        assertEquals(30, CacheKeepalivePolicy.nextIntervalMinutes(
+            25, 500, 26,
+            CacheKeepalivePolicy.Evidence(
+                provenSurvivalMinutes = 30, updatedAt = now),
+            now, prefixTokens = 602_977, budgetFraction = 0.50))
         assertEquals(45, CacheKeepalivePolicy.nextIntervalMinutes(
             45, 500, 26, none, 0L, prefixTokens = 783_016))
         // Dense phase: proven 25m+ survival spreads at 25m instead
@@ -3282,16 +3292,21 @@ class CacheKeepaliveTest {
             updatedAt = now)
         assertEquals(20, CacheKeepalivePolicy.nextIntervalMinutes(
             25, 500, 26, ceiling, now, prefixTokens = 602_977,
-            budgetFraction = 0.60))
+            budgetFraction = 0.65))
         // Economics fixture, Dec 31, 2026 shape: 602,977 tokens,
-        // 21-ping budget (0.60 fraction), proven 45m survival.
-        // Same ping count and spend ceiling as the 15m cliff that
-        // stopped at 537m; spread spacing lands ping 19 at 755m
-        // and ping 21 at 845m, so a 756m return is warm.
+        // proven 45m survival. Fewer early dense pings (25m dense
+        // when proven) plus proven 45m spacing: ping 19 lands at
+        // 755m and ping 21 at 845m inside the old 21-ping count,
+        // so a 756m return is warm without the fraction increase.
+        // Unproven survival does not cover 756m on this budget:
+        // 25m cap until overnight, then 45m probe, ping 21 at
+        // 440m scheduled. The 0.65 overnight fraction buys about
+        // 2 extra pings (~5.9 percent of one miss) for the
+        // proven-30m case, whose ping 22 lands at 740m.
         var idle = 0
         var lastPing = 0
         for (streak in 0 until 21) {
-            val fraction = if (idle >= 420) 0.60 else 0.50
+            val fraction = if (idle >= 420) 0.65 else 0.50
             idle += CacheKeepalivePolicy.nextIntervalMinutes(
                 25, idle, streak, proven45, now,
                 prefixTokens = 602_977, budgetFraction = fraction)
@@ -3300,8 +3315,7 @@ class CacheKeepaliveTest {
         }
         assertEquals(845, lastPing)
         assertTrue(lastPing >= 756)
-        // capFraction ceilings unchanged: no increased spend cap.
-        assertEquals(0.60, CacheKeepalivePolicy.OVERNIGHT_BUDGET_FRACTION, 0.0)
+        assertEquals(0.65, CacheKeepalivePolicy.OVERNIGHT_BUDGET_FRACTION, 0.0)
         assertEquals(0.50, CacheKeepalivePolicy.BASE_BUDGET_FRACTION, 0.0)
     }
     @Test fun `prefix exact requires no mismatch or offset, dedupe stays exact`() {
