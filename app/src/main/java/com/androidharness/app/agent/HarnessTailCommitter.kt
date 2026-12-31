@@ -205,7 +205,7 @@ internal object HarnessTailCommitter {
             val c = command.lowercase()
             val atCommand = Regex(
                 "(?m)(^|[;&|]\\s*|&&\\s*|\\|\\|\\s*|\\(\\s*|\\bsudo\\s+|\\bdoas\\s+)" +
-                    "(test|check|verify|lint|assemble|build|sha256sum|cat)\\b")
+                    "(test|check|verify|lint|assemble|build|sha256sum)\\b")
             val gitCheck = Regex(
                 "(?m)(^|[;&|]\\s*|&&\\s*|\\|\\|\\s*|\\(\\s*)git\\s+(status|diff)\\b")
             val ghCheck = Regex(

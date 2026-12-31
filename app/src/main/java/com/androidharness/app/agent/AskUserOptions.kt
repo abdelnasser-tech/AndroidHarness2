@@ -258,6 +258,28 @@ internal object BoundedChoiceGuard {
             return trimmed.startsWith("```") || trimmed.startsWith("~~~")
         }
         fun isQuote(line: String): Boolean = line.trimStart().startsWith(">")
+        fun paragraphContinuesSequence(
+            all: List<String>, start: Int, expectedNumber: Int,
+        ): Boolean {
+            var j = start
+            var paragraphLines = 0
+            while (j < all.size && all[j].isNotBlank()) {
+                val l = all[j]
+                if (isFence(l) || isQuote(l) ||
+                    l.trimStart().startsWith("#") ||
+                    replyFooter.containsMatchIn(l) ||
+                    studyCue.containsMatchIn(l) ||
+                    optionLine.matchEntire(l) != null
+                ) return false
+                paragraphLines++
+                if (paragraphLines > 8) return false
+                j++
+            }
+            while (j < all.size && all[j].isBlank()) j++
+            if (j >= all.size) return false
+            val next = optionLine.matchEntire(all[j]) ?: return false
+            return next.groupValues[1].toIntOrNull() == expectedNumber
+        }
 
         // Segment the message into candidate option lists. Fenced and
         // quoted lines never join a segment.
@@ -319,10 +341,16 @@ internal object BoundedChoiceGuard {
                         lastLine = index
                     }
                     // Blank-line paragraph inside a numbered option:
-                    // buffer it. Confirmed only by the next numbered
-                    // line continuing the sequence (see below).
+                    // buffer it only when bounded look-ahead proves it
+                    // belongs to this option: the paragraph (at most 8
+                    // lines, no fence, quote, heading, reply footer, or
+                    // study cue) is followed, after optional blanks, by
+                    // the next numbered line continuing the exact
+                    // sequence. Otherwise the segment closes as before.
                     rawOptions.isNotEmpty() && numbered &&
-                        !line.trimStart().startsWith("#") -> {
+                        !line.trimStart().startsWith("#") &&
+                        (bufferedContinuation.isNotEmpty() ||
+                            paragraphContinuesSequence(lines, index, expected)) -> {
                         bufferedContinuation += line.trim()
                     }
                     else -> closeSegment()
@@ -428,10 +456,7 @@ internal object BoundedChoiceGuard {
         // built-in free-form answer; drop it when real options remain.
         val rawOptionTexts = segment.rawOptions.let { raws ->
             val last = raws.lastOrNull()?.trim()?.trimEnd('.', ':')?.lowercase()
-            if (raws.size >= 3 && last in setOf(
-                    "your own answer", "write your own answer",
-                    "your own", "other", "something else",
-                )
+            if (raws.size >= 3 && last in setOf("your own answer", "other")
             ) raws.dropLast(1) else raws
         }
         val options = rawOptionTexts.map { raw ->
@@ -472,9 +497,11 @@ internal object BoundedChoiceGuard {
         val bold = Regex("""^\*\*(.+?)\*\*\s*(?:[:\-–—]\s*)?(.*)$""").matchEntire(body)
         val split = when {
             bold != null -> bold.groupValues[1].trim() to bold.groupValues[2].trim()
-            body.contains(": ") && body.substringBefore(": ").length <= 80 ->
+            body.contains(": ") && body.substringBefore(": ").length <= 80 &&
+                !body.substringBefore(": ").contains(". ") ->
                 body.substringBefore(": ").trim() to body.substringAfter(": ").trim()
-            body.contains(" - ") && body.substringBefore(" - ").length <= 80 ->
+            body.contains(" - ") && body.substringBefore(" - ").length <= 80 &&
+                !body.substringBefore(" - ").contains(". ") ->
                 body.substringBefore(" - ").trim() to body.substringAfter(" - ").trim()
             body.length > 80 -> shortLabel(body) to body
             else -> body to ""
@@ -488,7 +515,12 @@ internal object BoundedChoiceGuard {
 
     /** First clause or sentence, bounded, without losing the full text. */
     private fun shortLabel(body: String): String {
-        val clause = listOf(". ", "; ", ", ")
+        // A short first sentence is the title even under 12 chars
+        // ("Kill it now. Reversible in practice: ..." labels as the
+        // title, never the explanation).
+        val sentence = body.indexOf(". ").takeIf { it in 4..80 }
+            ?.let { body.take(it) }
+        val clause = sentence ?: listOf("; ", ", ")
             .mapNotNull { sep ->
                 body.indexOf(sep).takeIf { it in 12..80 }?.let { body.take(it) }
             }

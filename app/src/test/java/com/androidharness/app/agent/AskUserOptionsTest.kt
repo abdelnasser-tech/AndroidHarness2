@@ -125,6 +125,21 @@ class AskUserOptionsTest {
         assertTrue(parsed.options[1].label.contains("Leave it running"))
         assertTrue(parsed.options[2].label.contains("parent shell"))
         assertTrue(parsed.preamble.contains("ThermalStatus"))
+        assertTrue(!parsed.options[0].label.contains("Reversible"))
+        // Short title plus colon explanation: label stays the title,
+        // never the explanation clause before the colon.
+        val colon = BoundedChoiceGuard.parse(
+            "Before I touch that process, your call:\n" +
+                "1. (recommended) Kill it now. Reversible in practice: it is a disposable " +
+                "filter process holding no data at all.\n" +
+                "2. Leave it running and only recheck thermal readings in about 10 minutes.\n" +
+                "3. Answer with the kill signal you want used on the parent shell instead.\n" +
+                "Reply with a number, the option text, or your own answer.")
+        assertTrue(colon != null)
+        assertTrue(!colon!!.options[0].label.contains("Reversible"))
+        // Substantive trailing option mentioning answer is never stripped.
+        assertEquals(3, colon.options.size)
+        assertTrue(colon.options[2].label.contains("Answer with the kill signal"))
         // A blank-line paragraph that is NOT followed by the next
         // number is trailing report content: never carded, never lost.
         assertEquals(null, BoundedChoiceGuard.parse(

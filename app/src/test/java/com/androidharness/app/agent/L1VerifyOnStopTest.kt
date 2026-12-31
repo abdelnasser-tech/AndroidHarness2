@@ -203,7 +203,7 @@ class L1VerifyOnStopTest {
     @Test fun checkLikeSubstringMentionDoesNotRecoverShellFailure() {
         // 4.1-172: "echo test" and a path containing check are
         // mentions, not verification commands in command position.
-        for (later in listOf("echo test", "ls /sdcard/check", "echo verify done")) {
+        for (later in listOf("echo test", "ls /sdcard/check", "echo check done", "cat test.txt")) {
             val messages = turn(
                 tool("1", "shell", "exit code: 1\nSecurityException", error = true,
                     args = "{\"command\":\"pm suspend com.droiddeck.launcher\"}"),
