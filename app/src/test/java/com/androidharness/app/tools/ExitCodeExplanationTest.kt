@@ -394,6 +394,19 @@ class ExitCodeExplanationTest {
             "a.bin b.bin differ: byte 3, line 1", ""))
     }
 
+    @Test fun nonzeroChainNamesExactFinalStage() {
+        // Dec 30, 2026 strict-rule edit shape: mutation and verify
+        // passed in stdout, hidden final stage exited 1. The note
+        // names the final stage exactly, not "one of N stages".
+        val note = shellChainFailureNote(
+            "python3 edit.py; echo verify:; grep -F -c strict-rule entries.json; test -f missing.flag",
+            1, "", "worldbook written\njson valid\nverify:\n1")
+        assertTrue(note != null)
+        assertTrue(note!!.contains("final stage"))
+        assertTrue(note.contains("test -f missing.flag"))
+        assertTrue(!note.contains("One of the"))
+    }
+
     @Test fun expectedProbePipelineProducerExit1Clean() {
         // grep zero matches piped to head under pipefail: exit 1,
         // clean stderr, expected empty probe, not unknown failure.

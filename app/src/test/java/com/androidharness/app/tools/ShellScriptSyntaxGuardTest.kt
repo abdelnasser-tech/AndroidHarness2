@@ -561,6 +561,9 @@ class ShellScriptSyntaxGuardTest {
             "echo hello.strip()",
             // Chained .get with a non-null default is guarded.
             "python3 - <<'PY'\nprint(row.get('name', '').strip())\nPY",
+            // Variable assignment with non-null default is guarded
+            // (Dec 30, 2026 worldbook edit false positive).
+            "python3 - <<'PY'\nc = e.get(\"content\", \"\")\nprint(c.rstrip())\nPY",
         )) {
             org.junit.Assert.assertNull(command,
                 ShellScriptSyntaxGuard.pythonNullableNote(command))
@@ -568,6 +571,9 @@ class ShellScriptSyntaxGuardTest {
         org.junit.Assert.assertNotNull(
             ShellScriptSyntaxGuard.pythonNullableNote(
                 "python3 - <<'PY'\nprint(row.get('name', None).strip())\nPY"))
+        org.junit.Assert.assertNotNull(
+            ShellScriptSyntaxGuard.pythonNullableNote(
+                "python3 - <<'PY'\nc = e.get(\"content\", None)\nprint(c.rstrip())\nPY"))
         // A guard that only appears after the unguarded use does not
         // silence the note (beforeUse scope).
         org.junit.Assert.assertNotNull(

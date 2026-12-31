@@ -3252,16 +3252,57 @@ class CacheKeepaliveTest {
             543, 22, 8, proven, now), 0.0)
     }
 
-    @Test fun `large prefix auto interval caps at dense fifteen`() {
+    @Test fun `large prefix spacing spreads budget overnight`() {
         val none = CacheKeepalivePolicy.Evidence()
+        val now = 1_000_000L
+        val proven45 = CacheKeepalivePolicy.Evidence(
+            provenSurvivalMinutes = 45, updatedAt = now)
         assertEquals(45, CacheKeepalivePolicy.nextIntervalMinutes(25, 500, 26, none, 0L))
-        assertEquals(15, CacheKeepalivePolicy.nextIntervalMinutes(
-            25, 500, 26, none, 0L, prefixTokens = 783_016))
-        // User sparse spacing stays exact.
+        // Overnight tranche (fraction 0.60): ladder/proven spacing
+        // up to the 45m probe cap, never the old dense 15m cliff.
+        assertEquals(45, CacheKeepalivePolicy.nextIntervalMinutes(
+            25, 500, 26, proven45, now, prefixTokens = 602_977,
+            budgetFraction = 0.60))
+        // Base tranche caps at 25m; user sparse spacing stays exact.
+        assertEquals(25, CacheKeepalivePolicy.nextIntervalMinutes(
+            25, 500, 26, proven45, now, prefixTokens = 602_977,
+            budgetFraction = 0.50))
         assertEquals(45, CacheKeepalivePolicy.nextIntervalMinutes(
             45, 500, 26, none, 0L, prefixTokens = 783_016))
+        // Dense phase: proven 25m+ survival spreads at 25m instead
+        // of front-loading 15m; unproven large prefixes stay dense.
         assertEquals(25, CacheKeepalivePolicy.nextIntervalMinutes(
-            25, 500, 26, none, 0L, prefixTokens = 783_016, budgetFraction = 0.50))
+            25, 0, 0, proven45, now, prefixTokens = 602_977))
+        assertEquals(15, CacheKeepalivePolicy.nextIntervalMinutes(
+            25, 0, 0, none, 0L, prefixTokens = 602_977))
+        // Evidence ceiling still binds below the overnight cap:
+        // proven 20m with a 25m ceiling caps spacing at 20m.
+        val ceiling = CacheKeepalivePolicy.Evidence(
+            provenSurvivalMinutes = 20, evictionCeilingMinutes = 25,
+            updatedAt = now)
+        assertEquals(20, CacheKeepalivePolicy.nextIntervalMinutes(
+            25, 500, 26, ceiling, now, prefixTokens = 602_977,
+            budgetFraction = 0.60))
+        // Economics fixture, Dec 31, 2026 shape: 602,977 tokens,
+        // 21-ping budget (0.60 fraction), proven 45m survival.
+        // Same ping count and spend ceiling as the 15m cliff that
+        // stopped at 537m; spread spacing lands ping 19 at 755m
+        // and ping 21 at 845m, so a 756m return is warm.
+        var idle = 0
+        var lastPing = 0
+        for (streak in 0 until 21) {
+            val fraction = if (idle >= 420) 0.60 else 0.50
+            idle += CacheKeepalivePolicy.nextIntervalMinutes(
+                25, idle, streak, proven45, now,
+                prefixTokens = 602_977, budgetFraction = fraction)
+            lastPing = idle
+            if (streak == 18) assertEquals(755, idle)
+        }
+        assertEquals(845, lastPing)
+        assertTrue(lastPing >= 756)
+        // capFraction ceilings unchanged: no increased spend cap.
+        assertEquals(0.60, CacheKeepalivePolicy.OVERNIGHT_BUDGET_FRACTION, 0.0)
+        assertEquals(0.50, CacheKeepalivePolicy.BASE_BUDGET_FRACTION, 0.0)
     }
     @Test fun `prefix exact requires no mismatch or offset, dedupe stays exact`() {
         val exact = KeepaliveRecord(

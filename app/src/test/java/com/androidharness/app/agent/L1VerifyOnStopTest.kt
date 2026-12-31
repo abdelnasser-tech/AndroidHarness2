@@ -234,5 +234,12 @@ class L1VerifyOnStopTest {
         )
         assertNotNull(HarnessTailCommitter.verifyOnStopTail(
             emptyTrigger, enabled = true, alreadyUsed = false))
+        // Both-sides argument-less records recover (positive case).
+        val argumentLess = turn(
+            tool("1", "shell", "exit code: 1", error = true, args = "{}"),
+            tool("2", "shell", "exit code: 0\nok", args = "{}"),
+        )
+        assertNull(HarnessTailCommitter.verifyOnStopTail(
+            argumentLess, enabled = true, alreadyUsed = false))
     }
 }

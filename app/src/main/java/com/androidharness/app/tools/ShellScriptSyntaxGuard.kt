@@ -578,10 +578,19 @@ internal object ShellScriptSyntaxGuard {
                 Regex("""\bif\s+$v\b""").containsMatchIn(beforeUse) ||
                 Regex("""\b$v\s+is\s+not\s+None\b""").containsMatchIn(beforeUse) ||
                 Regex("""\b$v\s*=\s*\(\s*$v\s+or\s+""").containsMatchIn(beforeUse)
-            // Assignment itself with `or ""` default is guarded.
+            // Assignment itself with `or ""` default is guarded, and
+            // so is .get("k", "") with a non-null default assigned to
+            // a variable (Dec 30, 2026 worldbook edit false positive:
+            // c = e.get("content", "") then c.rstrip()).
             val assignLine = command.substring(m.range.first,
                 command.indexOf('\n', m.range.first).let { if (it < 0) command.length else it })
-            if (!guarded && !Regex("""\)\s+or\s+["']""").containsMatchIn(assignLine)) {
+            val getArgs = Regex("""\.get\s*\(([^)]*)\)""")
+                .find(assignLine)?.groupValues?.get(1).orEmpty()
+            val default = getArgs.substringAfter(',', "").trim()
+            val nonNullDefault = "," in getArgs && default.isNotEmpty() &&
+                default !in setOf("None", "null")
+            if (!guarded && !nonNullDefault &&
+                !Regex("""\)\s+or\s+["']""").containsMatchIn(assignLine)) {
                 varHit = true; break
             }
         }

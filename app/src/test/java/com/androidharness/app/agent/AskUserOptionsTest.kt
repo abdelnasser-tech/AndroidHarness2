@@ -148,6 +148,29 @@ class AskUserOptionsTest {
                 "2. **Backup only** - Just the daily backup repair, nothing else touched.\n\n" +
                 "Some explanation paragraph that ends the report instead of continuing the list.\n\n" +
                 "Reply with a number."))
+        // Second blank-line paragraph re-checks fences/quotes/study
+        // cues (4.1-172 minor): a fenced second paragraph inside
+        // option 1 must not join the option or card.
+        assertEquals(null, BoundedChoiceGuard.parse(
+            "Before I touch that process, your call:\n\n" +
+                "1. (recommended) Kill only pid 10950, leaving the parent shell untouched.\n\n" +
+                "Reversible in practice: it is a disposable filter process.\n\n" +
+                "> quoted report text that is not part of the option at all here\n" +
+                "2. Leave it running and only recheck thermal readings in about 10 minutes.\n" +
+                "3. Kill pid 10950 and also stop its parent shell pid 32572 entirely.\n" +
+                "Reply with a number, the option text, or your own answer."))
+        // Two clean explanation paragraphs still card.
+        val twoPara = BoundedChoiceGuard.parse(
+            "Before I touch that process, your call:\n\n" +
+                "1. (recommended) Kill only pid 10950, leaving the parent shell untouched.\n\n" +
+                "Reversible in practice: it is a disposable filter process.\n\n" +
+                "It holds no data and anything needing it respawns it on rerun.\n" +
+                "2. Leave it running and only recheck thermal readings in about 10 minutes.\n" +
+                "3. Kill pid 10950 and also stop its parent shell pid 32572 entirely.\n" +
+                "Reply with a number, the option text, or your own answer.")
+        assertTrue(twoPara != null)
+        assertEquals(3, twoPara!!.options.size)
+        assertTrue((twoPara.options[0].description ?: "").contains("respawns it"))
     }
 
     @Test fun ordinaryNumberedListIsNotGuarded() {

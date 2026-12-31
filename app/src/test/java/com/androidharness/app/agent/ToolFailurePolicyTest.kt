@@ -436,4 +436,14 @@ class ToolFailurePolicyTest {
         assertEquals(2, loop.record(sig, fail("exit code: 2\nstderr: second"))?.count)
     }
 
+
+    @Test fun `previous_text guard names exact same-turn recovery`() {
+        val hint = deterministicToolFailureHint(ToolResult(false,
+            "Memory changed or previous_text is missing. Recall it again before updating.",
+            error = ToolError("tool_error", ToolRetryability.AFTER_CHANGE)))
+        assertTrue(hint != null)
+        assertTrue(hint!!.contains("recall the exact memory"))
+        assertTrue(hint.contains("verbatim into previous_text"))
+        assertTrue(hint.contains("Do not create a duplicate"))
+    }
 }

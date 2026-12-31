@@ -763,6 +763,16 @@ internal fun shellChainFailureNote(
     val stageText = if (likely != null) {
         val preview = stages[likely].replace(Regex("""\s+"""), " ").take(60)
         " Likely failed stage: ${likely + 1} of ${stages.size} (`$preview`)."
+    } else if (!masked) {
+        // Nonzero exit with ;/newline joins is by construction the
+        // final stage's status (Dec 30, 2026 strict-rule edit: work
+        // and verify passed, hidden final stage exited 1, note said
+        // one of 12 stages failed). Name that stage exactly; earlier
+        // stages are not proven failed by this exit code.
+        val preview = stages.last().replace(Regex("""\s+"""), " ").take(60)
+        " Exit code $exitCode is the final stage's (stage ${stages.size} " +
+            "of ${stages.size}: `$preview`); earlier stages are not " +
+            "proven failed by it, check stdout for what already succeeded."
     } else if (stderr.isBlank()) {
         " One of the ${stages.size} stages failed; stderr is empty " +
             "after advisory stripping, check stdout and the exit stage."

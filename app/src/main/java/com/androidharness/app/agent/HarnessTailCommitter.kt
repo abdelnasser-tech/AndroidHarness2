@@ -269,7 +269,12 @@ internal object HarnessTailCommitter {
             val command = message.toolCallId?.let { callsById[it]?.argumentsJson }.orEmpty().lowercase()
             val text = message.text.lowercase()
             val exitZero = "exit code: 0" in text
-            val checkLike = checkLikeCommand(command) ||
+            // Bare cat read-back counts as verification here only;
+            // checkLikeCommand (recovery) stays stricter (4.1-173).
+            val catReadBack = Regex(
+                "(?m)(^|[;&|]\\s*|&&\\s*|\\|\\|\\s*|\\(\\s*)cat\\s+\\S")
+                .containsMatchIn(command)
+            val checkLike = checkLikeCommand(command) || catReadBack ||
                 listOf("verified", "passed", "read-back", "read back").any { it in text }
             return exitZero && checkLike
         }

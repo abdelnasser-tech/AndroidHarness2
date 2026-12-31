@@ -351,8 +351,7 @@ internal object BoundedChoiceGuard {
                     // sequence. Otherwise the segment closes as before.
                     rawOptions.isNotEmpty() && numbered &&
                         !line.trimStart().startsWith("#") &&
-                        (bufferedContinuation.isNotEmpty() ||
-                            paragraphContinuesSequence(lines, index, expected)) -> {
+                        paragraphContinuesSequence(lines, index, expected) -> {
                         bufferedContinuation += line.trim()
                     }
                     else -> closeSegment()

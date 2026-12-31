@@ -113,6 +113,16 @@ internal fun deterministicToolFailureHint(result: ToolResult): String? {
     val path = namedPath(result)
     val shown = path?.let { " ($it)" }.orEmpty()
     val errorClass = toolErrorClass(result)
+    // Memory optimistic-concurrency guard (surfaced Dec 30-31, 2026
+    // three times, relayed by the user each time): name the exact
+    // same-turn recovery instead of the generic deterministic hint.
+    if ("previous_text is missing" in text || "Memory changed or previous_text" in text) {
+        return "Recovery, now in this turn: recall the exact memory you were updating, " +
+            "copy its current text verbatim into previous_text, and retry the remember " +
+            "update once with the same memory_id. Do not create a duplicate memory and " +
+            "do not defer this to a later turn. Report saved, or still failing with the " +
+            "exact error."
+    }
     return when (errorClass) {
         "image_text_read" ->
             "Recovery, now in this turn: use the attached image already in context, or call read_image for vision. " +

@@ -547,7 +547,18 @@ internal object CacheKeepalivePolicy {
         if (configured >= USER_SPARSE_MIN_MINUTES) return configured
         if (noRetention || idleElapsedMinutes.coerceAtLeast(0) < DENSE_PHASE_MINUTES) {
             val cap = evidenceCapMinutes(evidence, now)
-            return minOf(DENSE_INTERVAL_MINUTES, cap).coerceAtLeast(1)
+            // Large prefix with proven 25m+ survival: dense 15m
+            // front-loads the ping budget and cliffs it before an
+            // overnight return (Dec 31, 2026: 600k tokens, 21 pings
+            // at 15m, budget out at 537m, return at 756m cold).
+            // Spreading the same budget at proven 25m dense spacing
+            // saves pings for the ladder; evidence cap still binds,
+            // and unproven large prefixes stay dense.
+            val dense = if (!noRetention &&
+                prefixTokens >= LARGE_PREFIX_TOKENS &&
+                evidence.fresh(now).provenSurvivalMinutes >= 25) 25
+                else DENSE_INTERVAL_MINUTES
+            return minOf(dense, cap).coerceAtLeast(1)
         }
         val current = evidence.fresh(now)
         val ladderIndex = (fullHitStreak.coerceAtLeast(0) - 8)
@@ -555,14 +566,19 @@ internal object CacheKeepalivePolicy {
         val ladder = PROBE_LADDER_MINUTES[ladderIndex]
         val proven = minOf(current.provenSurvivalMinutes, PROBE_CAP_MINUTES)
         val interval = minOf(maxOf(ladder, proven), evidenceCapMinutes(current, now))
-        // Large prefixes: one cold return costs far more than dense
-        // cached pings, so auto spacing never stretches past 15m.
-        // Cost caps still bind in the pre-fire gate.
+        // Large prefixes: budget-aware spreading, never dense
+        // front-loading. The old cap dropped to 15m exactly when
+        // the overnight tranche unlocked (fraction 0.60), spending
+        // the extension at the densest spacing and cliffing the
+        // budget at 537m on the Dec 31, 2026 600k chat (return
+        // 756m cold). Same total budget, wider spacing covers the
+        // overnight window: cap 25m in the base tranche, ladder /
+        // proven spacing up to the 45m probe cap in the overnight
+        // tranche. Evidence cap already binds inside [interval],
+        // so a known ceiling still caps spacing short; capFraction
+        // and every spend ceiling are unchanged.
         return if (prefixTokens >= LARGE_PREFIX_TOKENS) {
-            // Budget-aware: at cap fraction <=0.50, 15m front-loads
-            // spend then cliffs when forward budget exhausts; 25m
-            // spreads the same budget across the idle window.
-            val cap = if (budgetFraction <= 0.50) 25 else DENSE_INTERVAL_MINUTES
+            val cap = if (budgetFraction > 0.50) PROBE_CAP_MINUTES else 25
             minOf(interval, cap).coerceAtLeast(1)
         } else interval.coerceAtLeast(1)
     }
