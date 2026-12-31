@@ -281,6 +281,37 @@ internal object VerificationEvidence {
                 }
                 // Read-only inspection after a pass does not stale it
                 // and its failure does not owe a verification recheck.
+                // Intra-call verification counts (Dec 30, 2026
+                // 23:29 strict-rule edit): the same failed shell
+                // call appended the rule, wrote and re-parsed JSON
+                // valid, and its grep verify stage counted 1 in
+                // stdout; only a later expected-probe stage exited
+                // 1. That is verification evidence inside the call,
+                // not an owed recheck. Spoof guard: a real grep
+                // stage in the command plus a verify count line and
+                // a write/valid marker in stdout; echo alone never
+                // counts.
+                val grepVerifyStage = stages.any { stage ->
+                    Regex("""^(?:grep|rg)\b""").containsMatchIn(stage.trim()) }
+                val verifyCount = Regex("""(?im)^verify:\s*\n\s*([1-9]\d*)\s*$""")
+                    .containsMatchIn(message.text)
+                val writeMarker = Regex(
+                    """(?im)\b(?:json valid|written|appended)\b""")
+                    .containsMatchIn(message.text)
+                if (grepVerifyStage && verifyCount && writeMarker &&
+                    !hasStickyMarker(message.text)) {
+                    clearPendingForSuccess(command)
+                    val key = normalizedKey(command)
+                    checks.entries.removeAll {
+                        normalizedKey(it.key) == key &&
+                            it.value.status != CheckStatus.PASSED }
+                    checks.remove(command)
+                    checks[command] = VerificationCheck(command,
+                        CheckStatus.PASSED,
+                        ToolEvidence.id(call.id, call.name,
+                            call.argumentsJson, message.text))
+                    continue
+                }
                 val readOnlyChain = !hasOrOrBg && stages.isNotEmpty() &&
                     stages.all { shellStageReadOnlyOrHarmless(it) }
                 val shellCode = exit.find(message.text)?.groupValues?.get(1)?.toIntOrNull()

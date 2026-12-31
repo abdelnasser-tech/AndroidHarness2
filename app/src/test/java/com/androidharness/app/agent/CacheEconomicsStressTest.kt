@@ -170,8 +170,8 @@ class CacheEconomicsStressTest {
                     assertEquals(0, run.repopulations)
                     when (hit) {
                         1.0 -> {
-                            val expectedPings = if (tokens == 100_000) 19 else 20
-                            val expectedLastMinute = if (tokens == 100_000) 555 else 600
+                            val expectedPings = if (tokens == 100_000) 21 else 22
+                            val expectedLastMinute = if (tokens == 100_000) 645 else 690
                             assertEquals("$tokens pings", expectedPings, run.pings)
                             assertEquals(expectedLastMinute, run.lastPingMinute)
                         }
@@ -268,27 +268,27 @@ class CacheEconomicsStressTest {
         // ladder and ping 16 lands at 630m within 0.50.
         for (tokens in listOf(100_000, 443_820, 850_000)) {
             val run = simulate(tokens, 1.0)!!
-            val expectedPings = if (tokens == 100_000) 19 else 20
-            val expectedLastMinute = if (tokens == 100_000) 555 else 600
+            val expectedPings = if (tokens == 100_000) 21 else 22
+            val expectedLastMinute = if (tokens == 100_000) 645 else 690
             val expectedGaps = listOf(15,15,15,15,15,15,15,15,20,25,30) + List(expectedPings - 11) { 45 }
             assertEquals("$tokens pings", expectedPings, run.pings)
             assertEquals(expectedLastMinute, run.lastPingMinute)
             assertEquals(expectedGaps, run.gaps)
         }
         val stored25 = simulate(443_820, 1.0, baseInterval = 25)!!
-        assertEquals(20, stored25.pings)
-        assertEquals(600, stored25.lastPingMinute)
+        assertEquals(22, stored25.pings)
+        assertEquals(690, stored25.lastPingMinute)
         // Short idle spans only buy the pings that fit.
         assertEquals(0, simulate(443_820, 1.0, idleMinutes = 14)!!.pings)
         assertEquals(1, simulate(443_820, 1.0, idleMinutes = 15)!!.pings)
         assertEquals(2, simulate(443_820, 1.0, idleMinutes = 35)!!.pings)
         // Sparse opt-outs record proven survival at their spacing,
         // which unlocks the 0.65 overnight tranche at 30/45m:
-        // 20 full-hit pings (20/34 = 58.8 percent of the saving),
+        // 22 full-hit pings (22/34 = 64.7 percent of the saving),
         // past the 0.50 base budget but inside 0.65.
-        for ((base, lastMinute) in listOf(30 to 600, 45 to 900)) {
+        for ((base, lastMinute) in listOf(30 to 660, 45 to 990)) {
             val run = simulate(443_820, 1.0, baseInterval = base)!!
-            assertEquals("base $base pings", 20, run.pings)
+            assertEquals("base $base pings", 22, run.pings)
             assertEquals(lastMinute, run.lastPingMinute)
             assertTrue(run.spentUsd > run.budgetUsd)
             assertTrue(run.spentUsd <=

@@ -188,6 +188,16 @@ internal object HarnessTailCommitter {
             // recalled historical log, or a loaded skill quoting old
             // errors is not unverified work (Dec 30, 2026).
             if (name != "shell" && name != "device_owner_shell" && name !in editTools) return false
+            // Intra-call verification (Dec 30, 2026 strict-rule
+            // edit): stdout proves the mutation and its grep
+            // verify stage counted 1 with json valid; a later
+            // expected-probe final exit 1 is not unverified work.
+            val intraCallVerified =
+                Regex("""(?im)^verify:\s*\n\s*[1-9]\d*\s*$""")
+                    .containsMatchIn(message.text) &&
+                Regex("""(?im)\b(?:json valid|written|appended)\b""")
+                    .containsMatchIn(message.text)
+            if (intraCallVerified) return false
             return message.isError || l1VerificationNudge(message.text) != null
         }
 

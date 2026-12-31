@@ -409,4 +409,22 @@ class VerificationEvidenceTest {
         assertTrue(VerificationEvidence.collect(messages)
             .none { it.status == CheckStatus.NOT_RUN })
     }
+
+    @Test fun `intra-call grep verify counts, expected probe exit leaves no banner`() {
+        // Dec 30, 2026 23:29 strict-rule edit exact shape.
+        val command = "PY=/data/user/0/com.androidharness.app2/files/linux/bin/python3\n" +
+            "cp entries.json backup\n\"\$PY\" <<'PYEOF'\nprint('appended [62] strict no-exceptions rule')\nPYEOF\n" +
+            "echo \"verify:\"; grep -F -c 'accountability-no-exceptions' entries.json; test -f missing.flag"
+        val output = "exit code: 1\nstdout:\n" +
+            "backup: /data/adb/study-guard/svc-backups-1798694985/entries.bak-strict\n" +
+            "appended [62] strict no-exceptions rule\nworldbook written\njson valid\nverify:\n1"
+        val checks = VerificationEvidence.collect(exchange(command, output, true))
+        assertTrue(checks.none { it.status == CheckStatus.NOT_RUN })
+        assertEquals(listOf(CheckStatus.PASSED), checks.map { it.status })
+        // Echo spoof without a grep stage still owes the banner.
+        val spoof = VerificationEvidence.collect(exchange(
+            "python3 edit.py; echo verify:; echo 1; echo json valid",
+            output, true))
+        assertTrue(spoof.any { it.status == CheckStatus.NOT_RUN })
+    }
 }

@@ -263,8 +263,14 @@ internal object BoundedChoiceGuard {
         ): Boolean {
             var j = start
             var paragraphLines = 0
-            while (j < all.size && all[j].isNotBlank()) {
+            // Multiple blank-line paragraphs may belong to one
+            // option; every paragraph line re-checks fence, quote,
+            // heading, footer, and study cues (4.1-172 minor), and
+            // the look-ahead still must end at the exact next
+            // numbered option, so a report section never joins.
+            while (j < all.size) {
                 val l = all[j]
+                if (l.isBlank()) { j++; continue }
                 // The next option line terminates the paragraph
                 // (no blank line required before it).
                 if (optionLine.matchEntire(l) != null) break
@@ -274,10 +280,9 @@ internal object BoundedChoiceGuard {
                     studyCue.containsMatchIn(l)
                 ) return false
                 paragraphLines++
-                if (paragraphLines > 8) return false
+                if (paragraphLines > 16) return false
                 j++
             }
-            while (j < all.size && all[j].isBlank()) j++
             if (j >= all.size) return false
             val next = optionLine.matchEntire(all[j]) ?: return false
             return next.groupValues[1].toIntOrNull() == expectedNumber

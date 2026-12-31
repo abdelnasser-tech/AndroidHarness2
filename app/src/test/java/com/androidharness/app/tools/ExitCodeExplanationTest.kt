@@ -450,7 +450,9 @@ class ExitCodeExplanationTest {
             "python3 gen.py; head out.txt; cat other.txt", 1, "")
         assertTrue(note != null)
         assertFalse(note!!.contains("stderr above says which"))
-        assertTrue(note.contains("stderr is empty"))
+        // Nonzero exit names the exact final stage (4.1-173).
+        assertTrue(note.contains("final stage"))
+        assertTrue(note.contains("cat other.txt"))
         assertTrue(note.contains("check stdout"))
     }
 
