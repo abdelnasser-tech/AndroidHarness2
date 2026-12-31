@@ -283,3 +283,64 @@ while [ "$elapsed" -lt "$total" ]; do
 done
 echo "progress: $total/$total"
 ```
+
+## Root-source one-pass protocol (mandatory, no relay back-and-forth)
+
+Before naming a root source, and before asking the user anything about
+a stray, stuck, or hot process, complete every step below in the same
+turn. A partial pass that ends in a question the evidence could have
+answered is a failed investigation.
+
+1. **Incident memory first.** Recall prior incidents, mistake log,
+   protected daemons, and known module/script behavior for this
+   device before probing. Cite matches or none.
+2. **Preserve evidence before any kill.** Capture, read-only, for the
+   suspect PID and its parent: full argv (`/proc/<pid>/cmdline`,
+   NULs shown), fd targets with pipe inodes (`/proc/<pid>/fd`,
+   `pipe:[inode]` pairs identify the other end), start time
+   (`/proc/<pid>/stat` field 22 plus `/proc/stat` btime, converted to
+   wall clock), the full ancestor chain to init with uid, cmdline,
+   and start time at every level, environ discriminator keys only
+   (whitelist: markers that identify the spawning route, never dump
+   secrets or tokens), cwd, session, process group, controlling tty,
+   wchan and kernel stack where readable. This evidence dies with the
+   process; capturing it after a kill is impossible, so capture
+   first, mutate later.
+3. **Route discrimination table.** Compare every plausible spawning
+   route on uid, ancestry, environ markers, cwd, and session, and
+   mark each route ruled in, ruled out, or unproven with the field
+   that decided it: AH2 app process, AH2 root shell, Shizuku,
+   Dhizuku, AH2 background jobs, Termux, Operit, ADB shell, and app
+   libsu root shells (module apps and root managers). Ancestry to a
+   named package or module (for example a `zx.azenith` ancestor)
+   pins the route; uid 0 alone pins nothing.
+4. **Timeline window search.** From the computed start wall-clock,
+   search the window around it: workspace files, saved tool outputs,
+   module scripts, and `service.d` scripts for the exact command
+   idiom. Search the exact idiom across scripts before calling
+   anything a diagnostic leftover; an idiom found in a module script
+   is that module's process until proven otherwise.
+5. **CPU math, average versus snapshot.** `TIME+` divided by process
+   age is a lifetime average; a `top` percentage is a snapshot.
+   Never claim continuous burn from `TIME+` alone, and never claim
+   idle from one snapshot. Report both numbers with their windows,
+   and sample at least twice before ranking heat contribution.
+6. **Verdict discipline.** Label VERIFIED, INFERRED, UNPROVEN. Name
+   the exact spawner only when ancestry, environ, or idiom search
+   pins it. Otherwise narrow to route plus start window, and name
+   the specific evidence that would die with a kill, having already
+   captured it in step 2.
+7. **Approval last, via ask_user.** Only after evidence capture,
+   present kill or leave options through the ask_user card, options
+   as plain strings with the recommended option first, each option
+   naming exactly which PID dies and what stays untouched. Never a
+   numbered text list.
+
+Regression fixture (Dec 31, 2026): a stuck `tr \0` filter process,
+parent shell unknown, presented to the user as a numbered kill
+choice with the spawner unidentified. Under this protocol the first
+pass captures argv, pipe inodes, start time, and the ancestor chain,
+which identifies the `zx.azenith` ancestry immediately, route table
+rules the other shells out, idiom search finds the module script,
+and the user gets one ask_user card with the root source already
+named instead of a relay of follow-up questions.
